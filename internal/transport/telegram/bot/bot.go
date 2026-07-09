@@ -152,17 +152,21 @@ func (c *Bot) botUsername(ctx context.Context) string {
 		return ""
 	}
 	c.botUsernameMu.Lock()
-	defer c.botUsernameMu.Unlock()
-	if c.botUsernameCached != "" {
-		return c.botUsernameCached
+	cached := c.botUsernameCached
+	c.botUsernameMu.Unlock()
+	if cached != "" {
+		return cached
 	}
 	me, err := c.tg.GetMe(ctx)
 	if err != nil {
 		c.log().Warn("GetMe failed while resolving bot username", "error", err)
 		return ""
 	}
-	c.botUsernameCached = strings.TrimSpace(me.Username)
-	return c.botUsernameCached
+	username := strings.TrimSpace(me.Username)
+	c.botUsernameMu.Lock()
+	c.botUsernameCached = username
+	c.botUsernameMu.Unlock()
+	return username
 }
 
 func (c *Bot) kickDisplacedUser(ctx context.Context, telegramUserID int64) {

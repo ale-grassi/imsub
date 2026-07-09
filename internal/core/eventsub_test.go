@@ -372,6 +372,75 @@ func TestIsEventSubActiveForCreator(t *testing.T) {
 	}
 }
 
+func TestFindInactiveEventSubCreators(t *testing.T) {
+	t.Parallel()
+
+	svc := NewEventSubService(
+		&eventsubFakeStore{},
+		&eventSubFakeTwitch{
+			enabledEventSubFn: func(_ context.Context, creatorID string) (map[string]bool, error) {
+				switch creatorID {
+				case "active":
+					return map[string]bool{
+						EventTypeChannelSubscribe: true,
+						EventTypeChannelSubEnd:    true,
+					}, nil
+				case "inactive":
+					return map[string]bool{
+						EventTypeChannelSubscribe: true,
+						EventTypeChannelSubEnd:    false,
+					}, nil
+				case "erroring":
+					return nil, errors.New("helix down")
+				default:
+					t.Fatalf("unexpected creatorID %q", creatorID)
+					return nil, errors.New("unreachable")
+				}
+			},
+		},
+		nil,
+	)
+
+	creators := []Creator{
+		{ID: "active"},
+		{ID: "inactive"},
+		{ID: "erroring"},
+	}
+	got := svc.FindInactiveEventSubCreators(t.Context(), creators)
+
+	wantIDs := []string{"inactive", "erroring"}
+	if len(got) != len(wantIDs) {
+		t.Fatalf("FindInactiveEventSubCreators() = %+v, want creators with IDs %v", got, wantIDs)
+	}
+	for i, id := range wantIDs {
+		if got[i].ID != id {
+			t.Fatalf("FindInactiveEventSubCreators()[%d].ID = %q, want %q (erroring creators must be treated as inactive)", i, got[i].ID, id)
+		}
+	}
+}
+
+func TestFindInactiveEventSubCreatorsAllActive(t *testing.T) {
+	t.Parallel()
+
+	svc := NewEventSubService(
+		&eventsubFakeStore{},
+		&eventSubFakeTwitch{
+			enabledEventSubFn: func(context.Context, string) (map[string]bool, error) {
+				return map[string]bool{
+					EventTypeChannelSubscribe: true,
+					EventTypeChannelSubEnd:    true,
+				}, nil
+			},
+		},
+		nil,
+	)
+
+	got := svc.FindInactiveEventSubCreators(t.Context(), []Creator{{ID: "c1"}, {ID: "c2"}})
+	if len(got) != 0 {
+		t.Fatalf("FindInactiveEventSubCreators() = %+v, want empty", got)
+	}
+}
+
 func TestDumpCurrentSubscribersPropagatesStoreErrors(t *testing.T) {
 	t.Parallel()
 

@@ -246,30 +246,13 @@ func (c *Bot) replyCreatorOAuthPrompt(ctx context.Context, telegramUserID int64,
 }
 
 func (c *Bot) replyCreatorStatus(ctx context.Context, telegramUserID int64, editMsgID int, lang string) {
-	statusCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	res, err := c.creatorStatus.LoadStatus(statusCtx, telegramUserID)
-	if err != nil {
-		if !res.HasCreator {
-			c.log().Warn("LoadStatus failed", "telegram_user_id", telegramUserID, "error", err)
-			view := buildCreatorStatusErrorView(lang)
-			c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
-			return
-		}
-		c.log().Warn("LoadStatus degraded", "telegram_user_id", telegramUserID, "error", err)
-	}
-	if !res.HasCreator {
-		c.replyCreatorOAuthPrompt(ctx, telegramUserID, editMsgID, lang, false)
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
 		return
-	}
-	if res.GroupsError != nil {
-		c.log().Warn("LoadManagedGroups failed", "creator_id", res.Creator.ID, "error", res.GroupsError)
-	}
-	if res.StatusError != nil {
-		c.log().Warn("LoadStatus degraded", "creator_id", res.Creator.ID, "error", res.StatusError)
 	}
 	reconnectURL := ""
 	if res.Status.Auth == core.CreatorAuthReconnectRequired {
+		var err error
 		reconnectURL, err = c.creatorReconnectURL(ctx, telegramUserID, lang)
 		if err != nil {
 			c.log().Warn("creatorReconnectURL failed", "telegram_user_id", telegramUserID, "creator_id", res.Creator.ID, "error", err)

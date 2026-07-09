@@ -1165,6 +1165,8 @@ func (m *Metrics) Emit(_ context.Context, evt events.Event) {
 		m.RedisReadCache(evt.Fields["cache"], evt.Outcome, evt.Count)
 	case events.NameDumpJournalReplay:
 		m.DumpJournalReplay(evt.Fields["set"], evt.Outcome, evt.Count)
+	default:
+		slog.Default().Warn("observability: unhandled event name, metric not recorded", "event_name", evt.Name)
 	}
 }
 

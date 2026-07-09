@@ -163,6 +163,39 @@ func TestExecuteCreatorRecordsCleanupMetrics(t *testing.T) {
 	}
 }
 
+func TestExecuteCreatorRecordsCleanupQueueFailed(t *testing.T) {
+	t.Parallel()
+
+	obs := &resetObserverStub{}
+	uc := NewResetUseCase(resetServiceStub{
+		creatorFn: func(context.Context, int64, core.CreatorResetGroupAction) (core.CreatorResetResult, error) {
+			return core.CreatorResetResult{
+				DeletedCount: 1,
+				DeletedNames: []string{"creator1"},
+				CreatorCleanup: core.CreatorGroupCleanupSummary{
+					Action:                  core.CreatorResetKickTrackedMembers,
+					ManagedGroupCount:       2,
+					TargetedMembershipCount: 5,
+					QueueFailed:             true,
+				},
+			}, nil
+		},
+	}, obs)
+
+	if _, err := uc.Execute(t.Context(), 7, ResetScopeCreator, core.CreatorResetKickTrackedMembers); err != nil {
+		t.Fatalf("Execute(creator) error = %v", err)
+	}
+	want := []events.Event{
+		{Name: events.NameResetGroupTarget, Fields: map[string]string{"source": "creator_groups"}, Count: 2},
+		{Name: events.NameResetGroupTarget, Fields: map[string]string{"source": "creator_tracked_memberships"}, Count: 5},
+		{Name: events.NameResetGroupTarget, Fields: map[string]string{"source": "creator_cleanup_queue_failed"}, Count: 1},
+		{Name: events.NameResetExecuted, Outcome: "ok", Fields: map[string]string{"scope": "creator"}},
+	}
+	if !slices.EqualFunc(obs.events, want, equalEvents) {
+		t.Fatalf("events = %+v, want %+v", obs.events, want)
+	}
+}
+
 func TestExecuteBothFailure(t *testing.T) {
 	t.Parallel()
 

@@ -345,3 +345,37 @@ func TestPrepareEndPropagatesError(t *testing.T) {
 		t.Fatalf("PrepareEnd(%q, %q, %q, %q) returned error nil, want error from removeByTwitchFn", "c1", "creator", "u1", "viewer")
 	}
 }
+
+func TestCancelGraceDeletesGrace(t *testing.T) {
+	t.Parallel()
+
+	var gotCreator, gotTwitchUser string
+	svc := NewSubscriptionService(&subscriptionFakeStore{
+		deleteGraceFn: func(_ context.Context, creatorID, twitchUserID string) error {
+			gotCreator, gotTwitchUser = creatorID, twitchUserID
+			return nil
+		},
+	}, nil)
+
+	if err := svc.CancelGrace(t.Context(), "c1", "u1"); err != nil {
+		t.Fatalf("CancelGrace(%q, %q) returned error: %v", "c1", "u1", err)
+	}
+	if gotCreator != "c1" || gotTwitchUser != "u1" {
+		t.Fatalf("DeleteSubscriptionEndGrace called with (%q, %q), want (%q, %q)", gotCreator, gotTwitchUser, "c1", "u1")
+	}
+}
+
+func TestCancelGracePropagatesStoreError(t *testing.T) {
+	t.Parallel()
+
+	svc := NewSubscriptionService(&subscriptionFakeStore{
+		deleteGraceFn: func(context.Context, string, string) error {
+			return errors.New("boom")
+		},
+	}, nil)
+
+	err := svc.CancelGrace(t.Context(), "c1", "u1")
+	if err == nil {
+		t.Fatalf("CancelGrace(%q, %q) returned error nil, want error from deleteGraceFn", "c1", "u1")
+	}
+}

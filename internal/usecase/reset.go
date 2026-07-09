@@ -232,4 +232,7 @@ func (u *ResetUseCase) recordCreatorCleanup(ctx context.Context, cleanup core.Cr
 	u.emitTargetCount(ctx, "creator_groups", cleanup.ManagedGroupCount)
 	u.emitTargetCount(ctx, "creator_tracked_memberships", cleanup.TargetedMembershipCount)
 	u.emitTargetCount(ctx, "creator_kick_failures", cleanup.KickFailureCount)
+	if cleanup.QueueFailed {
+		u.emitTargetCount(ctx, "creator_cleanup_queue_failed", 1)
+	}
 }
