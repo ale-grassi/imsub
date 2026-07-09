@@ -28,6 +28,9 @@ other = "Grace period"
 [btn_blocklist_sync]
 other = "Remove banned users"
 
+[btn_open_settings_app]
+other = "⚙️ Open Settings App"
+
 [btn_grace_period_off]
 other = "Off, remove immediately"
 

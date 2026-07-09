@@ -103,6 +103,14 @@ func LinkButton(text, targetURL string) telego.InlineKeyboardButton {
 	return IconURLButton(text, targetURL, linkButtonEmojiID).WithStyle("primary")
 }
 
+// WebAppButton creates a button that launches a Telegram Web App (Mini App)
+// in Telegram's in-app webview, populating Telegram.WebApp.initData for the
+// launched page. Unlike a plain URL button, this keeps the user inside
+// Telegram rather than opening an external browser.
+func WebAppButton(text, webAppURL string) telego.InlineKeyboardButton {
+	return tu.InlineKeyboardButton(text).WithWebApp(&telego.WebAppInfo{URL: webAppURL})
+}
+
 // CopyLinkButton creates a copy-link action button.
 func CopyLinkButton(text, copyText string) telego.InlineKeyboardButton {
 	return CopyTextButton(text, copyText)

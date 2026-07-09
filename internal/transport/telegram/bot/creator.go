@@ -280,7 +280,7 @@ func (c *Bot) replyCreatorStatus(ctx context.Context, telegramUserID int64, edit
 			return
 		}
 	}
-	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), res.Creator, res.Status, res.Groups)
+	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), c.webAppURL(), res.Creator, res.Status, res.Groups)
 
 	if editMsgID != 0 {
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
@@ -871,7 +871,7 @@ func (c *Bot) replyCreatorStatusWithNotice(ctx context.Context, telegramUserID i
 			return view.text
 		}
 	}
-	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), res.Creator, res.Status, res.Groups)
+	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), c.webAppURL(), res.Creator, res.Status, res.Groups)
 	if strings.TrimSpace(notice) != "" {
 		view.text = notice + "\n\n" + view.text
 	}
@@ -971,7 +971,7 @@ func creatorDetailItem(text string) (ui.DetailItem, bool) {
 	return ui.DetailItem{Label: label, ValueHTML: ui.TrustedHTML(value)}, true
 }
 
-func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core.Creator, status core.Status, groups []core.ManagedGroup) sharedView {
+func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, creator core.Creator, status core.Status, groups []core.ManagedGroup) sharedView {
 	profileDisplay := ui.TwitchProfileHTML(creator.TwitchLogin, creator.TwitchDisplayName)
 	requirements := creatorStatusRequirements(lang, status, groups)
 	isActive := len(groups) > 0
@@ -1025,6 +1025,15 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 			blocklist.Style = ui.StyleSuccess
 		}
 		menuItems = append(menuItems, blocklist)
+	}
+	if strings.TrimSpace(webAppURL) != "" {
+		menuItems = append(menuItems, ui.ActionItem{
+			Kind:      ui.ActionKindWebApp,
+			Label:     i18n.Translate(lang, "btn_open_settings_app"),
+			Target:    webAppURL,
+			Style:     ui.StyleSuccess,
+			Available: true,
+		})
 	}
 	menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(resetOriginCreator), "5258096772776991776"))
 

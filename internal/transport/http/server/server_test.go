@@ -19,11 +19,14 @@ func (f fakeHealthStore) Ping(_ context.Context) error {
 	return f.pingErr
 }
 
+func noContentHandler(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+
 func testDeps(store healthStore) Dependencies {
 	return Dependencies{
 		Config: config.Config{
 			TwitchWebhookPath:   "/webhooks/twitch",
 			TelegramWebhookPath: "/webhooks/telegram",
+			WebAppPath:          "/app/creator",
 			MetricsPath:         "/metrics",
 			MetricsEnabled:      false,
 		},
@@ -35,6 +38,18 @@ func testDeps(store healthStore) Dependencies {
 			},
 			EventSubWebhook: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
 			TelegramWebhook: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
+
+			WebAppPage:            noContentHandler,
+			WebAppPageRedirect:    noContentHandler,
+			WebAppAsset:           noContentHandler,
+			WebAppStatus:          noContentHandler,
+			WebAppOAuthStart:      noContentHandler,
+			WebAppGroupPolicy:     noContentHandler,
+			WebAppGroupLanguage:   noContentHandler,
+			WebAppGroupMemberTags: noContentHandler,
+			WebAppGroupUnregister: noContentHandler,
+			WebAppGrace:           noContentHandler,
+			WebAppBlocklist:       noContentHandler,
 		},
 	}
 }
@@ -189,5 +204,56 @@ func TestNewHandlerMetricsRoute(t *testing.T) {
 	}
 	if rec.Body.Len() == 0 {
 		t.Errorf("newHandler(...).ServeHTTP(GET %s).BodyLen = %d, want > 0", deps.Config.MetricsPath, rec.Body.Len())
+	}
+}
+
+func TestNewHandlerWebAppRoutesReachable(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(fakeHealthStore{})
+	handler := newHandler(deps, nil)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/app/creator"},
+		{http.MethodGet, "/app/creator/"},
+		{http.MethodGet, "/app/creator/assets/app.js"},
+		{http.MethodGet, "/app/creator/api/status"},
+		{http.MethodPost, "/app/creator/api/oauth/start"},
+		{http.MethodPut, "/app/creator/api/groups/-100/policy"},
+		{http.MethodPut, "/app/creator/api/groups/-100/language"},
+		{http.MethodPut, "/app/creator/api/groups/-100/member-tags"},
+		{http.MethodDelete, "/app/creator/api/groups/-100"},
+		{http.MethodPut, "/app/creator/api/grace"},
+		{http.MethodPut, "/app/creator/api/blocklist"},
+	} {
+		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("newHandler(...).ServeHTTP(%s %s).StatusCode = %d, want %d", tc.method, tc.path, rec.Code, http.StatusNoContent)
+		}
+	}
+}
+
+func TestNewHandlerWebAppRoutesNotMountedWithoutPath(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(fakeHealthStore{})
+	deps.Config.WebAppPath = ""
+	handler := newHandler(deps, nil)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	// With no WebAppPath configured, the route isn't registered at all, so
+	// the request falls through to the catch-all "/" handler (a redirect)
+	// rather than reaching the (unused) WebAppPage handler, which would have
+	// returned 204 per the noContentHandler stub.
+	if rec.Code == http.StatusNoContent {
+		t.Errorf("newHandler(...).ServeHTTP(GET /app/creator/).StatusCode = %d, want anything but %d (webapp route must not be mounted)", rec.Code, http.StatusNoContent)
 	}
 }

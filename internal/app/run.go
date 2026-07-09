@@ -27,6 +27,8 @@ import (
 	"imsub/internal/platform/ratelimit"
 	"imsub/internal/transport/http/handlers"
 	"imsub/internal/transport/http/server"
+	"imsub/internal/transport/http/webapp"
+	webapppages "imsub/internal/transport/http/webapp/pages"
 	telegrambot "imsub/internal/transport/telegram/bot"
 	telegramclient "imsub/internal/transport/telegram/client"
 	telegramgroups "imsub/internal/transport/telegram/groups"
@@ -161,6 +163,7 @@ func Run() error {
 	groupPolicyUpdateUC := usecase.NewGroupPolicyUpdateUseCase(s, eventSink)
 	groupLanguageUpdateUC := usecase.NewGroupLanguageUpdateUseCase(s, eventSink)
 	groupMemberTagUpdateUC := usecase.NewGroupMemberTagUpdateUseCase(s, eventSink)
+	creatorGraceUpdateUC := usecase.NewCreatorGraceUpdateUseCase(s, eventSink)
 	creatorActivationUC := usecase.NewCreatorActivationUseCase(eventSubSvc, eventSink)
 	jobRunner := jobs.NewRunner(logger, eventSink)
 	subscriberTask := jobs.NewSubscriberTask(reconcileSvc)
@@ -171,6 +174,7 @@ func Run() error {
 	var godAccess = core.NewGodAccessChecker(cfg.GodTelegramUserIDs...)
 	integrityTask := jobs.NewIntegrityAuditTask(s, logger, eventSink)
 	blocklistSvc = core.NewCreatorBlocklistService(s, twitchAPI, tgGroups, logger)
+	creatorBlocklistUpdateUC := usecase.NewCreatorBlocklistUpdateUseCase(blocklistSvc, eventSink)
 	var groupBootstrapSvc *core.GroupBootstrapService
 	var mtprotoClient *telegrammtproto.Client
 	if cfg.MTProtoEnabled() {
@@ -283,6 +287,21 @@ func Run() error {
 		BlocklistUnban:    blocklistSvc.HandleUnbanEvent,
 	})
 
+	webAppController := webapp.New(webapp.Dependencies{
+		Config:          cfg,
+		Logger:          logger,
+		Events:          eventSink,
+		OAuthStateStore: s,
+		CreatorStatus:   creatorStatusUC,
+		GroupPolicy:     groupPolicyUpdateUC,
+		GroupLanguage:   groupLanguageUpdateUC,
+		GroupMemberTags: groupMemberTagUpdateUC,
+		GroupUnregister: groupUnregistrationUC,
+		Grace:           creatorGraceUpdateUC,
+		Blocklist:       creatorBlocklistUpdateUC,
+	})
+	webAppPage, webAppPageRedirect, webAppAsset := webapppages.New(cfg.WebAppPath)
+
 	readyFlag := readiness.New()
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -324,6 +343,18 @@ func Run() error {
 				TwitchCallback:  httpController.TwitchCallback,
 				EventSubWebhook: httpController.EventSubWebhook,
 				TelegramWebhook: httpController.TelegramWebhook,
+
+				WebAppPage:            webAppPage,
+				WebAppPageRedirect:    webAppPageRedirect,
+				WebAppAsset:           webAppAsset,
+				WebAppStatus:          webAppController.Status,
+				WebAppOAuthStart:      webAppController.OAuthStart,
+				WebAppGroupPolicy:     webAppController.GroupPolicy,
+				WebAppGroupLanguage:   webAppController.GroupLanguage,
+				WebAppGroupMemberTags: webAppController.GroupMemberTags,
+				WebAppGroupUnregister: webAppController.GroupUnregister,
+				WebAppGrace:           webAppController.Grace,
+				WebAppBlocklist:       webAppController.Blocklist,
 			},
 		})
 	})
@@ -350,7 +381,7 @@ func Run() error {
 	startupRec.Ready("ok")
 
 	g.Go(func() error {
-		if err := configureBotCommands(gctx, tgBot, tgLimiter, startupRec); err != nil {
+		if err := configureBotCommands(gctx, tgBot, tgLimiter, startupRec, cfg.PublicBaseURL+cfg.WebAppPath); err != nil {
 			logger.Warn("telegram metadata setup failed", "err", err)
 		}
 		return nil
@@ -536,7 +567,7 @@ func newTelegramAPICaller() telegoapi.Caller {
 	}
 }
 
-func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratelimit.RateLimiter, recorder *startup.Recorder) error {
+func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratelimit.RateLimiter, recorder *startup.Recorder, webAppURL string) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		return recorder.Phase("telegram_set_commands", func() error {
@@ -580,6 +611,25 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 				Description: "ImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\nHow it works\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\nCommands\n/start — connect Twitch and see available groups\n/creator — set up a creator account\n/reset — delete your linked data\n/info — about this bot\n\nProject: github.com/ale-grassi/imsub\nLicense: MIT",
 			}); err != nil {
 				return fmt.Errorf("set my description: %w", err)
+			}
+			return nil
+		})
+	})
+	g.Go(func() error {
+		return recorder.Phase("telegram_set_menu_button", func() error {
+			if err := tgLimiter.Wait(gctx, 0); err != nil {
+				return fmt.Errorf("limiter wait for menu button: %w", err)
+			}
+			if err := bot.SetChatMenuButton(gctx, &telego.SetChatMenuButtonParams{
+				MenuButton: &telego.MenuButtonWebApp{
+					Type: telego.ButtonTypeWebApp,
+					Text: "Settings",
+					WebApp: telego.WebAppInfo{
+						URL: webAppURL,
+					},
+				},
+			}); err != nil {
+				return fmt.Errorf("set chat menu button: %w", err)
 			}
 			return nil
 		})

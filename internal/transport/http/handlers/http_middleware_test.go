@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func TestFixedWindowRateLimiter(t *testing.T) {
 func TestSecurityHeaders(t *testing.T) {
 	t.Parallel()
 
-	h := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := SecurityHeaders("/app/creator", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/x", nil)
@@ -75,8 +76,47 @@ func TestSecurityHeaders(t *testing.T) {
 	if rec.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatal("missing Referrer-Policy")
 	}
-	if rec.Header().Get("Content-Security-Policy") == "" {
+	csp := rec.Header().Get("Content-Security-Policy")
+	if csp == "" {
 		t.Fatal("missing Content-Security-Policy")
+	}
+	if !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Fatalf("non-webapp path CSP = %q, want frame-ancestors 'none' (must not be relaxed)", csp)
+	}
+}
+
+func TestSecurityHeadersRelaxesPolicyOnlyUnderWebAppPrefix(t *testing.T) {
+	t.Parallel()
+
+	h := SecurityHeaders("/app/creator", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	webAppReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/assets/app.js", nil)
+	webAppRec := httptest.NewRecorder()
+	h.ServeHTTP(webAppRec, webAppReq)
+
+	webAppCSP := webAppRec.Header().Get("Content-Security-Policy")
+	if strings.Contains(webAppCSP, "frame-ancestors 'none'") {
+		t.Fatalf("webapp path CSP = %q, want frame-ancestors to allow Telegram embedding", webAppCSP)
+	}
+	if !strings.Contains(webAppCSP, "https://telegram.org") {
+		t.Fatalf("webapp path CSP = %q, want telegram.org allowed in script-src", webAppCSP)
+	}
+	if webAppRec.Header().Get("X-Frame-Options") != "" {
+		t.Fatalf("webapp path X-Frame-Options = %q, want unset (CSP frame-ancestors governs instead)", webAppRec.Header().Get("X-Frame-Options"))
+	}
+
+	otherReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
+	otherRec := httptest.NewRecorder()
+	h.ServeHTTP(otherRec, otherReq)
+
+	otherCSP := otherRec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(otherCSP, "frame-ancestors 'none'") {
+		t.Fatalf("non-webapp path CSP = %q, want unchanged strict policy", otherCSP)
+	}
+	if otherRec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("non-webapp path X-Frame-Options = %q, want DENY", otherRec.Header().Get("X-Frame-Options"))
 	}
 }
 

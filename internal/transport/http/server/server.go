@@ -32,6 +32,18 @@ type Handlers struct {
 	TwitchCallback  http.HandlerFunc
 	EventSubWebhook http.HandlerFunc
 	TelegramWebhook http.HandlerFunc
+
+	WebAppPage            http.HandlerFunc
+	WebAppPageRedirect    http.HandlerFunc
+	WebAppAsset           http.HandlerFunc
+	WebAppStatus          http.HandlerFunc
+	WebAppOAuthStart      http.HandlerFunc
+	WebAppGroupPolicy     http.HandlerFunc
+	WebAppGroupLanguage   http.HandlerFunc
+	WebAppGroupMemberTags http.HandlerFunc
+	WebAppGroupUnregister http.HandlerFunc
+	WebAppGrace           http.HandlerFunc
+	WebAppBlocklist       http.HandlerFunc
 }
 
 // Dependencies configures HTTP server construction and lifecycle.
@@ -87,7 +99,28 @@ func newMux(deps Dependencies) *http.ServeMux {
 		mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
 	}
 
+	registerWebAppRoutes(mux, deps, sensitiveLimiter)
+
 	return mux
+}
+
+func registerWebAppRoutes(mux *http.ServeMux, deps Dependencies, limiter *httphandlers.FixedWindowRateLimiter) {
+	base := deps.Config.WebAppPath
+	if base == "" {
+		return
+	}
+	mux.Handle("GET "+base, withForegroundOperation("http_webapp_page_redirect", deps.Handlers.WebAppPageRedirect))
+	mux.Handle("GET "+base+"/", withForegroundOperation("http_webapp_page", deps.Handlers.WebAppPage))
+	mux.Handle("GET "+base+"/assets/{file...}", withForegroundOperation("http_webapp_asset", deps.Handlers.WebAppAsset))
+
+	mux.Handle("GET "+base+"/api/status", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_status", deps.Handlers.WebAppStatus)))
+	mux.Handle("POST "+base+"/api/oauth/start", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_oauth_start", deps.Handlers.WebAppOAuthStart)))
+	mux.Handle("PUT "+base+"/api/groups/{chatID}/policy", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_policy", deps.Handlers.WebAppGroupPolicy)))
+	mux.Handle("PUT "+base+"/api/groups/{chatID}/language", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_language", deps.Handlers.WebAppGroupLanguage)))
+	mux.Handle("PUT "+base+"/api/groups/{chatID}/member-tags", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_member_tags", deps.Handlers.WebAppGroupMemberTags)))
+	mux.Handle("DELETE "+base+"/api/groups/{chatID}", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_unregister", deps.Handlers.WebAppGroupUnregister)))
+	mux.Handle("PUT "+base+"/api/grace", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_grace", deps.Handlers.WebAppGrace)))
+	mux.Handle("PUT "+base+"/api/blocklist", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_blocklist", deps.Handlers.WebAppBlocklist)))
 }
 
 func withForegroundOperation(operation string, next http.Handler) http.Handler {
@@ -99,7 +132,7 @@ func withForegroundOperation(operation string, next http.Handler) http.Handler {
 func newHandler(deps Dependencies, logger *slog.Logger) http.Handler {
 	logger = loggerOrDefault(logger)
 
-	handler := httphandlers.SecurityHeaders(newMux(deps))
+	handler := httphandlers.SecurityHeaders(deps.Config.WebAppPath, newMux(deps))
 	if deps.Metrics != nil {
 		quietRoutes := []string{"GET /healthz", "GET " + deps.Config.MetricsPath}
 		handler = deps.Metrics.Middleware(logger, quietRoutes, handler)

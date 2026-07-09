@@ -1,0 +1,81 @@
+package webapp
+
+import (
+	"net/http"
+
+	"imsub/internal/core"
+)
+
+type statusCreatorJSON struct {
+	TwitchLogin          string `json:"twitch_login"`
+	TwitchDisplayName    string `json:"twitch_display_name"`
+	AuthStatus           string `json:"auth_status"`
+	SubscriptionEndGrace string `json:"subscription_end_grace"`
+	BlocklistSyncEnabled bool   `json:"blocklist_sync_enabled"`
+}
+
+type statusGroupJSON struct {
+	ChatID               int64  `json:"chat_id"`
+	GroupName            string `json:"group_name"`
+	Language             string `json:"language"`
+	Policy               string `json:"policy"`
+	MemberTagSyncEnabled bool   `json:"member_tag_sync_enabled"`
+}
+
+type statusResponse struct {
+	HasCreator      bool               `json:"has_creator"`
+	Creator         *statusCreatorJSON `json:"creator,omitempty"`
+	Groups          []statusGroupJSON  `json:"groups,omitempty"`
+	SubscriberCount int64              `json:"subscriber_count,omitempty"`
+	IsDegraded      bool               `json:"is_degraded"`
+}
+
+func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
+	userID, ok := telegramUserIDFromContext(r.Context())
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "invalid_init_data")
+		return
+	}
+
+	result, err := c.creatorStatusUC.LoadStatus(r.Context(), userID)
+	if err != nil && !result.HasCreator {
+		writeAPIError(w, http.StatusInternalServerError, "load_status_failed")
+		return
+	}
+	if !result.HasCreator {
+		writeAPIError(w, http.StatusNotFound, "not_registered")
+		return
+	}
+
+	groups := make([]statusGroupJSON, 0, len(result.Groups))
+	for _, g := range result.Groups {
+		groups = append(groups, statusGroupJSON{
+			ChatID:               g.ChatID,
+			GroupName:            g.GroupName,
+			Language:             g.Language,
+			Policy:               string(g.Policy),
+			MemberTagSyncEnabled: g.MemberTagSyncEnabled,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, statusResponse{
+		HasCreator: true,
+		Creator: &statusCreatorJSON{
+			TwitchLogin:          result.Creator.TwitchLogin,
+			TwitchDisplayName:    result.Creator.TwitchDisplayName,
+			AuthStatus:           string(result.Creator.AuthStatus),
+			SubscriptionEndGrace: subscriptionEndGraceOrOff(result.Creator.SubscriptionEndGrace),
+			BlocklistSyncEnabled: result.Creator.BlocklistSyncEnabled,
+		},
+		Groups:          groups,
+		SubscriberCount: result.Status.SubscriberCount,
+		IsDegraded:      result.IsDegraded,
+	})
+}
+
+func subscriptionEndGraceOrOff(g core.SubscriptionEndGrace) string {
+	if g == "" {
+		return string(core.SubscriptionEndGraceOff)
+	}
+	return string(g)
+}

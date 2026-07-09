@@ -28,6 +28,9 @@ other = "Periodo di tolleranza"
 [btn_blocklist_sync]
 other = "Rimuovi bannati"
 
+[btn_open_settings_app]
+other = "⚙️ Apri app impostazioni"
+
 [btn_grace_period_off]
 other = "Disattivato, rimuovi subito"
 

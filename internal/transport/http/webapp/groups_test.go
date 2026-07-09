@@ -1,0 +1,214 @@
+package webapp
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"imsub/internal/core"
+	"imsub/internal/usecase"
+)
+
+type groupsStoreStub struct {
+	ownedCreatorFn       func(context.Context, int64) (core.Creator, bool, error)
+	groupByChatFn        func(context.Context, int64) (core.ManagedGroup, bool, error)
+	upsertFn             func(context.Context, core.ManagedGroup) error
+	trackedMemberIDsFn   func(context.Context, int64) ([]int64, error)
+	createCleanupJobFn   func(context.Context, core.MemberCleanupJob) (core.MemberCleanupJob, error)
+	deleteManagedGroupFn func(context.Context, int64) error
+}
+
+func (s groupsStoreStub) OwnedCreatorForUser(ctx context.Context, ownerTelegramID int64) (core.Creator, bool, error) {
+	return s.ownedCreatorFn(ctx, ownerTelegramID)
+}
+
+func (s groupsStoreStub) ManagedGroupByChatID(ctx context.Context, chatID int64) (core.ManagedGroup, bool, error) {
+	return s.groupByChatFn(ctx, chatID)
+}
+
+func (s groupsStoreStub) UpsertManagedGroup(ctx context.Context, group core.ManagedGroup) error {
+	return s.upsertFn(ctx, group)
+}
+
+func (s groupsStoreStub) ListTrackedGroupMemberIDs(ctx context.Context, chatID int64) ([]int64, error) {
+	return s.trackedMemberIDsFn(ctx, chatID)
+}
+
+func (s groupsStoreStub) CreateMemberCleanupJob(ctx context.Context, job core.MemberCleanupJob) (core.MemberCleanupJob, error) {
+	return s.createCleanupJobFn(ctx, job)
+}
+
+func (s groupsStoreStub) DeleteManagedGroup(ctx context.Context, chatID int64) error {
+	return s.deleteManagedGroupFn(ctx, chatID)
+}
+
+func newTestGroupsStore(creatorID string, group core.ManagedGroup, groupFound bool) groupsStoreStub {
+	return groupsStoreStub{
+		ownedCreatorFn: func(context.Context, int64) (core.Creator, bool, error) {
+			return core.Creator{ID: creatorID}, true, nil
+		},
+		groupByChatFn: func(context.Context, int64) (core.ManagedGroup, bool, error) {
+			return group, groupFound, nil
+		},
+		upsertFn:             func(context.Context, core.ManagedGroup) error { return nil },
+		trackedMemberIDsFn:   func(context.Context, int64) ([]int64, error) { return nil, nil },
+		createCleanupJobFn:   func(_ context.Context, job core.MemberCleanupJob) (core.MemberCleanupJob, error) { return job, nil },
+		deleteManagedGroupFn: func(context.Context, int64) error { return nil },
+	}
+}
+
+func requestWithChatID(t *testing.T, method, path, chatID string, body []byte) *http.Request {
+	t.Helper()
+	req := authedRequest(t, method, path, body)
+	req.SetPathValue("chatID", chatID)
+	return req
+}
+
+func TestHandleGroupPolicyUpdated(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1", Policy: core.GroupPolicyObserve}, true)
+	uc := usecase.NewGroupPolicyUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupPolicy: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/policy", "-100", []byte(`{"policy":"kick"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupPolicy(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"updated"`) {
+		t.Fatalf("body = %s, want updated outcome", rec.Body.String())
+	}
+}
+
+func TestHandleGroupPolicyNotManaged(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{}, false)
+	uc := usecase.NewGroupPolicyUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupPolicy: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/policy", "-100", []byte(`{"policy":"kick"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupPolicy(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+func TestHandleGroupPolicyNotOwner(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "someone-else", Policy: core.GroupPolicyObserve}, true)
+	uc := usecase.NewGroupPolicyUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupPolicy: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/policy", "-100", []byte(`{"policy":"kick"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupPolicy(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
+func TestHandleGroupPolicyMalformedBody(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1"}, true)
+	uc := usecase.NewGroupPolicyUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupPolicy: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/policy", "-100", []byte(`not-json`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupPolicy(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+func TestHandleGroupPolicyInvalidChatID(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{}, false)
+	uc := usecase.NewGroupPolicyUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupPolicy: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/abc/policy", "abc", []byte(`{"policy":"kick"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupPolicy(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+func TestHandleGroupLanguageUpdated(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1", Language: "en"}, true)
+	uc := usecase.NewGroupLanguageUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupLanguage: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/language", "-100", []byte(`{"language":"it"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupLanguage(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"updated"`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleGroupMemberTagsUpdated(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1", MemberTagSyncEnabled: false}, true)
+	uc := usecase.NewGroupMemberTagUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupMemberTags: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/member-tags", "-100", []byte(`{"enabled":true}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupMemberTags(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"updated"`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleGroupUnregisterUnregistered(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1"}, true)
+	uc := usecase.NewGroupUnregistrationUseCase(store, nil, core.NewGodAccessChecker(), nil)
+	ctrl := newController(t, Dependencies{GroupUnregister: uc})
+
+	req := requestWithChatID(t, http.MethodDelete, "/app/creator/api/groups/-100", "-100", []byte(`{"action":"keep_members"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupUnregister(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unregistered"`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleGroupUnregisterInvalidAction(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1"}, true)
+	uc := usecase.NewGroupUnregistrationUseCase(store, nil, core.NewGodAccessChecker(), nil)
+	ctrl := newController(t, Dependencies{GroupUnregister: uc})
+
+	req := requestWithChatID(t, http.MethodDelete, "/app/creator/api/groups/-100", "-100", []byte(`{"action":"delete_everything"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupUnregister(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
