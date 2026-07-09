@@ -164,34 +164,44 @@ func (r *ResetService) ViewerGroupNames(ctx context.Context, telegramUserID int6
 	return r.SubLinkedGroupNamesForUser(ctx, telegramUserID)
 }
 
+// loadOwnedCreatorGroups loads the creator owned by ownerTelegramID (if any)
+// along with its managed groups. The returned hasCreator is false when the
+// user does not own a creator, in which case creator and groups are zero-valued.
+func (r *ResetService) loadOwnedCreatorGroups(ctx context.Context, ownerTelegramID int64) (creator Creator, groups []ManagedGroup, hasCreator bool, err error) {
+	creator, hasCreator, err = r.store.OwnedCreatorForUser(ctx, ownerTelegramID)
+	if err != nil {
+		return Creator{}, nil, false, fmt.Errorf("load owned creator: %w", err)
+	}
+	if !hasCreator {
+		return Creator{}, nil, false, nil
+	}
+	groups, err = r.store.ListManagedGroupsByCreator(ctx, creator.ID)
+	if err != nil {
+		return Creator{}, nil, false, fmt.Errorf("list managed groups by creator %s: %w", creator.ID, err)
+	}
+	return creator, groups, true, nil
+}
+
 // CountCreatorGroups returns how many managed groups are owned by the creator.
 func (r *ResetService) CountCreatorGroups(ctx context.Context, telegramUserID int64) (int, error) {
-	creator, hasCreator, err := r.store.OwnedCreatorForUser(ctx, telegramUserID)
+	_, groups, hasCreator, err := r.loadOwnedCreatorGroups(ctx, telegramUserID)
 	if err != nil {
-		return 0, fmt.Errorf("load owned creator: %w", err)
+		return 0, err
 	}
 	if !hasCreator {
 		return 0, nil
-	}
-	groups, err := r.store.ListManagedGroupsByCreator(ctx, creator.ID)
-	if err != nil {
-		return 0, fmt.Errorf("list managed groups by creator %s: %w", creator.ID, err)
 	}
 	return len(groups), nil
 }
 
 // CreatorGroupNames returns sorted managed group names owned by the creator.
 func (r *ResetService) CreatorGroupNames(ctx context.Context, telegramUserID int64) ([]string, error) {
-	creator, hasCreator, err := r.store.OwnedCreatorForUser(ctx, telegramUserID)
+	_, groups, hasCreator, err := r.loadOwnedCreatorGroups(ctx, telegramUserID)
 	if err != nil {
-		return nil, fmt.Errorf("load owned creator: %w", err)
+		return nil, err
 	}
 	if !hasCreator {
 		return nil, nil
-	}
-	groups, err := r.store.ListManagedGroupsByCreator(ctx, creator.ID)
-	if err != nil {
-		return nil, fmt.Errorf("list managed groups by creator %s: %w", creator.ID, err)
 	}
 	names := make([]string, 0, len(groups))
 	for _, group := range groups {
@@ -478,18 +488,14 @@ func (r *ResetService) cleanupCreatorGroupsForReset(ctx context.Context, ownerTe
 		action = CreatorResetKeepMembers
 	}
 
-	creator, hasCreator, err := r.store.OwnedCreatorForUser(ctx, ownerTelegramID)
+	creator, groups, hasCreator, err := r.loadOwnedCreatorGroups(ctx, ownerTelegramID)
 	if err != nil {
-		return CreatorGroupCleanupSummary{}, fmt.Errorf("load owned creator: %w", err)
+		return CreatorGroupCleanupSummary{}, err
 	}
 	if !hasCreator {
 		return CreatorGroupCleanupSummary{Action: action}, nil
 	}
 
-	groups, err := r.store.ListManagedGroupsByCreator(ctx, creator.ID)
-	if err != nil {
-		return CreatorGroupCleanupSummary{}, fmt.Errorf("list managed groups by creator %s: %w", creator.ID, err)
-	}
 	summary := CreatorGroupCleanupSummary{
 		Action:            action,
 		ManagedGroupCount: len(groups),

@@ -490,6 +490,50 @@ func TestListEventSubsRetriesOnServerError(t *testing.T) {
 	}
 }
 
+func TestListEventSubsStopsAtMaxPages(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	client := NewClient(testConfig(), &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return response(http.StatusOK, `{"data":[],"pagination":{"cursor":"same-cursor"}}`), nil
+		}),
+	})
+	client.appToken = "app-token"
+	client.appTokenExpires = time.Now().Add(time.Hour)
+
+	_, err := client.ListEventSubs(t.Context(), core.ListEventSubsOpts{})
+	if !errors.Is(err, errEventSubListPages) {
+		t.Fatalf("ListEventSubs error = %v, want errors.Is(..., errEventSubListPages)=true", err)
+	}
+	if got := calls.Load(); got != eventSubListMaxPages {
+		t.Fatalf("helix calls = %d, want %d", got, eventSubListMaxPages)
+	}
+}
+
+func TestEnabledEventSubTypesStopsAtMaxPages(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	client := NewClient(testConfig(), &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return response(http.StatusOK, `{"data":[],"pagination":{"cursor":"same-cursor"}}`), nil
+		}),
+	})
+	client.appToken = "app-token"
+	client.appTokenExpires = time.Now().Add(time.Hour)
+
+	_, err := client.EnabledEventSubTypes(t.Context(), "111")
+	if !errors.Is(err, errEventSubListPages) {
+		t.Fatalf("EnabledEventSubTypes error = %v, want errors.Is(..., errEventSubListPages)=true", err)
+	}
+	if got := calls.Load(); got != eventSubListMaxPages {
+		t.Fatalf("helix calls = %d, want %d", got, eventSubListMaxPages)
+	}
+}
+
 type recordingSink struct {
 	mu     sync.Mutex
 	events []events.Event

@@ -212,6 +212,13 @@ func TestRedisCommandMetrics(t *testing.T) {
 	}
 }
 
+func TestEmitUnknownEventNameDoesNotPanic(t *testing.T) {
+	t.Parallel()
+
+	m := New()
+	m.Emit(context.Background(), events.Event{Name: "not_a_real_event", Outcome: "ok"})
+}
+
 func TestBackgroundJobStateAndItems(t *testing.T) {
 	t.Parallel()
 
