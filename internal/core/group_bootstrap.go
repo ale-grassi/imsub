@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"imsub/internal/events"
-	"imsub/internal/transport/telegram/mtproto"
 )
 
 type groupBootstrapStore interface {
@@ -28,7 +27,7 @@ type groupBootstrapGroupOps interface {
 }
 
 type groupBootstrapMTProto interface {
-	DumpMembersViaInvite(ctx context.Context, inviteLink string) ([]mtproto.Member, error)
+	DumpMembersViaInvite(ctx context.Context, inviteLink string) ([]TelegramMember, error)
 	SelfUserID() int64
 }
 
@@ -168,7 +167,7 @@ func (s *GroupBootstrapService) bootstrapAttempt(ctx context.Context, group Mana
 		if err := s.store.RemoveTrackedGroupMember(ctx, group.ChatID, member.TelegramUserID); err != nil {
 			return counts, fmt.Errorf("remove stale tracked member %d: %w", member.TelegramUserID, err)
 		}
-		if err := s.store.UpsertUntrackedGroupMember(ctx, group.ChatID, member.TelegramUserID, SourceMTProtoBootstrap, mtproto.StatusText(member), now); err != nil {
+		if err := s.store.UpsertUntrackedGroupMember(ctx, group.ChatID, member.TelegramUserID, SourceMTProtoBootstrap, TelegramMemberStatusText(member), now); err != nil {
 			return counts, fmt.Errorf("upsert untracked member %d: %w", member.TelegramUserID, err)
 		}
 		counts.untracked++
@@ -214,15 +213,15 @@ func classifyBootstrapError(err error) string {
 	if err == nil {
 		return "ok"
 	}
-	if stage, ok := mtproto.Stage(err); ok {
+	if stage, ok := BootstrapStage(err); ok {
 		return stage
 	}
 	return "failed"
 }
 
-func shouldSkipBootstrapMember(member mtproto.Member, selfUserID int64) bool {
+func shouldSkipBootstrapMember(member TelegramMember, selfUserID int64) bool {
 	if member.TelegramUserID == 0 || member.TelegramUserID == selfUserID || member.IsBot {
 		return true
 	}
-	return member.Role == mtproto.MemberRoleAdmin || member.Role == mtproto.MemberRoleCreator
+	return member.Role == MemberRoleAdmin || member.Role == MemberRoleCreator
 }

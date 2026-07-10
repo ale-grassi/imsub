@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/gotd/td/telegram/peers/members"
+
+	"imsub/internal/core"
 )
 
 func TestNewRejectsInvalidConfig(t *testing.T) {
@@ -33,28 +35,19 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
-func TestStageExtractsWrappedStageError(t *testing.T) {
-	t.Parallel()
-
-	stage, ok := Stage(errors.Join(errors.New("wrapper"), StageError{Stage: "join_failed", Err: errors.New("boom")}))
-	if !ok || stage != "join_failed" {
-		t.Fatalf("Stage() = (%q, %v), want (%q, true)", stage, ok, "join_failed")
-	}
-}
-
 func TestRoleFromStatus(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		status      members.Status
-		wantRole    MemberRole
+		wantRole    core.MemberRole
 		wantInclude bool
 	}{
-		{status: members.Plain, wantRole: MemberRoleMember, wantInclude: true},
-		{status: members.Creator, wantRole: MemberRoleCreator, wantInclude: true},
-		{status: members.Admin, wantRole: MemberRoleAdmin, wantInclude: true},
-		{status: members.Banned, wantRole: MemberRoleRestricted, wantInclude: false},
-		{status: members.Left, wantRole: MemberRoleRestricted, wantInclude: false},
+		{status: members.Plain, wantRole: core.MemberRoleMember, wantInclude: true},
+		{status: members.Creator, wantRole: core.MemberRoleCreator, wantInclude: true},
+		{status: members.Admin, wantRole: core.MemberRoleAdmin, wantInclude: true},
+		{status: members.Banned, wantRole: core.MemberRoleRestricted, wantInclude: false},
+		{status: members.Left, wantRole: core.MemberRoleRestricted, wantInclude: false},
 	}
 
 	for _, tc := range tests {
@@ -62,13 +55,5 @@ func TestRoleFromStatus(t *testing.T) {
 		if gotRole != tc.wantRole || gotInclude != tc.wantInclude {
 			t.Fatalf("roleFromStatus(%v) = (%q, %v), want (%q, %v)", tc.status, gotRole, gotInclude, tc.wantRole, tc.wantInclude)
 		}
-	}
-}
-
-func TestStatusTextDefaultsToMember(t *testing.T) {
-	t.Parallel()
-
-	if got := StatusText(Member{}); got != string(MemberRoleMember) {
-		t.Fatalf("StatusText(Member{}) = %q, want %q", got, MemberRoleMember)
 	}
 }

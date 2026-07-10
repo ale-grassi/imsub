@@ -14,6 +14,8 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/peers"
 	"github.com/gotd/td/telegram/peers/members"
+
+	"imsub/internal/core"
 )
 
 var errUnauthorizedSession = errors.New("mtproto session is not authorized")
@@ -28,26 +30,6 @@ var (
 	errListChannelMembers    = errors.New("list channel members")
 	errListChatMembers       = errors.New("list chat members")
 )
-
-// MemberRole classifies a dumped Telegram member.
-type MemberRole string
-
-// Dumped member roles.
-const (
-	MemberRoleMember     MemberRole = "member"
-	MemberRoleRestricted MemberRole = "restricted"
-	MemberRoleAdmin      MemberRole = "admin"
-	MemberRoleCreator    MemberRole = "creator"
-)
-
-// Member is one Telegram user observed through MTProto.
-type Member struct {
-	TelegramUserID int64
-	Username       string
-	DisplayName    string
-	IsBot          bool
-	Role           MemberRole
-}
 
 // Client wraps one operator-managed MTProto user session.
 type Client struct {
@@ -109,19 +91,19 @@ func (c *Client) SelfUserID() int64 {
 
 // DumpMembersViaInvite joins a chat using the provided invite link if needed,
 // lists members, and keeps the MTProto user in the group.
-func (c *Client) DumpMembersViaInvite(ctx context.Context, inviteLink string) ([]Member, error) {
+func (c *Client) DumpMembersViaInvite(ctx context.Context, inviteLink string) ([]core.TelegramMember, error) {
 	if c == nil {
 		return nil, errNilClient
 	}
-	var dumped []Member
+	var dumped []core.TelegramMember
 	if err := c.run(ctx, func(ctx context.Context, _ *telegram.Client, manager *peers.Manager) error {
 		peer, err := manager.JoinLink(ctx, inviteLink)
 		if err != nil {
-			return StageError{Stage: "join_failed", Err: err}
+			return core.BootstrapStageError{Stage: "join_failed", Err: err}
 		}
 		membersDump, listErr := dumpPeerMembers(ctx, peer)
 		if listErr != nil {
-			return StageError{Stage: "list_failed", Err: listErr}
+			return core.BootstrapStageError{Stage: "list_failed", Err: listErr}
 		}
 		dumped = membersDump
 		return nil
@@ -132,19 +114,19 @@ func (c *Client) DumpMembersViaInvite(ctx context.Context, inviteLink string) ([
 }
 
 // DumpMembersByChatID lists members for a chat already known to the MTProto session.
-func (c *Client) DumpMembersByChatID(ctx context.Context, chatID int64) ([]Member, error) {
+func (c *Client) DumpMembersByChatID(ctx context.Context, chatID int64) ([]core.TelegramMember, error) {
 	if c == nil {
 		return nil, errNilClient
 	}
-	var dumped []Member
+	var dumped []core.TelegramMember
 	if err := c.run(ctx, func(ctx context.Context, _ *telegram.Client, manager *peers.Manager) error {
 		peer, err := manager.ResolveTDLibID(ctx, constant.TDLibPeerID(chatID))
 		if err != nil {
-			return StageError{Stage: "resolve_failed", Err: err}
+			return core.BootstrapStageError{Stage: "resolve_failed", Err: err}
 		}
 		membersDump, listErr := dumpPeerMembers(ctx, peer)
 		if listErr != nil {
-			return StageError{Stage: "list_failed", Err: listErr}
+			return core.BootstrapStageError{Stage: "list_failed", Err: listErr}
 		}
 		dumped = membersDump
 		return nil
@@ -152,29 +134,6 @@ func (c *Client) DumpMembersByChatID(ctx context.Context, chatID int64) ([]Membe
 		return nil, err
 	}
 	return dumped, nil
-}
-
-// StageError reports the bootstrap stage that failed.
-type StageError struct {
-	Stage string
-	Err   error
-}
-
-func (e StageError) Error() string {
-	return fmt.Sprintf("%s: %v", e.Stage, e.Err)
-}
-
-func (e StageError) Unwrap() error {
-	return e.Err
-}
-
-// Stage returns the normalized MTProto bootstrap stage for err, if any.
-func Stage(err error) (string, bool) {
-	var stageErr StageError
-	if !errors.As(err, &stageErr) {
-		return "", false
-	}
-	return stageErr.Stage, true
 }
 
 func (c *Client) run(ctx context.Context, fn func(context.Context, *telegram.Client, *peers.Manager) error) error {
@@ -206,12 +165,12 @@ func (c *Client) run(ctx context.Context, fn func(context.Context, *telegram.Cli
 	return nil
 }
 
-func dumpPeerMembers(ctx context.Context, peer peers.Peer) ([]Member, error) {
-	membersOut := make([]Member, 0, 64)
-	appendMember := func(user peers.User, role MemberRole) {
+func dumpPeerMembers(ctx context.Context, peer peers.Peer) ([]core.TelegramMember, error) {
+	membersOut := make([]core.TelegramMember, 0, 64)
+	appendMember := func(user peers.User, role core.MemberRole) {
 		username, _ := user.Username()
 		_, isBot := user.ToBot()
-		membersOut = append(membersOut, Member{
+		membersOut = append(membersOut, core.TelegramMember{
 			TelegramUserID: user.ID(),
 			Username:       username,
 			DisplayName:    user.VisibleName(),
@@ -247,25 +206,17 @@ func dumpPeerMembers(ctx context.Context, peer peers.Peer) ([]Member, error) {
 	return membersOut, nil
 }
 
-func roleFromStatus(status members.Status) (MemberRole, bool) {
+func roleFromStatus(status members.Status) (core.MemberRole, bool) {
 	switch status {
 	case members.Plain:
-		return MemberRoleMember, true
+		return core.MemberRoleMember, true
 	case members.Creator:
-		return MemberRoleCreator, true
+		return core.MemberRoleCreator, true
 	case members.Admin:
-		return MemberRoleAdmin, true
+		return core.MemberRoleAdmin, true
 	case members.Banned, members.Left:
-		return MemberRoleRestricted, false
+		return core.MemberRoleRestricted, false
 	default:
-		return MemberRoleMember, false
+		return core.MemberRoleMember, false
 	}
-}
-
-// StatusText normalizes a dumped member role into the persistence status field.
-func StatusText(member Member) string {
-	if member.Role == "" {
-		return string(MemberRoleMember)
-	}
-	return string(member.Role)
 }

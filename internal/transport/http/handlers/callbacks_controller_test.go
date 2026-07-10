@@ -111,7 +111,54 @@ func TestTwitchCallbackMissingParams(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("TwitchCallback(missing state/code).StatusCode = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
-	if len(obs.events) != 1 || obs.events[0].Name != events.NameOAuthCallback || obs.events[0].Outcome != "missing_params" {
+	if len(obs.events) != 1 || obs.events[0].Name != events.NameOAuthCallback || obs.events[0].Outcome != oauthOutcomeMissingParams {
+		t.Errorf("oauth events = %+v, want one oauth_callback missing_params", obs.events)
+	}
+}
+
+func TestIsValidOAuthState(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		state string
+		want  bool
+	}{
+		{name: "valid 32-char urlsafe base64", state: "s1000000000000000000000000000000", want: true},
+		{name: "too short", state: "short", want: false},
+		{name: "too long", state: strings.Repeat("a", 33), want: false},
+		{name: "invalid character", state: strings.Repeat("a", 31) + "!", want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isValidOAuthState(tc.state); got != tc.want {
+				t.Errorf("isValidOAuthState(%q) = %v, want %v", tc.state, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTwitchCallbackMalformedStateTreatedAsMissing(t *testing.T) {
+	t.Parallel()
+
+	obs := &callbacksFakeObserver{}
+	store := &callbacksFakeStore{
+		getDeleteOAuthStateFn: func(context.Context, string) (core.OAuthStatePayload, error) {
+			t.Fatal("DeleteOAuthState should not be called for a malformed state")
+			return core.OAuthStatePayload{}, nil
+		},
+	}
+	c := newController(store, obs, nil, nil, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=not-a-real-token&code=abc", nil)
+	rec := httptest.NewRecorder()
+
+	c.TwitchCallback(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("TwitchCallback(malformed state).StatusCode = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+	if len(obs.events) != 1 || obs.events[0].Outcome != oauthOutcomeMissingParams {
 		t.Errorf("oauth events = %+v, want one oauth_callback missing_params", obs.events)
 	}
 }
@@ -124,8 +171,8 @@ func TestTwitchCallbackRoutesViewer(t *testing.T) {
 	c := newController(
 		&callbacksFakeStore{
 			getDeleteOAuthStateFn: func(_ context.Context, state string) (core.OAuthStatePayload, error) {
-				if state != "s1" {
-					t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "s1")
+				if state != "s1000000000000000000000000000000" {
+					t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "s1000000000000000000000000000000")
 				}
 				return core.OAuthStatePayload{
 					Mode:           core.OAuthModeViewer,
@@ -148,7 +195,7 @@ func TestTwitchCallbackRoutesViewer(t *testing.T) {
 		nil,
 		nil,
 	)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=s1&code=abc", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=s1000000000000000000000000000000&code=abc", nil)
 	rec := httptest.NewRecorder()
 
 	c.TwitchCallback(rec, req)
