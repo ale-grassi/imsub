@@ -30,6 +30,9 @@ func TestClientNilSafety(t *testing.T) {
 		t.Errorf("(*Client).Reply(nil, 100, 0, %q, nil) = %d, want 0", "text", got)
 	}
 	c.Delete(t.Context(), 100, 10)
+	c.SendEphemeral(t.Context(), 100, 42, "callback", true, "text", nil)
+	c.EditEphemeral(t.Context(), 100, 42, 1, "text", nil)
+	c.DeleteEphemeral(t.Context(), 100, 42, 1)
 	c.AnswerCallback(t.Context(), "cb-id", "ok", true)
 }
 
@@ -48,6 +51,9 @@ func TestClientEmptySafety(t *testing.T) {
 		t.Errorf("(*Client).Reply(empty, 100, 0, %q, nil) = %d, want 0", "text", got)
 	}
 	c.Delete(t.Context(), 100, 10)
+	c.SendEphemeral(t.Context(), 100, 42, "callback", true, "text", nil)
+	c.EditEphemeral(t.Context(), 100, 42, 1, "text", nil)
+	c.DeleteEphemeral(t.Context(), 100, 42, 1)
 	c.AnswerCallback(t.Context(), "cb-id", "ok", true)
 }
 
@@ -260,6 +266,53 @@ func TestEditUsesRichMessageInsteadOfRegularText(t *testing.T) {
 	if !ok || richPayload["html"] != rich.HTML {
 		t.Fatalf("editMessageText rich_message = %#v, want html %q", payload["rich_message"], rich.HTML)
 	}
+}
+
+func TestSendEphemeralRichReplacement(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{results: map[string]json.RawMessage{
+		"sendRichMessage": json.RawMessage(`{"message_id":0,"ephemeral_message_id":17,"date":0,"chat":{"id":-100,"type":"supergroup"}}`),
+	}}
+	c := newTestClient(t, caller)
+	rich := &telego.InputRichMessage{HTML: "<p>Private settings</p>"}
+
+	got := c.SendEphemeral(t.Context(), -100, 42, "callback-id", true, "fallback", &MessageOptions{RichMessage: rich})
+	if got != 17 {
+		t.Fatalf("SendEphemeral() = %d, want 17", got)
+	}
+	payload := caller.request["sendRichMessage"]
+	ephemeral, ok := payload["ephemeral_message_parameters"].(map[string]any)
+	if !ok {
+		t.Fatalf("ephemeral_message_parameters = %#v, want object", payload["ephemeral_message_parameters"])
+	}
+	replaced, _ := ephemeral["replace_callback_query_message"].(bool)
+	if ephemeral["receiver_user_id"] != float64(42) || ephemeral["callback_query_id"] != "callback-id" || !replaced {
+		t.Fatalf("ephemeral_message_parameters = %#v, want receiver, callback, and replacement", ephemeral)
+	}
+}
+
+func TestEditAndDeleteEphemeral(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{results: map[string]json.RawMessage{
+		"editEphemeralMessageText": json.RawMessage(`true`),
+		"deleteEphemeralMessage":   json.RawMessage(`true`),
+	}}
+	c := newTestClient(t, caller)
+	rich := &telego.InputRichMessage{HTML: "<p>Updated</p>"}
+
+	if got := c.EditEphemeral(t.Context(), -100, 42, 17, "fallback", &MessageOptions{RichMessage: rich}); got != 17 {
+		t.Fatalf("EditEphemeral() = %d, want 17", got)
+	}
+	c.DeleteEphemeral(t.Context(), -100, 42, 17)
+	for _, method := range []string{"editEphemeralMessageText", "deleteEphemeralMessage"} {
+		caller.assertJSONField(t, method, "chat_id", float64(-100))
+		caller.assertJSONField(t, method, "receiver_user_id", float64(42))
+		caller.assertJSONField(t, method, "ephemeral_message_id", float64(17))
+	}
+	caller.assertJSONFieldMissing(t, "editEphemeralMessageText", "text")
+	caller.assertJSONFieldMissing(t, "editEphemeralMessageText", "parse_mode")
 }
 
 func TestEditCanDisableHTML(t *testing.T) {

@@ -250,6 +250,147 @@ func (c *Client) Reply(ctx context.Context, chatID int64, messageID int, text st
 	return c.Send(ctx, chatID, text, opts)
 }
 
+// SendEphemeral sends a message visible only to receiverUserID and returns its
+// ephemeral message ID, or 0 when Telegram does not create the message.
+func (c *Client) SendEphemeral(
+	ctx context.Context,
+	chatID, receiverUserID int64,
+	callbackQueryID string,
+	replaceCallbackMessage bool,
+	text string,
+	opts *MessageOptions,
+) int {
+	if c == nil || c.bot == nil || receiverUserID <= 0 || int64(int(receiverUserID)) != receiverUserID {
+		return 0
+	}
+	ephemeral := &telego.EphemeralMessageParameters{
+		ReceiverUserID:              int(receiverUserID),
+		CallbackQueryID:             strings.TrimSpace(callbackQueryID),
+		ReplaceCallbackQueryMessage: replaceCallbackMessage,
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, chatID); err != nil {
+			c.logger.Warn("Send ephemeral message rate limit wait failed", "chat_id", chatID, "receiver_user_id", receiverUserID, "error", err)
+			return 0
+		}
+	}
+	var (
+		msg    *telego.Message
+		err    error
+		method string
+	)
+	if opts != nil && opts.RichMessage != nil {
+		method = "send_rich_message_ephemeral"
+		params := &telego.SendRichMessageParams{
+			ChatID:                     tu.ID(chatID),
+			RichMessage:                *opts.RichMessage,
+			EphemeralMessageParameters: ephemeral,
+			MessageThreadID:            opts.MessageThreadID,
+		}
+		if opts.Markup != nil {
+			params.ReplyMarkup = opts.Markup
+		}
+		msg, err = c.bot.SendRichMessage(ctx, params)
+	} else {
+		method = "send_message_ephemeral"
+		text = transformOutgoingText(text, opts)
+		params := tu.Message(tu.ID(chatID), text).
+			WithParseMode(telego.ModeHTML).
+			WithEphemeralMessageParameters(ephemeral)
+		if opts != nil {
+			if opts.Markup != nil {
+				params.WithReplyMarkup(opts.Markup)
+			}
+			if opts.DisableHTML {
+				params.ParseMode = ""
+			}
+			if opts.MessageThreadID > 0 {
+				params.WithMessageThreadID(opts.MessageThreadID)
+			}
+		}
+		msg, err = c.bot.SendMessage(ctx, params)
+	}
+	if err != nil {
+		if !telegram.IsForbidden(err) {
+			c.logger.Warn("Send ephemeral message failed", "chat_id", chatID, "receiver_user_id", receiverUserID, "error", err)
+		}
+		c.emitTelegramAPIError(ctx, method, err)
+		return 0
+	}
+	if msg == nil {
+		return 0
+	}
+	return msg.EphemeralMessageID
+}
+
+// EditEphemeral edits an ephemeral text or rich message and returns its ID on success.
+func (c *Client) EditEphemeral(
+	ctx context.Context,
+	chatID, receiverUserID int64,
+	ephemeralMessageID int,
+	text string,
+	opts *MessageOptions,
+) int {
+	if c == nil || c.bot == nil || receiverUserID <= 0 || ephemeralMessageID <= 0 {
+		return 0
+	}
+	text = transformOutgoingText(text, opts)
+	params := &telego.EditEphemeralMessageTextParams{
+		ChatID:             tu.ID(chatID),
+		ReceiverUserID:     receiverUserID,
+		EphemeralMessageID: ephemeralMessageID,
+		Text:               text,
+		ParseMode:          telego.ModeHTML,
+	}
+	if opts != nil {
+		params.ReplyMarkup = opts.Markup
+		if opts.DisableHTML {
+			params.ParseMode = ""
+		}
+		if opts.RichMessage != nil {
+			params.Text = ""
+			params.ParseMode = ""
+			params.RichMessage = opts.RichMessage
+		}
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, chatID); err != nil {
+			return 0
+		}
+	}
+	if err := c.bot.EditEphemeralMessageText(ctx, params); err != nil {
+		if !telegram.IsForbidden(err) {
+			c.logger.Warn("Edit ephemeral message failed", "chat_id", chatID, "receiver_user_id", receiverUserID, "ephemeral_message_id", ephemeralMessageID, "error", err)
+		}
+		c.emitTelegramAPIError(ctx, "edit_ephemeral_message_text", err)
+		return 0
+	}
+	return ephemeralMessageID
+}
+
+// DeleteEphemeral removes an ephemeral message before it expires.
+func (c *Client) DeleteEphemeral(ctx context.Context, chatID, receiverUserID int64, ephemeralMessageID int) {
+	if c == nil || c.bot == nil || receiverUserID <= 0 || ephemeralMessageID <= 0 {
+		return
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, chatID); err != nil {
+			return
+		}
+	}
+	err := c.bot.DeleteEphemeralMessage(ctx, &telego.DeleteEphemeralMessageParams{
+		ChatID:             tu.ID(chatID),
+		ReceiverUserID:     receiverUserID,
+		EphemeralMessageID: ephemeralMessageID,
+	})
+	if err != nil {
+		if !telegram.IsBadRequest(err) && !telegram.IsForbidden(err) {
+			c.logger.Warn("Delete ephemeral message failed", "chat_id", chatID, "receiver_user_id", receiverUserID, "ephemeral_message_id", ephemeralMessageID, "error", err)
+		}
+		c.emitTelegramAPIError(ctx, "delete_ephemeral_message", err)
+	}
+}
+
 // Delete deletes a Telegram message.
 func (c *Client) Delete(ctx context.Context, chatID int64, messageID int) {
 	if c == nil || c.bot == nil || chatID <= 0 || messageID <= 0 {
