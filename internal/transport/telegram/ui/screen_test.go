@@ -3,6 +3,9 @@ package ui
 import (
 	"strings"
 	"testing"
+
+	"github.com/mymmrac/telego"
+	tu "github.com/mymmrac/telego/telegoutil"
 )
 
 func TestRenderScreenOrdersSectionsAndActions(t *testing.T) {
@@ -262,6 +265,47 @@ func TestRenderScreenRichButtons(t *testing.T) {
 		if !strings.Contains(rendered.Opts.RichMessage.HTML, want) {
 			t.Errorf("RenderScreen() rich HTML = %q, want substring %q", rendered.Opts.RichMessage.HTML, want)
 		}
+	}
+}
+
+func TestRenderScreenRichStructuredBlocks(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Rich: true,
+		Tables: []TableSection{{
+			Caption:  "Managed <groups>",
+			Headers:  []string{"Group", "Status"},
+			Rows:     [][]string{{"VIP & Lounge", "Ready"}},
+			Bordered: true,
+			Striped:  true,
+			Compact:  true,
+		}},
+		Quotes: []ExpandableQuote{{Text: "Technical <details>", Credit: "imsub & Telegram"}}, //nolint:gosec // UI fixture, not a credential.
+		Documents: []DocumentSection{{
+			File:    tu.FileFromID("telegram-file-id"),
+			Caption: "Your <data>",
+		}},
+	})
+
+	rich := rendered.Opts.RichMessage
+	if rich == nil {
+		t.Fatal("RenderScreen() rich message is nil")
+	}
+	if rich.HTML != "" || len(rich.Blocks) != 3 {
+		t.Fatalf("RenderScreen() rich content = %+v, want exactly 3 blocks", rich)
+	}
+	table, ok := rich.Blocks[0].(*telego.InputRichBlockTable)
+	if !ok || !table.IsBordered || !table.IsStriped || !table.IsCompact || len(table.Cells) != 2 || !table.Cells[0][0].IsHeader {
+		t.Fatalf("RenderScreen() table = %+v, want compact bordered striped table", rich.Blocks[0])
+	}
+	quote, ok := rich.Blocks[1].(*telego.InputRichBlockExpandableBlockQuotation)
+	if !ok || quote.Credit == nil {
+		t.Fatalf("RenderScreen() quote = %+v, want expandable quote with credit", rich.Blocks[1])
+	}
+	document, ok := rich.Blocks[2].(*telego.InputRichBlockDocument)
+	if !ok || document.Caption == nil || document.Document.Type != telego.MediaTypeDocument {
+		t.Fatalf("RenderScreen() document = %+v, want document with caption", rich.Blocks[2])
 	}
 }
 

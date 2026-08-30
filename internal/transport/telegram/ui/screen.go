@@ -30,10 +30,36 @@ type Screen struct {
 	Requirements   RequirementsSection
 	Details        DetailsSection
 	Body           []BodySection
+	Tables         []TableSection
+	Quotes         []ExpandableQuote
+	Documents      []DocumentSection
+	RichBlocks     []telego.InputRichBlock
 	Actions        []ActionGroup
 	Navigation     []NavigationItem
 	DisablePreview bool
 	Rich           bool
+}
+
+// TableSection is a native rich-message table. It is omitted from regular messages.
+type TableSection struct {
+	Caption  string
+	Headers  []string
+	Rows     [][]string
+	Bordered bool
+	Striped  bool
+	Compact  bool
+}
+
+// ExpandableQuote is a collapsible native rich-message quotation.
+type ExpandableQuote struct {
+	Text   string
+	Credit string
+}
+
+// DocumentSection embeds an uploaded, remote, or Telegram-hosted document in a rich message.
+type DocumentSection struct {
+	File    telego.InputFile
+	Caption string
 }
 
 // HeaderSection is the emoji-and-title heading rendered at the top of a screen.
@@ -172,9 +198,8 @@ func RenderScreen(screen Screen) RenderedScreen {
 		},
 	}
 	if screen.Rich {
-		rendered.Opts.RichMessage = &telego.InputRichMessage{
-			HTML: renderRichMessageHTML(rendered.Text, screen.Actions, screen.Navigation),
-		}
+		richMessage := renderRichMessage(rendered.Text, screen)
+		rendered.Opts.RichMessage = &richMessage
 		rendered.Opts.Markup = nil
 	}
 	return rendered
@@ -367,18 +392,35 @@ func renderActionButton(item ActionItem) (telego.InlineKeyboardButton, bool) {
 	return button, true
 }
 
-func renderRichMessageHTML(text string, groups []ActionGroup, navigation []NavigationItem) string {
-	parts := make([]string, 0, len(groups)+2)
+func renderRichMessage(text string, screen Screen) telego.InputRichMessage {
+	if len(screen.RichBlocks) > 0 || len(screen.Documents) > 0 {
+		return telego.InputRichMessage{Blocks: renderRichMessageBlocks(screen)}
+	}
+	return telego.InputRichMessage{HTML: renderRichMessageHTML(text, screen)}
+}
+
+func renderRichMessageHTML(text string, screen Screen) string {
+	parts := make([]string, 0, len(screen.Actions)+len(screen.Tables)+len(screen.Quotes)+len(screen.Documents)+2)
 	if text = strings.TrimSpace(text); text != "" {
 		text = strings.ReplaceAll(text, "\n", "<br>")
 		parts = append(parts, "<p>"+text+"</p>")
 	}
-	for _, group := range groups {
+	for _, table := range screen.Tables {
+		if tableHTML := renderRichTable(table); tableHTML != "" {
+			parts = append(parts, tableHTML)
+		}
+	}
+	for _, quote := range screen.Quotes {
+		if quoteHTML := renderExpandableQuote(quote); quoteHTML != "" {
+			parts = append(parts, quoteHTML)
+		}
+	}
+	for _, group := range screen.Actions {
 		if row := renderRichActionRow(group.Items, group.Align); row != "" {
 			parts = append(parts, row)
 		}
 	}
-	for _, item := range navigation {
+	for _, item := range screen.Navigation {
 		if row := renderRichActionRow([]ActionItem{{
 			Kind:      ActionKindCallback,
 			Label:     item.Label,
@@ -389,6 +431,175 @@ func renderRichMessageHTML(text string, groups []ActionGroup, navigation []Navig
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+func renderRichMessageBlocks(screen Screen) []telego.InputRichBlock {
+	blocks := append([]telego.InputRichBlock(nil), screen.RichBlocks...)
+	for _, table := range screen.Tables {
+		if block := renderRichTableBlock(table); block != nil {
+			blocks = append(blocks, block)
+		}
+	}
+	for _, quote := range screen.Quotes {
+		if block := renderExpandableQuoteBlock(quote); block != nil {
+			blocks = append(blocks, block)
+		}
+	}
+	for _, document := range screen.Documents {
+		block := tu.RichBlockDocument(*tu.MediaDocument(document.File))
+		if caption := strings.TrimSpace(document.Caption); caption != "" {
+			block.Caption = tu.RichBlockCaption(tu.RichTextPlain(caption))
+		}
+		blocks = append(blocks, block)
+	}
+	for _, group := range screen.Actions {
+		if block := renderRichActionBlock(group.Items, group.Align); block != nil {
+			blocks = append(blocks, block)
+		}
+	}
+	for _, item := range screen.Navigation {
+		if block := renderRichActionBlock([]ActionItem{{Kind: ActionKindCallback, Label: item.Label, Target: item.Target, Available: true}}, AlignLeft); block != nil {
+			blocks = append(blocks, block)
+		}
+	}
+	return blocks
+}
+
+func renderRichTable(table TableSection) string {
+	if len(table.Headers) == 0 && len(table.Rows) == 0 {
+		return ""
+	}
+	attrs := ""
+	if table.Bordered {
+		attrs += " bordered"
+	}
+	if table.Striped {
+		attrs += " striped"
+	}
+	if table.Compact {
+		attrs += " compact"
+	}
+	var body strings.Builder
+	body.WriteString("<table" + attrs + ">")
+	if caption := strings.TrimSpace(table.Caption); caption != "" {
+		body.WriteString("<caption>" + html.EscapeString(caption) + "</caption>")
+	}
+	if len(table.Headers) > 0 {
+		body.WriteString("<tr>")
+		for _, header := range table.Headers {
+			body.WriteString("<th>" + html.EscapeString(strings.TrimSpace(header)) + "</th>")
+		}
+		body.WriteString("</tr>")
+	}
+	for _, row := range table.Rows {
+		body.WriteString("<tr>")
+		for _, cell := range row {
+			body.WriteString("<td>" + html.EscapeString(strings.TrimSpace(cell)) + "</td>")
+		}
+		body.WriteString("</tr>")
+	}
+	body.WriteString("</table>")
+	return body.String()
+}
+
+func renderRichTableBlock(table TableSection) *telego.InputRichBlockTable {
+	if len(table.Headers) == 0 && len(table.Rows) == 0 {
+		return nil
+	}
+	rows := make([][]telego.RichBlockTableCell, 0, len(table.Rows)+1)
+	if len(table.Headers) > 0 {
+		header := make([]telego.RichBlockTableCell, 0, len(table.Headers))
+		for _, value := range table.Headers {
+			header = append(header, telego.RichBlockTableCell{Text: tu.RichTextPlain(strings.TrimSpace(value)), IsHeader: true})
+		}
+		rows = append(rows, header)
+	}
+	for _, values := range table.Rows {
+		row := make([]telego.RichBlockTableCell, 0, len(values))
+		for _, value := range values {
+			row = append(row, tu.RichBlockTableCell(tu.RichTextPlain(strings.TrimSpace(value))))
+		}
+		rows = append(rows, row)
+	}
+	block := tu.RichBlockTable(rows...)
+	block.IsBordered = table.Bordered
+	block.IsStriped = table.Striped
+	block.IsCompact = table.Compact
+	if caption := strings.TrimSpace(table.Caption); caption != "" {
+		block.Caption = tu.RichTextPlain(caption)
+	}
+	return block
+}
+
+func renderExpandableQuote(quote ExpandableQuote) string {
+	text := strings.TrimSpace(quote.Text)
+	if text == "" {
+		return ""
+	}
+	content := html.EscapeString(text)
+	if credit := strings.TrimSpace(quote.Credit); credit != "" {
+		content += "<cite>" + html.EscapeString(credit) + "</cite>"
+	}
+	return "<blockquote expandable>" + content + "</blockquote>"
+}
+
+func renderExpandableQuoteBlock(quote ExpandableQuote) *telego.InputRichBlockExpandableBlockQuotation {
+	text := strings.TrimSpace(quote.Text)
+	if text == "" {
+		return nil
+	}
+	block := tu.RichBlockExpandableBlockQuotation(tu.RichTextPlain(text))
+	if credit := strings.TrimSpace(quote.Credit); credit != "" {
+		block.Credit = tu.RichTextPlain(credit)
+	}
+	return block
+}
+
+func renderRichActionBlock(items []ActionItem, align string) *telego.InputRichBlockButtons {
+	buttons := make([]telego.RichMessageButton, 0, len(items))
+	for _, item := range items {
+		if !item.Available {
+			continue
+		}
+		if button, ok := renderRichMessageButton(item); ok {
+			buttons = append(buttons, button)
+		}
+	}
+	if len(buttons) == 0 {
+		return nil
+	}
+	block := tu.RichBlockButtons(buttons...)
+	switch strings.TrimSpace(align) {
+	case AlignLeft, AlignCenter, AlignRight:
+		block.Align = strings.TrimSpace(align)
+	}
+	return block
+}
+
+func renderRichMessageButton(item ActionItem) (telego.RichMessageButton, bool) {
+	label := strings.TrimSpace(item.Label)
+	target := strings.TrimSpace(item.Target)
+	if label == "" || (target == "" && !item.Disabled) {
+		return telego.RichMessageButton{}, false
+	}
+	text := telego.RichText(tu.RichTextPlain(label))
+	if emojiID := strings.TrimSpace(item.IconEmojiID); emojiID != "" {
+		text = tu.RichTextList(tu.RichTextCustomEmoji(emojiID, "▪️"), tu.RichTextPlain(" "+label))
+	}
+	button := telego.RichMessageButton{Text: text, Style: strings.TrimSpace(item.Style)}
+	switch {
+	case item.Disabled:
+		button.Disabled = &telego.DisabledButton{}
+	case item.Kind == ActionKindURL:
+		button.URL = target
+	case item.Kind == ActionKindCopy:
+		button.CopyText = &telego.CopyTextButton{Text: target}
+	case item.Kind == ActionKindWebApp:
+		button.WebApp = &telego.WebAppInfo{URL: target}
+	default:
+		button.CallbackData = target
+	}
+	return button, true
 }
 
 func renderRichActionRow(items []ActionItem, align string) string {
