@@ -28,6 +28,9 @@ var errUnexpectedTelegramMethod = errors.New("unexpected Telegram method")
 
 type editMessageRequest struct {
 	Text        string `json:"text"`
+	RichMessage struct {
+		HTML string `json:"html"`
+	} `json:"rich_message"`
 	ReplyMarkup struct {
 		InlineKeyboard [][]struct {
 			CallbackData string `json:"callback_data"`
@@ -199,6 +202,9 @@ func (h routeTestHarness) assertEditMessageHasCallback(t *testing.T, body json.R
 			}
 		}
 	}
+	if strings.Contains(got.RichMessage.HTML, `data="`+want+`"`) {
+		return
+	}
 	t.Fatalf("editMessageText callback data = %+v, want %q", got.ReplyMarkup.InlineKeyboard, want)
 }
 
@@ -213,14 +219,17 @@ func (h routeTestHarness) assertEditMessageLacksCallback(t *testing.T, body json
 			}
 		}
 	}
+	if strings.Contains(got.RichMessage.HTML, `data="`+unwanted+`"`) {
+		t.Fatalf("editMessageText rich HTML = %q, did not expect %q", got.RichMessage.HTML, unwanted)
+	}
 }
 
 func (h routeTestHarness) assertEditMessageTextContains(t *testing.T, body json.RawMessage, want string) {
 	t.Helper()
 
 	got := parseEditMessageRequest(t, body)
-	if !strings.Contains(got.Text, want) {
-		t.Fatalf("editMessageText text = %q, want substring %q", got.Text, want)
+	if !strings.Contains(got.Text, want) && !strings.Contains(got.RichMessage.HTML, want) {
+		t.Fatalf("editMessageText text = %q rich HTML = %q, want substring %q", got.Text, got.RichMessage.HTML, want)
 	}
 }
 

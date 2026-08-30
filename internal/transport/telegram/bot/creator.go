@@ -1211,6 +1211,8 @@ func buildCreatorManagedGroupsView(lang string, groups []core.ManagedGroup, noti
 func buildCreatorGroupSettingsView(lang string, creator core.Creator, group core.ManagedGroup, backCallback, notice string) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			NoticeHTML: ui.TrustedHTML(notice),
 			Emoji:      "⚙️",
@@ -1252,6 +1254,8 @@ func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup
 		})
 	}
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji:    "🏷️",
 			Title:    i18n.Translate(lang, msgCreatorGroupMemberTagsTitle),
@@ -1265,7 +1269,7 @@ func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{func() ui.ActionItem {
 				item := creatorIconActionItem(i18n.Translate(lang, buttonKey), creatorGroupMemberTagsExecuteCallback(group.ChatID, toggle), "5296348778012361146")
-				item.Available = strings.TrimSpace(notice) == ""
+				item.Disabled = strings.TrimSpace(notice) != ""
 				return item
 			}()}},
 		},

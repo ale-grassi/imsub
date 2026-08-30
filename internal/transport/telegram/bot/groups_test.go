@@ -126,6 +126,9 @@ func TestBuildGroupRegistrationPolicyPromptView(t *testing.T) {
 	if got := strings.Count(view.opts.RichMessage.HTML, `emoji-id="5253959125838090076"`); got != 2 {
 		t.Fatalf("buildGroupRegistrationPolicyPromptView() matching icons = %d, want 2", got)
 	}
+	if !strings.Contains(view.opts.RichMessage.HTML, "<blockquote expandable>") || !strings.Contains(view.opts.RichMessage.HTML, "not verified immediately") {
+		t.Fatalf("buildGroupRegistrationPolicyPromptView() rich HTML = %q, want expandable existing-member explanation", view.opts.RichMessage.HTML)
+	}
 }
 
 func TestFormatGroupPolicyLine(t *testing.T) {

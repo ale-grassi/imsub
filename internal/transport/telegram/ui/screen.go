@@ -34,6 +34,7 @@ type Screen struct {
 	Quotes         []ExpandableQuote
 	Documents      []DocumentSection
 	RichBlocks     []telego.InputRichBlock
+	DetailsAsTable bool
 	Actions        []ActionGroup
 	Navigation     []NavigationItem
 	DisablePreview bool
@@ -174,6 +175,27 @@ type RenderedScreen struct {
 
 // RenderScreen renders a Screen to Telegram-ready text and message options.
 func RenderScreen(screen Screen) RenderedScreen {
+	text := renderScreenText(screen, true)
+	rendered := RenderedScreen{
+		Text: text,
+		Opts: client.MessageOptions{
+			Markup:         renderActionMarkup(screen.Actions, screen.Navigation),
+			DisablePreview: screen.DisablePreview,
+		},
+	}
+	if screen.Rich {
+		richText := text
+		if screen.DetailsAsTable {
+			richText = renderScreenText(screen, false)
+		}
+		richMessage := renderRichMessage(richText, screen)
+		rendered.Opts.RichMessage = &richMessage
+		rendered.Opts.Markup = nil
+	}
+	return rendered
+}
+
+func renderScreenText(screen Screen, includeDetails bool) string {
 	parts := make([]string, 0, 6)
 	if header := renderHeader(screen.Header); header != "" {
 		parts = append(parts, header)
@@ -181,8 +203,10 @@ func RenderScreen(screen Screen) RenderedScreen {
 	if section := renderRequirementsSection(screen.Requirements); section != "" {
 		parts = append(parts, section)
 	}
-	if section := renderDetailsSection(screen.Details); section != "" {
-		parts = append(parts, section)
+	if includeDetails {
+		if section := renderDetailsSection(screen.Details); section != "" {
+			parts = append(parts, section)
+		}
 	}
 	for _, body := range screen.Body {
 		if section := renderBodySection(body); section != "" {
@@ -190,19 +214,7 @@ func RenderScreen(screen Screen) RenderedScreen {
 		}
 	}
 
-	rendered := RenderedScreen{
-		Text: strings.Join(parts, "\n\n"),
-		Opts: client.MessageOptions{
-			Markup:         renderActionMarkup(screen.Actions, screen.Navigation),
-			DisablePreview: screen.DisablePreview,
-		},
-	}
-	if screen.Rich {
-		richMessage := renderRichMessage(rendered.Text, screen)
-		rendered.Opts.RichMessage = &richMessage
-		rendered.Opts.Markup = nil
-	}
-	return rendered
+	return strings.Join(parts, "\n\n")
 }
 
 func renderHeader(header HeaderSection) string {
@@ -410,6 +422,11 @@ func renderRichMessageHTML(text string, screen Screen) string {
 			parts = append(parts, tableHTML)
 		}
 	}
+	if screen.DetailsAsTable {
+		if detailsHTML := renderRichDetailsTable(screen.Details); detailsHTML != "" {
+			parts = append(parts, detailsHTML)
+		}
+	}
 	for _, quote := range screen.Quotes {
 		if quoteHTML := renderExpandableQuote(quote); quoteHTML != "" {
 			parts = append(parts, quoteHTML)
@@ -431,6 +448,26 @@ func renderRichMessageHTML(text string, screen Screen) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+func renderRichDetailsTable(details DetailsSection) string {
+	rows := make([]string, 0, len(details.Items))
+	for _, item := range details.Items {
+		label := strings.TrimSpace(item.Label)
+		value := strings.TrimSpace(string(item.ValueHTML))
+		if label == "" && value == "" {
+			continue
+		}
+		rows = append(rows, "<tr><th>"+html.EscapeString(label)+"</th><td>"+value+"</td></tr>")
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	caption := ""
+	if title := strings.TrimSpace(details.Title); title != "" {
+		caption = "<caption>" + html.EscapeString(title) + "</caption>"
+	}
+	return "<table bordered striped compact>" + caption + strings.Join(rows, "") + "</table>"
 }
 
 func renderRichMessageBlocks(screen Screen) []telego.InputRichBlock {

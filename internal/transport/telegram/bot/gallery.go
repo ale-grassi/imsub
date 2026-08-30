@@ -2,11 +2,14 @@ package bot
 
 import (
 	"fmt"
+	"html"
+	"regexp"
 	"strings"
 	"time"
 
 	"imsub/internal/core"
 	"imsub/internal/platform/i18n"
+	"imsub/internal/transport/telegram/client"
 	"imsub/internal/usecase"
 
 	"github.com/mymmrac/telego"
@@ -20,7 +23,16 @@ type PreviewButton struct {
 	Style             string
 	HasIcon           bool
 	IconCustomEmojiID string
+	Disabled          bool
 }
+
+const (
+	previewButtonCallback = "callback"
+	previewButtonURL      = "url"
+	previewButtonCopy     = "copy"
+	previewButtonWebApp   = "webapp"
+	previewButtonDisabled = "disabled"
+)
 
 // PreviewView is a gallery-friendly render of one Telegram message state.
 type PreviewView struct {
@@ -638,7 +650,7 @@ func previewFromShared(view sharedView) PreviewView {
 	return PreviewView{
 		Text:           view.text,
 		DisablePreview: view.opts.DisablePreview,
-		Buttons:        previewButtons(view.opts.Markup),
+		Buttons:        previewMessageButtons(view.opts),
 	}
 }
 
@@ -646,9 +658,139 @@ func previewFromGroupRegistration(view groupRegistrationView) PreviewView {
 	return PreviewView{
 		Text:           view.text,
 		DisablePreview: view.opts.DisablePreview,
-		Buttons:        previewButtons(view.opts.Markup),
+		Buttons:        previewMessageButtons(view.opts),
 	}
 }
+
+func previewMessageButtons(opts client.MessageOptions) [][]PreviewButton {
+	if opts.RichMessage != nil {
+		if buttons := previewRichButtons(opts.RichMessage); len(buttons) > 0 {
+			return buttons
+		}
+	}
+	return previewButtons(opts.Markup)
+}
+
+func previewRichButtons(message *telego.InputRichMessage) [][]PreviewButton {
+	if message == nil {
+		return nil
+	}
+	var rows [][]PreviewButton
+	for _, block := range message.Blocks {
+		buttonBlock, ok := block.(*telego.InputRichBlockButtons)
+		if !ok {
+			continue
+		}
+		row := make([]PreviewButton, 0, len(buttonBlock.Buttons))
+		for _, button := range buttonBlock.Buttons {
+			row = append(row, previewRichButton(button))
+		}
+		rows = append(rows, row)
+	}
+	for _, match := range richButtonRowPattern.FindAllStringSubmatch(message.HTML, -1) {
+		row := make([]PreviewButton, 0)
+		for _, buttonMatch := range richButtonPattern.FindAllStringSubmatch(match[1], -1) {
+			attrs := richButtonAttributes(buttonMatch[1])
+			body := buttonMatch[2]
+			kind := attrs["type"]
+			target := attrs["data"]
+			switch kind {
+			case previewButtonURL, "login_url":
+				target = attrs["url"]
+				kind = previewButtonURL
+			case "web_app":
+				target = attrs["url"]
+				kind = previewButtonWebApp
+			case "copy_text":
+				target = attrs["text"]
+				kind = previewButtonCopy
+			case previewButtonDisabled:
+				target = ""
+			case "callback_data":
+				kind = previewButtonCallback
+			default:
+				kind = previewButtonCallback
+			}
+			iconMatch := richEmojiIDPattern.FindStringSubmatch(body)
+			iconID := ""
+			if len(iconMatch) == 2 {
+				iconID = html.UnescapeString(iconMatch[1])
+			}
+			label := html.UnescapeString(strings.TrimSpace(richTagPattern.ReplaceAllString(body, "")))
+			row = append(row, PreviewButton{
+				Label:             label,
+				Kind:              kind,
+				Target:            html.UnescapeString(target),
+				Style:             html.UnescapeString(attrs["style"]),
+				HasIcon:           iconID != "",
+				IconCustomEmojiID: iconID,
+				Disabled:          kind == previewButtonDisabled,
+			})
+		}
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+func previewRichButton(button telego.RichMessageButton) PreviewButton {
+	kind := previewButtonCallback
+	target := button.CallbackData
+	switch {
+	case button.Disabled != nil:
+		kind = previewButtonDisabled
+		target = ""
+	case button.URL != "":
+		kind = previewButtonURL
+		target = button.URL
+	case button.CopyText != nil:
+		kind = previewButtonCopy
+		target = button.CopyText.Text
+	case button.WebApp != nil:
+		kind = previewButtonWebApp
+		target = button.WebApp.URL
+	}
+	label, iconID := previewRichText(button.Text)
+	return PreviewButton{Label: label, Kind: kind, Target: target, Style: button.Style, HasIcon: iconID != "", IconCustomEmojiID: iconID, Disabled: button.Disabled != nil}
+}
+
+func previewRichText(text telego.RichText) (label, iconID string) {
+	switch value := text.(type) {
+	case *telego.RichTextPlain:
+		return string(*value), ""
+	case *telego.RichTextCustomEmoji:
+		return value.AlternativeText, value.CustomEmojiID
+	case *telego.RichTextList:
+		var labelBuilder strings.Builder
+		for _, part := range *value {
+			partLabel, partIconID := previewRichText(part)
+			labelBuilder.WriteString(partLabel)
+			if iconID == "" {
+				iconID = partIconID
+			}
+		}
+		return strings.TrimSpace(labelBuilder.String()), iconID
+	default:
+		return "", ""
+	}
+}
+
+func richButtonAttributes(raw string) map[string]string {
+	attrs := make(map[string]string)
+	for _, match := range richAttributePattern.FindAllStringSubmatch(raw, -1) {
+		attrs[match[1]] = match[2]
+	}
+	return attrs
+}
+
+var (
+	richButtonRowPattern = regexp.MustCompile(`(?s)<tg-button-row\b[^>]*>(.*?)</tg-button-row>`)
+	richButtonPattern    = regexp.MustCompile(`(?s)<tg-button\b([^>]*)>(.*?)</tg-button>`)
+	richAttributePattern = regexp.MustCompile(`([a-z_-]+)="([^"]*)"`)
+	richEmojiIDPattern   = regexp.MustCompile(`emoji-id="([^"]+)"`)
+	richTagPattern       = regexp.MustCompile(`<[^>]+>`)
+)
 
 func previewButtons(markup *telego.InlineKeyboardMarkup) [][]PreviewButton {
 	if markup == nil {
@@ -658,17 +800,17 @@ func previewButtons(markup *telego.InlineKeyboardMarkup) [][]PreviewButton {
 	for _, row := range markup.InlineKeyboard {
 		buttons := make([]PreviewButton, 0, len(row))
 		for _, button := range row {
-			kind := "callback"
+			kind := previewButtonCallback
 			target := button.CallbackData
 			switch {
 			case strings.TrimSpace(button.URL) != "":
-				kind = "url"
+				kind = previewButtonURL
 				target = button.URL
 			case button.CopyText != nil:
-				kind = "copy"
+				kind = previewButtonCopy
 				target = button.CopyText.Text
 			case button.WebApp != nil:
-				kind = "webapp"
+				kind = previewButtonWebApp
 				target = button.WebApp.URL
 			}
 			buttons = append(buttons, PreviewButton{

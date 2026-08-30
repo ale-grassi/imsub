@@ -118,9 +118,10 @@ func Run() error {
 	defer cancel()
 
 	var (
-		tgBot     *telego.Bot
-		tgHandler *telegohandler.BotHandler
-		tgUpdates chan telego.Update
+		tgBot       *telego.Bot
+		tgHandler   *telegohandler.BotHandler
+		tgUpdates   chan telego.Update
+		tgAPICaller = newTelegramAPICaller()
 	)
 	if err := startupRec.Phase("telegram_runtime_init", func() error {
 		var perr error
@@ -129,6 +130,7 @@ func Run() error {
 			limiter:  tgLimiter,
 			logger:   logger,
 			recorder: startupRec,
+			caller:   tgAPICaller,
 		})
 		if perr != nil {
 			return fmt.Errorf("init telegram runtime: %w", perr)
@@ -169,7 +171,7 @@ func Run() error {
 	jobRunner := jobs.NewRunner(logger, eventSink)
 	subscriberTask := jobs.NewSubscriberTask(reconcileSvc)
 	eventSubTask := jobs.NewEventSubTask(eventSubSvc)
-	tgClient := telegramclient.New(tgBot, tgLimiter, logger)
+	tgClient := telegramclient.New(tgBot, tgLimiter, logger, tgAPICaller)
 	tgClient.SetObserver(eventSink)
 	tgGroups := telegramgroups.New(tgBot, tgLimiter, logger, s, eventSink)
 	var godAccess = core.NewGodAccessChecker(cfg.GodTelegramUserIDs...)
@@ -507,6 +509,7 @@ type telegramRuntimeDeps struct {
 	limiter  *ratelimit.RateLimiter
 	logger   *slog.Logger
 	recorder *startup.Recorder
+	caller   telegoapi.Caller
 }
 
 type telegramWebhookDeps struct {
@@ -520,7 +523,7 @@ func initTelegramRuntime(ctx context.Context, deps telegramRuntimeDeps) (*telego
 	var bot *telego.Bot
 	if err := deps.recorder.Phase("telegram_bot_init", func() error {
 		var perr error
-		bot, perr = telego.NewBot(deps.config.TelegramBotToken, telego.WithAPICaller(newTelegramAPICaller()))
+		bot, perr = telego.NewBot(deps.config.TelegramBotToken, telego.WithAPICaller(deps.caller))
 		if perr != nil {
 			return fmt.Errorf("create telegram bot: %w", perr)
 		}

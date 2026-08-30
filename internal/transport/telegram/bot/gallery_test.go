@@ -3,6 +3,9 @@ package bot
 import (
 	"strings"
 	"testing"
+
+	"imsub/internal/core"
+	"imsub/internal/platform/i18n"
 )
 
 // telegramCallbackDataLimit is the Telegram Bot API hard limit for
@@ -31,6 +34,28 @@ func TestPreviewScenariosRenderAllLanguages(t *testing.T) {
 			view := scenario.Render(lang)
 			assertRenderedPreview(t, scenario.ID, lang, view)
 		}
+	}
+}
+
+func TestPreviewFromSharedIncludesEmbeddedRichButtons(t *testing.T) {
+	t.Parallel()
+
+	preview := previewFromShared(buildGroupRegistrationPolicyPromptView("en", 10, -100, 0, 3))
+	if len(preview.Buttons) != 4 {
+		t.Fatalf("preview rich button rows = %+v, want 4", preview.Buttons)
+	}
+	if preview.Buttons[0][0].Target != groupRegisterPolicyCallback(-100, 0, core.GroupPolicyObserve) || !preview.Buttons[0][0].HasIcon {
+		t.Fatalf("preview first rich button = %+v, want callback and custom icon", preview.Buttons[0][0])
+	}
+}
+
+func TestPreviewFromSharedIncludesDisabledRichButton(t *testing.T) {
+	t.Parallel()
+
+	view := buildCreatorGroupMemberTagsConfirmView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP"}, i18n.Translate("en", msgCreatorGroupMemberTagsNeedTags))
+	preview := previewFromShared(view)
+	if len(preview.Buttons) < 1 || len(preview.Buttons[0]) < 1 || !preview.Buttons[0][0].Disabled {
+		t.Fatalf("preview rich buttons = %+v, want disabled action", preview.Buttons)
 	}
 }
 
@@ -65,7 +90,7 @@ func assertRenderedPreview(t *testing.T, scenarioID, lang string, view PreviewVi
 			if strings.TrimSpace(button.Label) == "" {
 				t.Errorf("scenario %q lang %q button %+v has empty label", scenarioID, lang, button)
 			}
-			if strings.TrimSpace(button.Target) == "" {
+			if strings.TrimSpace(button.Target) == "" && !button.Disabled {
 				t.Errorf("scenario %q lang %q button %q has empty target", scenarioID, lang, button.Label)
 			}
 			switch button.Kind {
@@ -76,6 +101,10 @@ func assertRenderedPreview(t *testing.T, scenarioID, lang string, view PreviewVi
 			case "url", "copy", "webapp":
 				if !strings.Contains(button.Target, "://") {
 					t.Errorf("scenario %q lang %q button %q %s target = %q, want absolute URL", scenarioID, lang, button.Label, button.Kind, button.Target)
+				}
+			case "disabled":
+				if !button.Disabled {
+					t.Errorf("scenario %q lang %q button %q has disabled kind without disabled state", scenarioID, lang, button.Label)
 				}
 			default:
 				t.Errorf("scenario %q lang %q button %q has unknown kind %q", scenarioID, lang, button.Label, button.Kind)

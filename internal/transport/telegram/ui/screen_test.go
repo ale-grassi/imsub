@@ -309,6 +309,29 @@ func TestRenderScreenRichStructuredBlocks(t *testing.T) {
 	}
 }
 
+func TestRenderScreenUsesNativeTableForRichDetails(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Rich:           true,
+		DetailsAsTable: true,
+		Details: DetailsSection{
+			Title: "Current data",
+			Items: []DetailItem{{Label: "Group:", ValueHTML: TrustedHTML("VIP &amp; Friends")}},
+		},
+	})
+	if !strings.Contains(rendered.Text, "<b>Group:</b> VIP &amp; Friends") {
+		t.Fatalf("RenderScreen() fallback text = %q, want regular details", rendered.Text)
+	}
+	richHTML := rendered.Opts.RichMessage.HTML
+	if strings.Contains(richHTML, "<b>Group:</b>") {
+		t.Fatalf("RenderScreen() rich HTML duplicated regular details: %q", richHTML)
+	}
+	if !strings.Contains(richHTML, "<table bordered striped compact><caption>Current data</caption><tr><th>Group:</th><td>VIP &amp; Friends</td></tr></table>") {
+		t.Fatalf("RenderScreen() rich HTML = %q, want compact details table", richHTML)
+	}
+}
+
 func TestEscapeHTML(t *testing.T) {
 	t.Parallel()
 

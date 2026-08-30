@@ -741,6 +741,14 @@ other = "➡️ <b>Step 4 di 4</b>\nScegli la policy del gruppo.\n\nScegli cosa 
 description = "Warning shown during policy selection when the group already contains non-admin members who were present before linking"
 other = "⚠️ <b>Rilevati %d membri non admin già presenti</b>\nI membri che erano già in questo gruppo prima del collegamento non vengono verificati subito.\n\n<i>I membri collegati e idonei vengono verificati quando aprono <code>/start</code> o quando il bot li vede di nuovo. I membri che restano scollegati o non idonei restano soggetti a questa policy e potrebbero comunque dover rientrare tramite il bot.</i>"
 
+[group_policy_existing_members_title]
+description = "Compact warning title shown before expandable details during group policy selection"
+other = "⚠️ <b>Rilevati %d membri non admin già presenti</b>"
+
+[group_policy_existing_members_detail]
+description = "Expandable explanation for existing members during group policy selection"
+other = "I membri che erano già in questo gruppo prima del collegamento non vengono verificati subito. I membri collegati e idonei vengono verificati quando aprono la chat privata del bot o quando il bot li vede di nuovo. I membri che restano scollegati o non idonei restano soggetti a questa policy e potrebbero comunque dover rientrare tramite il bot."
+
 [group_policy_observe_line]
 description = "One-line summary of the current group policy when unverified members are allowed with no warning"
 other = "<b>Policy attuale:</b> Consenti"

@@ -3,7 +3,11 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -11,6 +15,7 @@ import (
 	"imsub/internal/transport/telegram"
 
 	"github.com/mymmrac/telego"
+	"github.com/mymmrac/telego/telegoapi"
 	tu "github.com/mymmrac/telego/telegoutil"
 )
 
@@ -41,6 +46,7 @@ type MessageOptions struct {
 // error-tolerant behavior.
 type Client struct {
 	bot     *telego.Bot
+	api     telegoapi.Caller
 	limiter limiter
 	logger  *slog.Logger
 	events  events.EventSink
@@ -48,13 +54,20 @@ type Client struct {
 
 const telegramCallbackAnswerMaxRunes = 200
 
+var errTelegramAPIUnsuccessfulResponse = errors.New("telegram API returned an unsuccessful response")
+
 // New creates a Telegram client wrapper with optional logger fallback.
-func New(bot *telego.Bot, lim limiter, logger *slog.Logger) *Client {
+func New(bot *telego.Bot, lim limiter, logger *slog.Logger, callers ...telegoapi.Caller) *Client {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	apiCaller := telegoapi.Caller(telegoapi.DefaultFastHTTPCaller)
+	if len(callers) > 0 && callers[0] != nil {
+		apiCaller = callers[0]
+	}
 	return &Client{
 		bot:     bot,
+		api:     apiCaller,
 		limiter: lim,
 		logger:  logger,
 	}
@@ -366,6 +379,152 @@ func (c *Client) EditEphemeral(
 		return 0
 	}
 	return ephemeralMessageID
+}
+
+// EditEphemeralMedia replaces an ephemeral message with media and returns its
+// ID on success. Telego 1.12.1 does not mark these parameters as file-compatible,
+// so uploads use an explicit multipart request until the generated SDK is fixed.
+func (c *Client) EditEphemeralMedia(
+	ctx context.Context,
+	chatID, receiverUserID int64,
+	ephemeralMessageID int,
+	media telego.InputMedia,
+	markup *telego.InlineKeyboardMarkup,
+) int {
+	if c == nil || c.bot == nil || receiverUserID <= 0 || ephemeralMessageID <= 0 || media == nil {
+		return 0
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, chatID); err != nil {
+			return 0
+		}
+	}
+
+	stagedMedia, files := stageEphemeralMediaUploads(media)
+	if len(files) == 0 {
+		err := c.bot.EditEphemeralMessageMedia(ctx, &telego.EditEphemeralMessageMediaParams{
+			ChatID:             tu.ID(chatID),
+			ReceiverUserID:     receiverUserID,
+			EphemeralMessageID: ephemeralMessageID,
+			Media:              media,
+			ReplyMarkup:        markup,
+		})
+		if err != nil {
+			c.handleEditEphemeralMediaError(ctx, chatID, receiverUserID, ephemeralMessageID, err)
+			return 0
+		}
+		return ephemeralMessageID
+	}
+
+	params, err := ephemeralMediaMultipartParams(chatID, receiverUserID, ephemeralMessageID, stagedMedia, markup)
+	if err == nil {
+		var request *telegoapi.RequestData
+		request, err = (telegoapi.DefaultConstructor{}).MultipartRequest(params, files)
+		if err == nil {
+			var response *telegoapi.Response
+			response, err = c.api.Call(
+				ctx,
+				"https://api.telegram.org/bot"+c.bot.Token()+"/editEphemeralMessageMedia",
+				request,
+			)
+			if err == nil && (response == nil || !response.Ok) {
+				if response != nil && response.Error != nil {
+					err = response.Error
+				} else {
+					err = errTelegramAPIUnsuccessfulResponse
+				}
+			}
+		}
+	}
+	if err != nil {
+		c.handleEditEphemeralMediaError(ctx, chatID, receiverUserID, ephemeralMessageID, err)
+		return 0
+	}
+	return ephemeralMessageID
+}
+
+func (c *Client) handleEditEphemeralMediaError(
+	ctx context.Context, chatID, receiverUserID int64, ephemeralMessageID int, err error,
+) {
+	if !telegram.IsForbidden(err) {
+		c.logger.Warn("Edit ephemeral message media failed", "chat_id", chatID, "receiver_user_id", receiverUserID,
+			"ephemeral_message_id", ephemeralMessageID, "error", err)
+	}
+	c.emitTelegramAPIError(ctx, "edit_ephemeral_message_media", err)
+}
+
+func ephemeralMediaMultipartParams(
+	chatID, receiverUserID int64,
+	ephemeralMessageID int,
+	media telego.InputMedia,
+	markup *telego.InlineKeyboardMarkup,
+) (map[string]string, error) {
+	mediaJSON, err := json.Marshal(media)
+	if err != nil {
+		return nil, fmt.Errorf("marshal ephemeral media: %w", err)
+	}
+	params := map[string]string{
+		"chat_id":              strconv.FormatInt(chatID, 10),
+		"receiver_user_id":     strconv.FormatInt(receiverUserID, 10),
+		"ephemeral_message_id": strconv.Itoa(ephemeralMessageID),
+		"media":                string(mediaJSON),
+	}
+	if markup != nil {
+		markupJSON, marshalErr := json.Marshal(markup)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("marshal ephemeral reply markup: %w", marshalErr)
+		}
+		params["reply_markup"] = string(markupJSON)
+	}
+	return params, nil
+}
+
+func stageEphemeralMediaUploads(media telego.InputMedia) (telego.InputMedia, map[string]telegoapi.NamedReader) {
+	files := make(map[string]telegoapi.NamedReader)
+	stage := func(file telego.InputFile) telego.InputFile {
+		if file.File == nil {
+			return file
+		}
+		name := file.File.Name()
+		files[name] = file.File
+		return tu.FileFromID("attach://" + name)
+	}
+	stageThumbnail := func(file *telego.InputFile) *telego.InputFile {
+		if file == nil {
+			return nil
+		}
+		staged := stage(*file)
+		return &staged
+	}
+
+	switch value := media.(type) {
+	case *telego.InputMediaAnimation:
+		staged := *value
+		staged.Media, staged.Thumbnail = stage(staged.Media), stageThumbnail(staged.Thumbnail)
+		return &staged, files
+	case *telego.InputMediaAudio:
+		staged := *value
+		staged.Media, staged.Thumbnail = stage(staged.Media), stageThumbnail(staged.Thumbnail)
+		return &staged, files
+	case *telego.InputMediaDocument:
+		staged := *value
+		staged.Media, staged.Thumbnail = stage(staged.Media), stageThumbnail(staged.Thumbnail)
+		return &staged, files
+	case *telego.InputMediaLivePhoto:
+		staged := *value
+		staged.Media = stage(staged.Media)
+		return &staged, files
+	case *telego.InputMediaPhoto:
+		staged := *value
+		staged.Media = stage(staged.Media)
+		return &staged, files
+	case *telego.InputMediaVideo:
+		staged := *value
+		staged.Media, staged.Thumbnail = stage(staged.Media), stageThumbnail(staged.Thumbnail)
+		return &staged, files
+	default:
+		return media, files
+	}
 }
 
 // DeleteEphemeral removes an ephemeral message before it expires.

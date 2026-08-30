@@ -187,23 +187,20 @@ func TestBuildCreatorGroupSettingsView(t *testing.T) {
 
 	creator := core.Creator{SubscriptionEndGrace: core.SubscriptionEndGrace24h}
 	view := buildCreatorGroupSettingsView("en", creator, core.ManagedGroup{ChatID: 1, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserveWarn, MemberTagSyncEnabled: true}, creatorMenuCallback(), "notice")
-	if view.text == "" || view.opts.Markup == nil {
-		t.Fatalf("buildCreatorGroupSettingsView() = %+v, want non-empty text and markup", view)
+	if view.text == "" || view.opts.RichMessage == nil {
+		t.Fatalf("buildCreatorGroupSettingsView() = %+v, want non-empty text and rich message", view)
 	}
 	if !strings.Contains(view.text, "notice") || !strings.Contains(view.text, "Allow, but warn") || !strings.Contains(view.text, "Italiano") || !strings.Contains(view.text, "Enabled") {
 		t.Fatalf("buildCreatorGroupSettingsView() text = %q, want notice and current policy/language/tag state", view.text)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != "5258318620722733379" {
-		t.Fatalf("buildCreatorGroupSettingsView() change policy icon = %q, want %q", got, "5258318620722733379")
+	richHTML := view.opts.RichMessage.HTML
+	if !strings.Contains(richHTML, "<table bordered striped compact>") || !strings.Contains(richHTML, "Allow, but warn") {
+		t.Fatalf("buildCreatorGroupSettingsView() rich HTML = %q, want compact settings table", richHTML)
 	}
-	if got := view.opts.Markup.InlineKeyboard[1][0].CallbackData; got != creatorGroupLanguageOpenCallback(1) {
-		t.Fatalf("buildCreatorGroupSettingsView() language callback = %q, want %q", got, creatorGroupLanguageOpenCallback(1))
-	}
-	if got := view.opts.Markup.InlineKeyboard[2][0].CallbackData; got != creatorGroupMemberTagsOpenCallback(1) {
-		t.Fatalf("buildCreatorGroupSettingsView() member tags callback = %q, want %q", got, creatorGroupMemberTagsOpenCallback(1))
-	}
-	if got := view.opts.Markup.InlineKeyboard[3][0].CallbackData; got != creatorGroupGraceOpenCallback(1) {
-		t.Fatalf("buildCreatorGroupSettingsView() grace callback = %q, want %q", got, creatorGroupGraceOpenCallback(1))
+	for _, callback := range []string{creatorGroupPolicyOpenCallback(1), creatorGroupLanguageOpenCallback(1), creatorGroupMemberTagsOpenCallback(1), creatorGroupGraceOpenCallback(1)} {
+		if !strings.Contains(richHTML, `data="`+callback+`"`) {
+			t.Errorf("buildCreatorGroupSettingsView() rich HTML = %q, want callback %q", richHTML, callback)
+		}
 	}
 }
 
@@ -211,14 +208,14 @@ func TestBuildCreatorGroupMemberTagsConfirmView(t *testing.T) {
 	t.Parallel()
 
 	view := buildCreatorGroupMemberTagsConfirmView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP", MemberTagSyncEnabled: false}, "")
-	if view.text == "" || view.opts.Markup == nil {
-		t.Fatalf("buildCreatorGroupMemberTagsConfirmView() = %+v, want non-empty text and markup", view)
+	if view.text == "" || view.opts.RichMessage == nil {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView() = %+v, want non-empty text and rich message", view)
 	}
 	if !strings.Contains(view.text, "overwrite existing member tags") {
 		t.Fatalf("buildCreatorGroupMemberTagsConfirmView() text = %q, want overwrite warning", view.text)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorGroupMemberTagsExecuteCallback(1, "on") {
-		t.Fatalf("buildCreatorGroupMemberTagsConfirmView() callback = %q, want %q", got, creatorGroupMemberTagsExecuteCallback(1, "on"))
+	if !strings.Contains(view.opts.RichMessage.HTML, `data="`+creatorGroupMemberTagsExecuteCallback(1, "on")+`"`) {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView() rich HTML = %q, want enable callback", view.opts.RichMessage.HTML)
 	}
 }
 
@@ -226,8 +223,8 @@ func TestBuildCreatorGroupMemberTagsConfirmViewNoticeShowsRequirementAndHidesAct
 	t.Parallel()
 
 	view := buildCreatorGroupMemberTagsConfirmView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP", MemberTagSyncEnabled: false}, i18n.Translate("en", msgCreatorGroupMemberTagsNeedTags))
-	if view.text == "" || view.opts.Markup == nil {
-		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) = %+v, want non-empty text and markup", view)
+	if view.text == "" || view.opts.RichMessage == nil {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) = %+v, want non-empty text and rich message", view)
 	}
 	if !strings.Contains(view.text, "Member tag sync unavailable") {
 		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) text = %q, want warning requirement", view.text)
@@ -235,11 +232,11 @@ func TestBuildCreatorGroupMemberTagsConfirmViewNoticeShowsRequirementAndHidesAct
 	if !strings.Contains(view.text, "<b>Setup status</b>") {
 		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) text = %q, want setup status requirement section", view.text)
 	}
-	if len(view.opts.Markup.InlineKeyboard) != 1 {
-		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) markup = %+v, want only back navigation", view.opts.Markup.InlineKeyboard)
+	if !strings.Contains(view.opts.RichMessage.HTML, `type="disabled"`) {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) rich HTML = %q, want disabled action", view.opts.RichMessage.HTML)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorGroupPickCallback(1) {
-		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) callback = %q, want %q", got, creatorGroupPickCallback(1))
+	if !strings.Contains(view.opts.RichMessage.HTML, `data="`+creatorGroupPickCallback(1)+`"`) {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) rich HTML = %q, want back callback", view.opts.RichMessage.HTML)
 	}
 }
 

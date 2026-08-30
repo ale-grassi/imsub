@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
+	tu "github.com/mymmrac/telego/telegoutil"
 )
 
 func TestClientNilSafety(t *testing.T) {
@@ -32,6 +34,7 @@ func TestClientNilSafety(t *testing.T) {
 	c.Delete(t.Context(), 100, 10)
 	c.SendEphemeral(t.Context(), 100, 42, "callback", true, "text", nil)
 	c.EditEphemeral(t.Context(), 100, 42, 1, "text", nil)
+	c.EditEphemeralMedia(t.Context(), 100, 42, 1, tu.MediaDocument(tu.FileFromID("file-id")), nil)
 	c.DeleteEphemeral(t.Context(), 100, 42, 1)
 	c.AnswerCallback(t.Context(), "cb-id", "ok", true)
 }
@@ -53,6 +56,7 @@ func TestClientEmptySafety(t *testing.T) {
 	c.Delete(t.Context(), 100, 10)
 	c.SendEphemeral(t.Context(), 100, 42, "callback", true, "text", nil)
 	c.EditEphemeral(t.Context(), 100, 42, 1, "text", nil)
+	c.EditEphemeralMedia(t.Context(), 100, 42, 1, tu.MediaDocument(tu.FileFromID("file-id")), nil)
 	c.DeleteEphemeral(t.Context(), 100, 42, 1)
 	c.AnswerCallback(t.Context(), "cb-id", "ok", true)
 }
@@ -110,6 +114,30 @@ func TestSendRichMessage(t *testing.T) {
 	reply, ok := payload["reply_parameters"].(map[string]any)
 	if !ok || reply["message_id"] != float64(9) {
 		t.Fatalf("sendRichMessage reply_parameters = %#v, want message_id 9", payload["reply_parameters"])
+	}
+}
+
+func TestSendRichMessageUploadsDocumentBlock(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{results: map[string]json.RawMessage{
+		"sendRichMessage": json.RawMessage(`{"message_id":102,"date":0,"chat":{"id":100,"type":"private"}}`),
+	}}
+	c := newTestClient(t, caller)
+	document := tu.RichBlockDocument(*tu.MediaDocument(tu.FileFromBytes([]byte(`{"viewer":true}`), "imsub-export.json")))
+	rich := &telego.InputRichMessage{Blocks: []telego.InputRichBlock{document}}
+
+	if got := c.Send(t.Context(), 100, "fallback", &MessageOptions{RichMessage: rich}); got != 102 {
+		t.Fatalf("Send() uploaded rich document message ID = %d, want 102", got)
+	}
+	if !strings.HasPrefix(caller.contentTypes["sendRichMessage"], "multipart/form-data;") {
+		t.Fatalf("sendRichMessage content type = %q, want multipart", caller.contentTypes["sendRichMessage"])
+	}
+	body := string(caller.rawBodies["sendRichMessage"])
+	for _, want := range []string{"imsub-export.json", `{"viewer":true}`, `"type":"document"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sendRichMessage multipart body does not contain %q", want)
+		}
 	}
 }
 
@@ -315,6 +343,42 @@ func TestEditAndDeleteEphemeral(t *testing.T) {
 	caller.assertJSONFieldMissing(t, "editEphemeralMessageText", "parse_mode")
 }
 
+func TestEditEphemeralMediaReusesUploadedFile(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{results: map[string]json.RawMessage{
+		"editEphemeralMessageMedia": json.RawMessage(`true`),
+	}}
+	c := newTestClient(t, caller)
+
+	if got := c.EditEphemeralMedia(t.Context(), -100, 42, 17, tu.MediaDocument(tu.FileFromID("document-id")), nil); got != 17 {
+		t.Fatalf("EditEphemeralMedia() = %d, want 17", got)
+	}
+	caller.assertJSONField(t, "editEphemeralMessageMedia", "chat_id", float64(-100))
+	caller.assertJSONField(t, "editEphemeralMessageMedia", "receiver_user_id", float64(42))
+	caller.assertJSONField(t, "editEphemeralMessageMedia", "ephemeral_message_id", float64(17))
+}
+
+func TestEditEphemeralMediaUploadsNewFile(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{results: map[string]json.RawMessage{
+		"editEphemeralMessageMedia": json.RawMessage(`true`),
+	}}
+	c := newTestClient(t, caller)
+	media := tu.MediaDocument(tu.FileFromBytes([]byte("export"), "export.json"))
+
+	if got := c.EditEphemeralMedia(t.Context(), -100, 42, 17, media, nil); got != 17 {
+		t.Fatalf("EditEphemeralMedia() = %d, want 17", got)
+	}
+	body := string(caller.rawBodies["editEphemeralMessageMedia"])
+	for _, want := range []string{"export.json", "export", `"media":"attach://export.json"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("multipart body missing %q: %s", want, body)
+		}
+	}
+}
+
 func TestEditCanDisableHTML(t *testing.T) {
 	t.Parallel()
 
@@ -441,17 +505,35 @@ func newTestClient(t *testing.T, caller telegoapi.Caller) *Client {
 	if err != nil {
 		t.Fatalf("telego.NewBot() error = %v", err)
 	}
-	return New(bot, nil, nil)
+	return New(bot, nil, nil, caller)
 }
 
 type recordingCaller struct {
-	results map[string]json.RawMessage
-	request map[string]map[string]any
-	errs    map[string]error
+	results      map[string]json.RawMessage
+	request      map[string]map[string]any
+	errs         map[string]error
+	rawBodies    map[string][]byte
+	contentTypes map[string]string
 }
 
 func (c *recordingCaller) Call(_ context.Context, url string, data *telegoapi.RequestData) (*telegoapi.Response, error) {
 	method := url[strings.LastIndex(url, "/")+1:]
+	if c.rawBodies == nil {
+		c.rawBodies = make(map[string][]byte)
+	}
+	if c.contentTypes == nil {
+		c.contentTypes = make(map[string]string)
+	}
+	c.contentTypes[method] = data.ContentType
+	if data.BodyStream != nil {
+		body, err := io.ReadAll(data.BodyStream)
+		if err != nil {
+			return nil, err
+		}
+		c.rawBodies[method] = body
+	} else {
+		c.rawBodies[method] = append([]byte(nil), data.BodyRaw...)
+	}
 	if c.request == nil {
 		c.request = make(map[string]map[string]any)
 	}
