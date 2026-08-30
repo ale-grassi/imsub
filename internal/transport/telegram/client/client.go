@@ -30,6 +30,7 @@ type MessageOptions struct {
 	DisableHTML        bool
 	DisableCustomEmoji bool
 	Markup             *telego.InlineKeyboardMarkup
+	RichMessage        *telego.InputRichMessage
 	DisablePreview     bool
 	EnablePreview      bool
 	MessageThreadID    int
@@ -106,6 +107,9 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	if c == nil || c.bot == nil {
 		return 0
 	}
+	if opts != nil && opts.RichMessage != nil {
+		return c.sendRich(ctx, chatID, opts)
+	}
 	text = transformOutgoingText(text, opts)
 	params := tu.Message(tu.ID(chatID), text)
 	params.WithParseMode(telego.ModeHTML)
@@ -151,16 +155,61 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	return msg.MessageID
 }
 
+func (c *Client) sendRich(ctx context.Context, chatID int64, opts *MessageOptions) int {
+	params := &telego.SendRichMessageParams{
+		ChatID:      tu.ID(chatID),
+		RichMessage: *opts.RichMessage,
+	}
+	if opts.Markup != nil {
+		params.ReplyMarkup = opts.Markup
+	}
+	if opts.MessageThreadID > 0 {
+		params.MessageThreadID = opts.MessageThreadID
+	}
+	if opts.ReplyToMessageID > 0 {
+		params.ReplyParameters = (&telego.ReplyParameters{}).
+			WithMessageID(opts.ReplyToMessageID).
+			WithAllowSendingWithoutReply()
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, chatID); err != nil {
+			c.logger.Warn("Send rich message rate limit wait failed", "chat_id", chatID, "error", err)
+			return 0
+		}
+	}
+	msg, err := c.bot.SendRichMessage(ctx, params)
+	if err != nil {
+		if !telegram.IsForbidden(err) {
+			c.logger.Warn("Send rich message failed", "chat_id", chatID, "error", err)
+		}
+		c.emitTelegramAPIError(ctx, "send_rich_message", err)
+		return 0
+	}
+	if msg == nil {
+		return 0
+	}
+	return msg.MessageID
+}
+
 // Edit edits a Telegram message in place and returns the edited message ID, or 0 on failure.
 func (c *Client) Edit(ctx context.Context, chatID int64, messageID int, text string, opts *MessageOptions) int {
 	if c == nil || c.bot == nil {
 		return 0
 	}
 	text = transformOutgoingText(text, opts)
-	params := tu.EditMessageText(tu.ID(chatID), messageID, text)
-	params.WithParseMode(telego.ModeHTML)
-	params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
+	params := &telego.EditMessageTextParams{
+		ChatID:             tu.ID(chatID),
+		MessageID:          messageID,
+		Text:               text,
+		ParseMode:          telego.ModeHTML,
+		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
+	}
 	if opts != nil {
+		if opts.RichMessage != nil {
+			params.Text = ""
+			params.ParseMode = ""
+			params.RichMessage = opts.RichMessage
+		}
 		if opts.Markup != nil {
 			params.WithReplyMarkup(opts.Markup)
 		}

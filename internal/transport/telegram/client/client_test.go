@@ -69,6 +69,44 @@ func TestSendIncludesMessageThreadID(t *testing.T) {
 	caller.assertJSONField(t, "sendMessage", "parse_mode", telego.ModeHTML)
 }
 
+func TestSendRichMessage(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"sendRichMessage": json.RawMessage(`{"message_id":101,"date":0,"chat":{"id":100,"type":"private"}}`),
+		},
+	}
+	c := newTestClient(t, caller)
+	rich := &telego.InputRichMessage{HTML: "<h1>Status</h1><p>Ready</p>"}
+
+	got := c.Send(t.Context(), 100, "regular fallback", &MessageOptions{
+		RichMessage:      rich,
+		MessageThreadID:  123,
+		ReplyToMessageID: 9,
+	})
+	if got != 101 {
+		t.Fatalf("Send() rich message id = %d, want 101", got)
+	}
+	caller.assertJSONField(t, "sendRichMessage", "chat_id", float64(100))
+	caller.assertJSONField(t, "sendRichMessage", "message_thread_id", float64(123))
+	if _, called := caller.request["sendMessage"]; called {
+		t.Fatal("Send() called sendMessage for rich content")
+	}
+	payload := caller.request["sendRichMessage"]
+	richPayload, ok := payload["rich_message"].(map[string]any)
+	if !ok {
+		t.Fatalf("sendRichMessage rich_message = %#v, want object", payload["rich_message"])
+	}
+	if gotHTML := richPayload["html"]; gotHTML != rich.HTML {
+		t.Fatalf("sendRichMessage rich_message.html = %#v, want %q", gotHTML, rich.HTML)
+	}
+	reply, ok := payload["reply_parameters"].(map[string]any)
+	if !ok || reply["message_id"] != float64(9) {
+		t.Fatalf("sendRichMessage reply_parameters = %#v, want message_id 9", payload["reply_parameters"])
+	}
+}
+
 func TestSendDraftIncludesMessageThreadID(t *testing.T) {
 	t.Parallel()
 
@@ -198,6 +236,30 @@ func TestEditUsesHTMLByDefault(t *testing.T) {
 	c.Edit(t.Context(), 100, 10, "hello", nil)
 
 	caller.assertJSONField(t, "editMessageText", "parse_mode", telego.ModeHTML)
+}
+
+func TestEditUsesRichMessageInsteadOfRegularText(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"editMessageText": json.RawMessage(`true`),
+		},
+	}
+	c := newTestClient(t, caller)
+	rich := &telego.InputRichMessage{HTML: "<h1>Updated</h1>"}
+
+	got := c.Edit(t.Context(), 100, 10, "regular fallback", &MessageOptions{RichMessage: rich})
+	if got != 10 {
+		t.Fatalf("Edit() rich message id = %d, want 10", got)
+	}
+	caller.assertJSONFieldMissing(t, "editMessageText", "text")
+	caller.assertJSONFieldMissing(t, "editMessageText", "parse_mode")
+	payload := caller.request["editMessageText"]
+	richPayload, ok := payload["rich_message"].(map[string]any)
+	if !ok || richPayload["html"] != rich.HTML {
+		t.Fatalf("editMessageText rich_message = %#v, want html %q", payload["rich_message"], rich.HTML)
+	}
 }
 
 func TestEditCanDisableHTML(t *testing.T) {
