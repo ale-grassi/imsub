@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"imsub/internal/transport/telegram/bot"
+
+	"github.com/mymmrac/telego"
 )
 
 func TestBuildTelegramPreviewMarkupMapsButtons(t *testing.T) {
@@ -67,6 +69,29 @@ func TestBuildTelegramPreviewMarkupMapsButtons(t *testing.T) {
 	callbackButton := markup.InlineKeyboard[0][2]
 	if !strings.HasPrefix(callbackButton.CallbackData, galleryPreviewCallbackData+":viewer-onboarding:en:0:2") {
 		t.Fatalf("callbackButton.CallbackData = %q, want inert gallery callback", callbackButton.CallbackData)
+	}
+}
+
+func TestTelegramMessageOptionsPreservesRichMessage(t *testing.T) {
+	t.Parallel()
+
+	rich := &telego.InputRichMessage{HTML: `<p>Rich</p><tg-button-row><tg-button type="disabled">Unavailable</tg-button></tg-button-row>`}
+	card := galleryCard{
+		RichMessage: rich,
+		HasButtons:  true,
+		Buttons: [][]bot.PreviewButton{{{
+			Label:    "Unavailable",
+			Kind:     "disabled",
+			Disabled: true,
+		}}},
+	}
+
+	opts := telegramMessageOptions("rich-preview", card)
+	if opts.RichMessage != rich {
+		t.Fatalf("telegramMessageOptions().RichMessage = %#v, want original rich message", opts.RichMessage)
+	}
+	if opts.Markup != nil {
+		t.Fatalf("telegramMessageOptions().Markup = %#v, want no duplicate legacy keyboard", opts.Markup)
 	}
 }
 

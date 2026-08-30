@@ -52,10 +52,7 @@ func sendTelegramGallery(page galleryPage, chatID int64, noHeader bool) (telegra
 		for _, scenario := range section.Scenarios {
 			for _, card := range scenario.Cards {
 				text := formatTelegramCardText(section.Name, scenario, card, noHeader)
-				opts := &telegramclient.MessageOptions{
-					DisablePreview: card.DisablePreview,
-					Markup:         buildTelegramPreviewMarkup(scenario.ID, card),
-				}
+				opts := telegramMessageOptions(scenario.ID, card)
 				if messageID := client.Send(context.Background(), chatID, text, opts); messageID == 0 {
 					return telegramSendResult{}, fmt.Errorf("%w %q (%s)", errSendScenario, scenario.ID, card.Language)
 				}
@@ -65,6 +62,17 @@ func sendTelegramGallery(page galleryPage, chatID int64, noHeader bool) (telegra
 	}
 
 	return telegramSendResult{ChatID: chatID, Sent: sent}, nil
+}
+
+func telegramMessageOptions(scenarioID string, card galleryCard) *telegramclient.MessageOptions {
+	opts := &telegramclient.MessageOptions{
+		DisablePreview: card.DisablePreview,
+		RichMessage:    card.RichMessage,
+	}
+	if card.RichMessage == nil {
+		opts.Markup = buildTelegramPreviewMarkup(scenarioID, card)
+	}
+	return opts
 }
 
 func lookupTelegramBotToken() (string, error) {

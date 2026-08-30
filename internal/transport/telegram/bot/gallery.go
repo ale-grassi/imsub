@@ -39,6 +39,7 @@ type PreviewView struct {
 	Text           string
 	DisablePreview bool
 	Buttons        [][]PreviewButton
+	RichMessage    *telego.InputRichMessage
 }
 
 // PreviewScenario describes one meaningful message state for gallery rendering.
@@ -627,6 +628,15 @@ func PreviewScenarios() []PreviewScenario {
 			},
 		},
 		{
+			ID:    "privacy-export",
+			Group: "Privacy",
+			Title: "Rich privacy export document",
+			Notes: "Exercises a newly uploaded document embedded in a rich message.",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildPrivacyExportView(lang, "imsub-export-preview.json", []byte("{\n  \"preview\": true\n}\n")))
+			},
+		},
+		{
 			ID:    "cleanup-reset-warning",
 			Group: "Cleanup",
 			Title: "Creator reset cleanup warning",
@@ -651,6 +661,7 @@ func previewFromShared(view sharedView) PreviewView {
 		Text:           view.text,
 		DisablePreview: view.opts.DisablePreview,
 		Buttons:        previewMessageButtons(view.opts),
+		RichMessage:    view.opts.RichMessage,
 	}
 }
 
@@ -659,6 +670,7 @@ func previewFromGroupRegistration(view groupRegistrationView) PreviewView {
 		Text:           view.text,
 		DisablePreview: view.opts.DisablePreview,
 		Buttons:        previewMessageButtons(view.opts),
+		RichMessage:    view.opts.RichMessage,
 	}
 }
 

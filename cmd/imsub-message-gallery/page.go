@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"imsub/internal/transport/telegram/bot"
+
+	"github.com/mymmrac/telego"
 )
 
 type outputFormat string
@@ -54,6 +56,7 @@ type galleryCard struct {
 	Buttons        [][]bot.PreviewButton
 	HasButtons     bool
 	DisablePreview bool
+	RichMessage    *telego.InputRichMessage
 }
 
 func parseFormat(flagValue string) (outputFormat, error) {
@@ -121,6 +124,7 @@ func buildPage(langs []string, filters galleryFilters) (galleryPage, error) {
 				Buttons:        view.Buttons,
 				HasButtons:     len(view.Buttons) > 0,
 				DisablePreview: view.DisablePreview,
+				RichMessage:    view.RichMessage,
 			})
 		}
 		sections[idx].Scenarios = append(sections[idx].Scenarios, item)
