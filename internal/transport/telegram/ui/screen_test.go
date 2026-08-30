@@ -214,6 +214,57 @@ func TestRenderScreenWithoutButtonsHasNilMarkup(t *testing.T) {
 	}
 }
 
+func TestRenderScreenDisabledInlineButton(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Actions: []ActionGroup{{Items: []ActionItem{{
+			Label:     "Already active",
+			Style:     StylePrimary,
+			Available: true,
+			Disabled:  true,
+		}}}},
+	})
+	button := rendered.Opts.Markup.InlineKeyboard[0][0]
+	if button.Disabled == nil || button.CallbackData != "" || button.Style != StylePrimary {
+		t.Fatalf("RenderScreen() disabled button = %+v, want disabled primary button", button)
+	}
+}
+
+func TestRenderScreenRichButtons(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Header: HeaderSection{Emoji: "ℹ️", Title: "Status"},
+		Rich:   true,
+		Actions: []ActionGroup{{
+			Align: AlignCenter,
+			Items: []ActionItem{
+				{Kind: ActionKindCallback, Label: "Refresh", Target: "viewer:refresh", IconEmojiID: "123", Style: StylePrimary, Available: true},
+				{Label: "Current", Style: StyleSuccess, Available: true, Disabled: true},
+			},
+		}},
+		Navigation: []NavigationItem{{Label: "Back", Target: "creator:menu"}},
+	})
+	if rendered.Opts.Markup != nil {
+		t.Fatalf("RenderScreen() rich markup = %+v, want embedded buttons only", rendered.Opts.Markup)
+	}
+	if rendered.Opts.RichMessage == nil {
+		t.Fatal("RenderScreen() rich message is nil")
+	}
+	for _, want := range []string{
+		`<tg-button-row align="center">`,
+		`type="callback_data" data="viewer:refresh" style="primary"`,
+		`<tg-emoji emoji-id="123">▪️</tg-emoji> Refresh`,
+		`type="disabled" style="success">Current`,
+		`type="callback_data" data="creator:menu">Back`,
+	} {
+		if !strings.Contains(rendered.Opts.RichMessage.HTML, want) {
+			t.Errorf("RenderScreen() rich HTML = %q, want substring %q", rendered.Opts.RichMessage.HTML, want)
+		}
+	}
+}
+
 func TestEscapeHTML(t *testing.T) {
 	t.Parallel()
 

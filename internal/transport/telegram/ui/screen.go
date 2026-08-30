@@ -33,6 +33,7 @@ type Screen struct {
 	Actions        []ActionGroup
 	Navigation     []NavigationItem
 	DisablePreview bool
+	Rich           bool
 }
 
 // HeaderSection is the emoji-and-title heading rendered at the top of a screen.
@@ -104,6 +105,15 @@ const (
 const (
 	StyleSuccess = "success"
 	StyleDanger  = "danger"
+	StylePrimary = "primary"
+	StyleLink    = "link"
+)
+
+// Action-row alignments supported by Telegram rich messages.
+const (
+	AlignLeft   = "left"
+	AlignCenter = "center"
+	AlignRight  = "right"
 )
 
 // ActionItem is one inline keyboard button in an ActionGroup.
@@ -114,12 +124,14 @@ type ActionItem struct {
 	IconEmojiID string
 	Style       string
 	Available   bool
+	Disabled    bool
 	Reason      string
 }
 
 // ActionGroup is one keyboard row of action buttons.
 type ActionGroup struct {
 	Items []ActionItem
+	Align string
 }
 
 // NavigationItem is a back-style navigation button rendered after actions.
@@ -152,13 +164,20 @@ func RenderScreen(screen Screen) RenderedScreen {
 		}
 	}
 
-	return RenderedScreen{
+	rendered := RenderedScreen{
 		Text: strings.Join(parts, "\n\n"),
 		Opts: client.MessageOptions{
 			Markup:         renderActionMarkup(screen.Actions, screen.Navigation),
 			DisablePreview: screen.DisablePreview,
 		},
 	}
+	if screen.Rich {
+		rendered.Opts.RichMessage = &telego.InputRichMessage{
+			HTML: renderRichMessageHTML(rendered.Text, screen.Actions, screen.Navigation),
+		}
+		rendered.Opts.Markup = nil
+	}
+	return rendered
 }
 
 func renderHeader(header HeaderSection) string {
@@ -319,8 +338,15 @@ func renderActionMarkup(groups []ActionGroup, navigation []NavigationItem) *tele
 func renderActionButton(item ActionItem) (telego.InlineKeyboardButton, bool) {
 	label := strings.TrimSpace(item.Label)
 	target := strings.TrimSpace(item.Target)
-	if label == "" || target == "" {
+	if label == "" || (target == "" && !item.Disabled) {
 		return telego.InlineKeyboardButton{}, false
+	}
+	if item.Disabled {
+		button := telego.InlineKeyboardButton{Text: label, Disabled: &telego.DisabledButton{}}
+		if style := strings.TrimSpace(item.Style); style != "" {
+			button.Style = style
+		}
+		return button, true
 	}
 	var button telego.InlineKeyboardButton
 	switch item.Kind {
@@ -339,6 +365,80 @@ func renderActionButton(item ActionItem) (telego.InlineKeyboardButton, bool) {
 		button = button.WithStyle(style)
 	}
 	return button, true
+}
+
+func renderRichMessageHTML(text string, groups []ActionGroup, navigation []NavigationItem) string {
+	parts := make([]string, 0, len(groups)+2)
+	if text = strings.TrimSpace(text); text != "" {
+		text = strings.ReplaceAll(text, "\n", "<br>")
+		parts = append(parts, "<p>"+text+"</p>")
+	}
+	for _, group := range groups {
+		if row := renderRichActionRow(group.Items, group.Align); row != "" {
+			parts = append(parts, row)
+		}
+	}
+	for _, item := range navigation {
+		if row := renderRichActionRow([]ActionItem{{
+			Kind:      ActionKindCallback,
+			Label:     item.Label,
+			Target:    item.Target,
+			Available: true,
+		}}, AlignLeft); row != "" {
+			parts = append(parts, row)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func renderRichActionRow(items []ActionItem, align string) string {
+	buttons := make([]string, 0, len(items))
+	for _, item := range items {
+		if !item.Available {
+			continue
+		}
+		if button := renderRichActionButton(item); button != "" {
+			buttons = append(buttons, button)
+		}
+	}
+	if len(buttons) == 0 {
+		return ""
+	}
+	attrs := ""
+	switch strings.TrimSpace(align) {
+	case AlignLeft, AlignCenter, AlignRight:
+		attrs = ` align="` + strings.TrimSpace(align) + `"`
+	}
+	return "<tg-button-row" + attrs + ">" + strings.Join(buttons, "") + "</tg-button-row>"
+}
+
+func renderRichActionButton(item ActionItem) string {
+	label := strings.TrimSpace(item.Label)
+	target := strings.TrimSpace(item.Target)
+	if label == "" || (target == "" && !item.Disabled) {
+		return ""
+	}
+	attrs := ""
+	switch {
+	case item.Disabled:
+		attrs = ` type="disabled"`
+	case item.Kind == ActionKindURL:
+		attrs = ` type="url" url="` + html.EscapeString(target) + `"`
+	case item.Kind == ActionKindCopy:
+		attrs = ` type="copy_text" text="` + html.EscapeString(target) + `"`
+	case item.Kind == ActionKindWebApp:
+		attrs = ` type="web_app" url="` + html.EscapeString(target) + `"`
+	default:
+		attrs = ` type="callback_data" data="` + html.EscapeString(target) + `"`
+	}
+	if style := strings.TrimSpace(item.Style); style != "" {
+		attrs += ` style="` + html.EscapeString(style) + `"`
+	}
+	labelHTML := html.EscapeString(label)
+	if emojiID := strings.TrimSpace(item.IconEmojiID); emojiID != "" {
+		labelHTML = `<tg-emoji emoji-id="` + html.EscapeString(emojiID) + `">▪️</tg-emoji> ` + labelHTML
+	}
+	return "<tg-button" + attrs + ">" + labelHTML + "</tg-button>"
 }
 
 func collectLines(lines ...string) []string {
