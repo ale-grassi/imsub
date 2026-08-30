@@ -108,8 +108,8 @@ func TestProcessEndFound(t *testing.T) {
 	if !got.Found {
 		t.Fatalf("ProcessEnd() Found = %t, want true", got.Found)
 	}
-	if got.TelegramUserID != 777 || len(got.GroupChatIDs) != 1 || got.GroupChatIDs[0] != 123 {
-		t.Errorf("ProcessEnd() = %+v, want TelegramUserID=777, GroupChatIDs=[123]", got)
+	if got.TelegramUserID != 777 || len(got.ImmediateGroupChatIDs) != 1 || got.ImmediateGroupChatIDs[0] != 123 {
+		t.Errorf("ProcessEnd() = %+v, want TelegramUserID=777, ImmediateGroupChatIDs=[123]", got)
 	}
 	if got.BroadcasterLogin != "streamer1" {
 		t.Errorf("ProcessEnd() BroadcasterLogin = %q, want %q", got.BroadcasterLogin, "streamer1")
@@ -302,14 +302,101 @@ func TestPrepareEndGraceResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareEnd error: %v", err)
 	}
-	if got.Mode != SubscriptionEndModeGrace {
-		t.Fatalf("PrepareEnd() mode = %q, want %q", got.Mode, SubscriptionEndModeGrace)
+	if len(got.GraceBuckets) != 1 || got.GraceBuckets[0].Grace != SubscriptionEndGrace24h {
+		t.Fatalf("PrepareEnd() grace buckets = %+v, want one 24h bucket", got.GraceBuckets)
 	}
-	if !got.GraceUntil.Equal(now.Add(24 * time.Hour)) {
-		t.Fatalf("PrepareEnd() grace until = %v, want %v", got.GraceUntil, now.Add(24*time.Hour))
+	if !got.GraceBuckets[0].DueAt.Equal(now.Add(24 * time.Hour)) {
+		t.Fatalf("PrepareEnd() grace until = %v, want %v", got.GraceBuckets[0].DueAt, now.Add(24*time.Hour))
+	}
+	if len(got.GraceBuckets[0].ChatIDs) != 1 || got.GraceBuckets[0].ChatIDs[0] != 100 {
+		t.Fatalf("PrepareEnd() grace bucket chat ids = %v, want [100]", got.GraceBuckets[0].ChatIDs)
 	}
 	if saved.TelegramUserID != 10 || saved.ViewerLogin != "viewer_login" {
 		t.Fatalf("saved grace job = %+v, want telegram user 10 and viewer login", saved)
+	}
+}
+
+func TestProcessEndMixedImmediateAndGraceBuckets(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	svc := NewSubscriptionService(&subscriptionFakeStore{
+		getCreatorFn: func(_ context.Context, creatorID string) (Creator, bool, error) {
+			return Creator{ID: creatorID, TwitchLogin: "creator_login", SubscriptionEndGrace: SubscriptionEndGrace24h}, true, nil
+		},
+		listManagedGroupsFn: func(_ context.Context, creatorID string) ([]ManagedGroup, error) {
+			return []ManagedGroup{
+				{ChatID: 100, CreatorID: creatorID, GroupName: "general"},                                                               // inherits creator default (24h)
+				{ChatID: 200, CreatorID: creatorID, GroupName: "vip", SubscriptionEndGraceOverride: SubscriptionEndGrace72h},            // overridden to 72h
+				{ChatID: 300, CreatorID: creatorID, GroupName: "immediate-only", SubscriptionEndGraceOverride: SubscriptionEndGraceOff}, // overridden off
+			}, nil
+		},
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
+			return 10, true, nil
+		},
+		getUserIdentityFn: func(context.Context, int64) (UserIdentity, bool, error) {
+			return UserIdentity{Language: "it-IT"}, true, nil
+		},
+	}, nil)
+	svc.now = func() time.Time { return now }
+
+	got, err := svc.ProcessEnd(t.Context(), "c1", "creator", "tw-1")
+	if err != nil {
+		t.Fatalf("ProcessEnd error: %v", err)
+	}
+	if len(got.ImmediateGroupChatIDs) != 1 || got.ImmediateGroupChatIDs[0] != 300 {
+		t.Fatalf("ProcessEnd() ImmediateGroupChatIDs = %v, want [300]", got.ImmediateGroupChatIDs)
+	}
+	if len(got.GraceBuckets) != 2 {
+		t.Fatalf("ProcessEnd() GraceBuckets = %+v, want 2 buckets", got.GraceBuckets)
+	}
+	if got.GraceBuckets[0].Grace != SubscriptionEndGrace24h || len(got.GraceBuckets[0].ChatIDs) != 1 || got.GraceBuckets[0].ChatIDs[0] != 100 {
+		t.Fatalf("ProcessEnd() GraceBuckets[0] = %+v, want 24h bucket with [100]", got.GraceBuckets[0])
+	}
+	if !got.GraceBuckets[0].DueAt.Equal(now.Add(24 * time.Hour)) {
+		t.Fatalf("ProcessEnd() GraceBuckets[0].DueAt = %v, want %v", got.GraceBuckets[0].DueAt, now.Add(24*time.Hour))
+	}
+	if got.GraceBuckets[1].Grace != SubscriptionEndGrace72h || len(got.GraceBuckets[1].ChatIDs) != 1 || got.GraceBuckets[1].ChatIDs[0] != 200 {
+		t.Fatalf("ProcessEnd() GraceBuckets[1] = %+v, want 72h bucket with [200]", got.GraceBuckets[1])
+	}
+	if !got.GraceBuckets[1].DueAt.Equal(now.Add(72 * time.Hour)) {
+		t.Fatalf("ProcessEnd() GraceBuckets[1].DueAt = %v, want %v", got.GraceBuckets[1].DueAt, now.Add(72*time.Hour))
+	}
+}
+
+func TestProcessEndAllGroupsOverriddenOffUsesImmediatePath(t *testing.T) {
+	t.Parallel()
+
+	var removedByTwitch, resolvedReadOnly bool
+	svc := NewSubscriptionService(&subscriptionFakeStore{
+		getCreatorFn: func(_ context.Context, creatorID string) (Creator, bool, error) {
+			return Creator{ID: creatorID, TwitchLogin: "creator_login", SubscriptionEndGrace: SubscriptionEndGrace24h}, true, nil
+		},
+		listManagedGroupsFn: func(_ context.Context, creatorID string) ([]ManagedGroup, error) {
+			return []ManagedGroup{{ChatID: 100, CreatorID: creatorID, SubscriptionEndGraceOverride: SubscriptionEndGraceOff}}, nil
+		},
+		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
+			removedByTwitch = true
+			return 10, true, nil
+		},
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
+			resolvedReadOnly = true
+			return 10, true, nil
+		},
+		getUserIdentityFn: func(context.Context, int64) (UserIdentity, bool, error) {
+			return UserIdentity{Language: "it-IT"}, true, nil
+		},
+	}, nil)
+
+	got, err := svc.ProcessEnd(t.Context(), "c1", "creator", "tw-1")
+	if err != nil {
+		t.Fatalf("ProcessEnd error: %v", err)
+	}
+	if !removedByTwitch || resolvedReadOnly {
+		t.Fatalf("ProcessEnd() should fully unlink viewer when every group resolves to immediate (removedByTwitch=%t, resolvedReadOnly=%t)", removedByTwitch, resolvedReadOnly)
+	}
+	if len(got.GraceBuckets) != 0 || len(got.ImmediateGroupChatIDs) != 1 || got.ImmediateGroupChatIDs[0] != 100 {
+		t.Fatalf("ProcessEnd() = %+v, want no grace buckets and ImmediateGroupChatIDs=[100]", got)
 	}
 }
 

@@ -64,6 +64,12 @@ other = "Cambia policy"
 [btn_change_group_language]
 other = "Cambia lingua"
 
+[btn_change_group_grace]
+other = "Cambia periodo di grazia"
+
+[btn_grace_period_inherit]
+other = "Usa il valore predefinito del creator (%s)"
+
 [btn_member_tag_sync_enable]
 other = "Attiva tag membri"
 
@@ -280,6 +286,14 @@ other = "Lingua attuale"
 description = "Details label for the member tag sync state"
 other = "Tag membri"
 
+[label_current_grace]
+description = "Details label for the group's effective subscription-end grace period"
+other = "Periodo di grazia"
+
+[label_grace_inherited]
+description = "Suffix shown next to the grace period value when the group has no override and is using the creator's default"
+other = "ereditato"
+
 # Actions / Navigation
 # Usa i button shared:
 # btn_change_group_policy, btn_change_group_language,
@@ -318,6 +332,25 @@ other = "Se attivi questa opzione, ImSub sovrascriverà i tag membri esistenti i
 # Actions / Navigation
 # Usa i button shared:
 # btn_member_tag_sync_enable, btn_member_tag_sync_disable, btn_back.
+
+# Menu periodo di grazia gruppo
+# Header
+[creator_group_grace_title]
+description = "Header title for the per-group subscription-end grace override picker menu"
+other = "Cambia periodo di grazia del gruppo"
+
+# Details
+# Usa le label shared: label_group, label_current_grace.
+
+# Body
+[creator_group_grace_body]
+description = "Body text for the per-group subscription-end grace override picker menu"
+other = "Scegli per quanto tempo gli spettatori mantengono l'accesso a questo gruppo dopo la scadenza dell'abbonamento Twitch, oppure usa il valore predefinito del creator."
+
+# Actions / Navigation
+# Usa i button shared:
+# btn_grace_period_inherit, btn_grace_period_off, btn_grace_period_24h,
+# btn_grace_period_48h, btn_grace_period_72h, btn_back.
 
 # Menu lingua gruppo
 # Header
@@ -427,6 +460,10 @@ other = "✅ <b>Policy del gruppo salvata</b>\n\n<b>Gruppo:</b> %s\n<b>Policy at
 [creator_group_language_updated_html]
 description = "Success notice after saving a new group language"
 other = "✅ <b>Lingua del gruppo salvata</b>\n\n<b>Gruppo:</b> %s\n<b>Lingua attuale:</b> %s"
+
+[creator_group_grace_updated_html]
+description = "Success notice after saving a new group grace-period override"
+other = "✅ <b>Periodo di grazia del gruppo salvato</b>\n\n<b>Gruppo:</b> %s\n<b>Impostazione attuale:</b> %s"
 
 [creator_grace_updated]
 description = "Success notice after updating the creator grace period"

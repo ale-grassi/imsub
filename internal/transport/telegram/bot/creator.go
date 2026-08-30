@@ -35,6 +35,7 @@ const (
 	msgCreatorGroupUnregistered            = "creator_group_unregistered_html"
 	msgCreatorGroupPolicyUpdated           = "creator_group_policy_updated_html"
 	msgCreatorGroupLanguageUpdated         = "creator_group_language_updated_html"
+	msgCreatorGroupGraceUpdated            = "creator_group_grace_updated_html"
 	msgCreatorGroupMemberTagsState         = "creator_group_member_tags_state"
 	msgCreatorGroupMemberTagsOffState      = "creator_group_member_tags_state_off"
 	msgCreatorGroupMemberTagsEnableNotice  = "creator_group_member_tags_enable_notice_html"
@@ -60,6 +61,8 @@ const (
 	msgCreatorGroupPolicyConfirmTitle = "creator_group_policy_confirm_title"
 	msgCreatorGroupLanguageTitle      = "creator_group_language_title"
 	msgCreatorGroupLanguageBody       = "creator_group_language_body"
+	msgCreatorGroupGraceTitle         = "creator_group_grace_title"
+	msgCreatorGroupGraceBody          = "creator_group_grace_body"
 	msgCreatorGroupMemberTagsTitle    = "creator_group_member_tags_title"
 	msgCreatorGroupMemberTagsBody     = "creator_group_member_tags_body"
 	msgCreatorUnregisterTitle         = "creator_unregister_title"
@@ -83,11 +86,15 @@ const (
 	btnGracePeriod72h      = "btn_grace_period_72h"
 	btnChangeGroupPolicy   = "btn_change_group_policy"
 	btnChangeGroupLanguage = "btn_change_group_language"
+	btnChangeGroupGrace    = "btn_change_group_grace"
+	btnGracePeriodInherit  = "btn_grace_period_inherit"
 	btnConfirmGroupPolicy  = "btn_confirm_group_policy"
 	btnLanguageEnglish     = "btn_language_english"
 	btnLanguageItalian     = "btn_language_italian"
 	btnUnregisterGroup     = "btn_unregister_group"
 	labelCurrentLanguage   = "label_current_language"
+	labelCurrentGrace      = "label_current_grace"
+	labelGraceInherited    = "label_grace_inherited"
 )
 
 var htmlTagPattern = regexp.MustCompile(`<[^>]+>`)
@@ -123,6 +130,9 @@ func (c *Bot) handleCreatorCallback(ctx context.Context, userID int64, editMsgID
 		}
 		if action.target == creatorCallbackTargetMemberTags {
 			return callbackNoAckAfterRender(c.replyCreatorGroupMemberTagsConfirm(ctx, userID, editMsgID, lang, action.chatID))
+		}
+		if action.target == creatorCallbackTargetGroupGrace {
+			return callbackNoAckAfterRender(c.replyCreatorGroupGracePicker(ctx, userID, editMsgID, lang, action.chatID))
 		}
 	case callbackVerbPick:
 		if action.target == creatorCallbackTargetGroup {
@@ -165,6 +175,9 @@ func (c *Bot) handleCreatorCallback(ctx context.Context, userID int64, editMsgID
 		}
 		if action.target == creatorCallbackTargetGrace {
 			return callbackNoAckAfterRender(c.updateCreatorGrace(ctx, userID, editMsgID, lang, action.grace))
+		}
+		if action.target == creatorCallbackTargetGroupGrace {
+			return callbackNoAckAfterRender(c.executeCreatorGroupGraceUpdate(ctx, userID, editMsgID, lang, action.chatID, action.toggle))
 		}
 	case callbackVerbCancel:
 		c.log().Warn("unsupported creator callback verb", "telegram_user_id", userID, "verb", action.verb)
@@ -277,8 +290,7 @@ func (c *Bot) replyCreatorStatus(ctx context.Context, telegramUserID int64, edit
 func (c *Bot) HandleCreatorOAuthCallback(ctx context.Context, code string, payload core.OAuthStatePayload, lang string) (label string, creatorName string, err error) {
 	res, flowErr := c.creatorOAuth.Complete(ctx, code, payload)
 	if flowErr != nil {
-		var fe *core.FlowError
-		if errors.As(flowErr, &fe) {
+		if fe, ok := errors.AsType[*core.FlowError](flowErr); ok {
 			switch fe.Kind {
 			case core.KindTokenExchange:
 				c.sendCreatorReconnectPromptFallback(ctx, payload.TelegramUserID, lang)
@@ -420,6 +432,16 @@ func creatorGraceStatusText(lang string, creator core.Creator, active bool) stri
 	return i18n.Translate(lang, msgCreatorGraceDisabled)
 }
 
+// formatGroupGraceValue renders a group's effective grace setting, marking
+// it as inherited from the creator's default when the group has no override.
+func formatGroupGraceValue(lang string, group core.ManagedGroup, creator core.Creator) string {
+	effective := formatCreatorGraceValue(lang, group.EffectiveSubscriptionEndGrace(creator))
+	if group.SubscriptionEndGraceOverride == "" {
+		return fmt.Sprintf("%s (%s)", effective, i18n.Translate(lang, labelGraceInherited))
+	}
+	return effective
+}
+
 func formatCreatorGraceValue(lang string, grace core.SubscriptionEndGrace) string {
 	switch grace {
 	case core.SubscriptionEndGraceOff:
@@ -500,7 +522,7 @@ func (c *Bot) replyCreatorGroupSettingsForResult(
 	if len(res.Groups) <= 1 {
 		backCallback = creatorMenuCallback()
 	}
-	view := buildCreatorGroupSettingsView(lang, group, backCallback, notice)
+	view := buildCreatorGroupSettingsView(lang, res.Creator, group, backCallback, notice)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
 }
@@ -515,6 +537,20 @@ func (c *Bot) replyCreatorGroupPolicyPicker(ctx context.Context, telegramUserID 
 		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
 	}
 	view := buildCreatorGroupPolicyPickerView(lang, group)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) replyCreatorGroupGracePicker(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	}
+	view := buildCreatorGroupGracePickerView(lang, res.Creator, group)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
 }
@@ -679,6 +715,43 @@ func (c *Bot) executeCreatorGroupLanguageUpdate(ctx context.Context, telegramUse
 		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, notice)
 	default:
 		c.log().Warn("unsupported group language update outcome", "chat_id", groupChatID, "outcome", res.Outcome)
+		return ""
+	}
+}
+
+func (c *Bot) executeCreatorGroupGraceUpdate(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, token string) string {
+	if c.groupGraceUpdate == nil {
+		c.log().Warn("group grace update use case unavailable")
+		return ""
+	}
+
+	grace := core.SubscriptionEndGrace(token)
+	if token == groupGraceInheritToken {
+		grace = ""
+	}
+	res, err := c.groupGraceUpdate.UpdateGroupGrace(ctx, telegramUserID, groupChatID, grace)
+	if err != nil {
+		c.log().Warn("UpdateGroupGrace from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "grace", token, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+
+	switch res.Outcome {
+	case usecase.UpdateGroupGraceOutcomeNotManaged:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupGraceOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupGraceOutcomeUnchanged, usecase.UpdateGroupGraceOutcomeUpdated:
+		groupName := singleManagedGroupLabel(res.Group)
+		notice := fmt.Sprintf(
+			i18n.Translate(lang, msgCreatorGroupGraceUpdated),
+			html.EscapeString(groupName),
+			html.EscapeString(formatGroupGraceValue(lang, res.Group, res.Creator)),
+		)
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, notice)
+	default:
+		c.log().Warn("unsupported group grace update outcome", "chat_id", groupChatID, "outcome", res.Outcome)
 		return ""
 	}
 }
@@ -1135,7 +1208,7 @@ func buildCreatorManagedGroupsView(lang string, groups []core.ManagedGroup, noti
 	}))
 }
 
-func buildCreatorGroupSettingsView(lang string, group core.ManagedGroup, backCallback, notice string) sharedView {
+func buildCreatorGroupSettingsView(lang string, creator core.Creator, group core.ManagedGroup, backCallback, notice string) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
@@ -1148,11 +1221,13 @@ func buildCreatorGroupSettingsView(lang string, group core.ManagedGroup, backCal
 			{Label: i18n.Translate(lang, labelCurrentPolicy) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupPolicyValue(lang, group.Policy))},
 			{Label: i18n.Translate(lang, labelCurrentLanguage) + ":", ValueHTML: ui.EscapeHTML(formatGroupLanguageValue(lang, group.Language))},
 			{Label: i18n.Translate(lang, labelMemberTags) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupMemberTagsState(lang, group.MemberTagSyncEnabled))},
+			{Label: i18n.Translate(lang, labelCurrentGrace) + ":", ValueHTML: ui.EscapeHTML(formatGroupGraceValue(lang, group, creator))},
 		}},
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupPolicy), creatorGroupPolicyOpenCallback(group.ChatID), "5258318620722733379")}},
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupLanguage), creatorGroupLanguageOpenCallback(group.ChatID), "5879585266426973039")}},
 			{Items: []ui.ActionItem{creatorGroupMemberTagActionItem(lang, group)}},
+			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnChangeGroupGrace), creatorGroupGraceOpenCallback(group.ChatID))}},
 			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnUnregisterGroup), creatorGroupConfirmCallback(group.ChatID), "5258084656674250503")}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: backCallback}},
@@ -1213,6 +1288,29 @@ func buildCreatorGroupLanguagePickerView(lang string, group core.ManagedGroup) s
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnLanguageEnglish), creatorGroupLanguageExecuteCallback(group.ChatID, "en"))}},
 			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnLanguageItalian), creatorGroupLanguageExecuteCallback(group.ChatID, "it"))}},
+		},
+		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorGroupPickCallback(group.ChatID)}},
+	}))
+}
+
+func buildCreatorGroupGracePickerView(lang string, creator core.Creator, group core.ManagedGroup) sharedView {
+	groupLabel := singleManagedGroupLabel(group)
+	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Header: ui.HeaderSection{
+			Emoji:    "⏳",
+			Title:    i18n.Translate(lang, msgCreatorGroupGraceTitle),
+			BodyHTML: ui.TrustedHTML(i18n.Translate(lang, msgCreatorGroupGraceBody)),
+		},
+		Details: ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: []ui.DetailItem{
+			{Label: i18n.Translate(lang, labelGroup) + ":", ValueHTML: ui.EscapeHTML(groupLabel)},
+			{Label: i18n.Translate(lang, labelCurrentGrace) + ":", ValueHTML: ui.EscapeHTML(formatGroupGraceValue(lang, group, creator))},
+		}},
+		Actions: []ui.ActionGroup{
+			{Items: []ui.ActionItem{creatorCallbackActionItem(fmt.Sprintf(i18n.Translate(lang, btnGracePeriodInherit), formatCreatorGraceValue(lang, creator.SubscriptionEndGrace)), creatorGroupGraceExecuteCallback(group.ChatID, groupGraceInheritToken))}},
+			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriodOff), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGraceOff)))}},
+			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod24h), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGrace24h)))}},
+			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod48h), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGrace48h)))}},
+			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod72h), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGrace72h)))}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorGroupPickCallback(group.ChatID)}},
 	}))

@@ -149,6 +149,76 @@ func TestHandleGroupPolicyInvalidChatID(t *testing.T) {
 	}
 }
 
+func TestHandleGroupGraceUpdated(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1"}, true)
+	uc := usecase.NewGroupGraceUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupGrace: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/grace", "-100", []byte(`{"grace":"72h"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupGrace(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"updated"`) {
+		t.Fatalf("body = %s, want updated outcome", rec.Body.String())
+	}
+}
+
+func TestHandleGroupGraceClearsToInherit(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1", SubscriptionEndGraceOverride: core.SubscriptionEndGrace24h}, true)
+	uc := usecase.NewGroupGraceUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupGrace: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/grace", "-100", []byte(`{"grace":""}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupGrace(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"updated"`) {
+		t.Fatalf("body = %s, want updated outcome", rec.Body.String())
+	}
+}
+
+func TestHandleGroupGraceNotOwner(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "someone-else"}, true)
+	uc := usecase.NewGroupGraceUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupGrace: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/grace", "-100", []byte(`{"grace":"24h"}`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupGrace(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
+func TestHandleGroupGraceMalformedBody(t *testing.T) {
+	t.Parallel()
+
+	store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1"}, true)
+	uc := usecase.NewGroupGraceUpdateUseCase(store, nil)
+	ctrl := newController(t, Dependencies{GroupGrace: uc})
+
+	req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/grace", "-100", []byte(`not-json`))
+	rec := httptest.NewRecorder()
+	ctrl.GroupGrace(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
 func TestHandleGroupLanguageUpdated(t *testing.T) {
 	t.Parallel()
 

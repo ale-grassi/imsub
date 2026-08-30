@@ -89,8 +89,7 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 		logger.Debug("twitch callback", "mode", "viewer", "telegram_user_id", payload.TelegramUserID)
 		label, displayName, flowErr := c.viewer(ctx, code, payload, lang)
 		if flowErr != nil {
-			var fe *core.FlowError
-			if errors.As(flowErr, &fe) {
+			if fe, ok := errors.AsType[*core.FlowError](flowErr); ok {
 				switch fe.Kind {
 				case core.KindTokenExchange, core.KindUserInfo, core.KindScopeMissing, core.KindStore, core.KindCreatorMismatch:
 					pages.RenderOAuthError(w, oauthTemporaryFailurePage(lang, role, http.StatusBadGateway))
@@ -110,8 +109,7 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 		logger.Debug("twitch callback", "mode", "creator", "telegram_user_id", payload.TelegramUserID)
 		label, creatorName, flowErr := c.creator(ctx, code, payload, lang)
 		if flowErr != nil {
-			var fe *core.FlowError
-			if errors.As(flowErr, &fe) {
+			if fe, ok := errors.AsType[*core.FlowError](flowErr); ok {
 				switch fe.Kind {
 				case core.KindScopeMissing:
 					pages.RenderOAuthError(w, oauthCreatorPermissionPage(lang, role))

@@ -194,7 +194,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Creator",
 			Title: "Group settings",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildCreatorGroupSettingsView(lang, sampleGroup("VIP Lounge", 1001, core.GroupPolicyObserveWarn), creatorMenuCallback(), ""))
+				return previewFromShared(buildCreatorGroupSettingsView(lang, core.Creator{}, sampleGroup("VIP Lounge", 1001, core.GroupPolicyObserveWarn), creatorMenuCallback(), ""))
 			},
 		},
 		{

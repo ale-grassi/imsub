@@ -2,7 +2,7 @@ SHELL := /bin/bash
 APP := imsub
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
-GOLANGCI_LINT_VERSION ?= 2.10.1
+GOLANGCI_LINT_VERSION ?= 2.13.2
 GOVULNCHECK ?= govulncheck
 GITLEAKS ?= gitleaks
 CACHE_HOME ?= $(HOME)/.cache
@@ -11,20 +11,20 @@ export GOPATH := /tmp/gopath
 export GOMODCACHE := $(CACHE_HOME)/gomod
 export GOCACHE := $(CACHE_HOME)/go-build
 export GOLANGCI_LINT_CACHE := $(CACHE_HOME)/golangci-lint
-TUNNEL_URL_FILE := tmp/ngrok-url
-TUNNEL_PID_FILE := tmp/ngrok.pid
-TUNNEL_LOG_FILE := tmp/ngrok.log
-NGROK_API_URL := http://127.0.0.1:4040/api/tunnels
+
+TUNNEL_URL_FILE := tmp/tunnel-url
+TUNNEL_PID_FILE := tmp/tunnel.pid
+TUNNEL_LOG_FILE := tmp/tunnel.log
 
 .PHONY: help run run-tunnel tunnel attach-tunnel stop-tunnel seed fmt fmt-check vet test test-integration build check ci-check ci-check-parallel lint lint-version-check actionlint style-check cover cover-open vuln fly-config-validate secrets-scan msg-gallery msg-gallery-md msg-gallery-tg prod-logs prod-redis-proxy
 
 help:
 	@echo "Targets:"
 	@echo "  make run      - run ImSub locally inside the devcontainer using .env.dev"
-	@echo "  make run-tunnel [PUBLIC_BASE_URL=https://...] - run ImSub in webhook mode using .env.dev and an existing or auto-started ngrok tunnel"
-	@echo "  make tunnel   - start an ngrok tunnel for http://localhost:8080 and cache the URL in tmp/ngrok-url"
+	@echo "  make run-tunnel [PUBLIC_BASE_URL=https://...] - run ImSub in webhook mode using .env.dev and an existing or auto-started cloudflared tunnel"
+	@echo "  make tunnel   - start a cloudflared quick tunnel for http://localhost:8080 and cache the URL in tmp/tunnel-url"
 	@echo "  make attach-tunnel URL=https://... [PID=<pid>] - cache an already-running tunnel URL for run-tunnel"
-	@echo "  make stop-tunnel - stop the cached ngrok tunnel and remove tmp/ngrok state"
+	@echo "  make stop-tunnel - stop the cached tunnel and remove tmp/tunnel state"
 	@echo "  make fmt      - format Go files with gofmt and golangci-lint fmt (goimports)"
 	@echo "  make fmt-check - fail if Go files need gofmt or golangci-lint fmt (goimports)"
 	@echo "  make vet      - run go vet"
@@ -108,37 +108,22 @@ tunnel:
 	@if [ -s "$(TUNNEL_PID_FILE)" ]; then \
 		pid="$$(cat "$(TUNNEL_PID_FILE)")"; \
 		if kill -0 "$$pid" >/dev/null 2>&1 && [ -s "$(TUNNEL_URL_FILE)" ]; then \
-			echo "ngrok already running at $$(cat "$(TUNNEL_URL_FILE)")"; \
+			echo "cloudflared already running at $$(cat "$(TUNNEL_URL_FILE)")"; \
 			exit 0; \
 		fi; \
-	fi; \
-	public_base_url="$(PUBLIC_BASE_URL)"; \
-	if [ -z "$$public_base_url" ] && [ -f .env.dev ]; then \
-		set -a; . ./.env.dev; set +a; \
-		public_base_url="$$IMSUB_PUBLIC_BASE_URL"; \
-	fi; \
-	ngrok_domain=""; \
-	if [[ "$$public_base_url" =~ ^https://([^/]+)\.ngrok(-free)?\.(app|dev)($$|/) ]]; then \
-		ngrok_domain="$${BASH_REMATCH[1]}.ngrok$${BASH_REMATCH[2]}.$${BASH_REMATCH[3]}"; \
 	fi; \
 	rm -f "$(TUNNEL_PID_FILE)" "$(TUNNEL_URL_FILE)" "$(TUNNEL_LOG_FILE)"; \
 	for attempt in 1 2; do \
 		rm -f "$(TUNNEL_URL_FILE).tmp"; \
-		if [ -n "$$ngrok_domain" ]; then \
-			nohup ngrok http --domain="$$ngrok_domain" --log=stdout 8080 >"$(TUNNEL_LOG_FILE)" 2>&1 & \
-		else \
-			nohup ngrok http --log=stdout 8080 >"$(TUNNEL_LOG_FILE)" 2>&1 & \
-		fi; \
+		nohup cloudflared tunnel --url http://localhost:8080 --logfile "$(TUNNEL_LOG_FILE)" >/dev/null 2>&1 & \
 		pid="$$!"; \
 		echo "$$pid" >"$(TUNNEL_PID_FILE)"; \
 		for _ in $$(seq 1 50); do \
-			if python3 -c 'import json, urllib.request; data = json.load(urllib.request.urlopen("$(NGROK_API_URL)", timeout=2)); print(next((t.get("public_url", "") for t in data.get("tunnels", []) if t.get("public_url", "").startswith("https://")), ""))' >"$(TUNNEL_URL_FILE).tmp" 2>/dev/null; then \
-				if grep -Eq '^https://[^[:space:]]+$$' "$(TUNNEL_URL_FILE).tmp"; then \
-					mv "$(TUNNEL_URL_FILE).tmp" "$(TUNNEL_URL_FILE)"; \
-					url="$$(cat "$(TUNNEL_URL_FILE)")"; \
-					echo "ngrok running at $$url"; \
-					exit 0; \
-				fi; \
+			url="$$(grep -Eom1 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$(TUNNEL_LOG_FILE)" 2>/dev/null)"; \
+			if [ -n "$$url" ]; then \
+				printf '%s\n' "$$url" >"$(TUNNEL_URL_FILE)"; \
+				echo "cloudflared running at $$url"; \
+				exit 0; \
 			fi; \
 			if ! kill -0 "$$pid" >/dev/null 2>&1; then \
 				break; \
@@ -154,13 +139,13 @@ tunnel:
 				sleep 1; \
 			done; \
 		fi; \
-		rm -f "$(TUNNEL_PID_FILE)" "$(TUNNEL_URL_FILE).tmp"; \
+		rm -f "$(TUNNEL_PID_FILE)"; \
 		if [ "$$attempt" = "1" ]; then \
 			sleep 2; \
 		fi; \
 	done; \
-	rm -f "$(TUNNEL_PID_FILE)" "$(TUNNEL_URL_FILE)" "$(TUNNEL_URL_FILE).tmp"; \
-	echo "ngrok exited early or timed out; see $(TUNNEL_LOG_FILE)" >&2; \
+	rm -f "$(TUNNEL_PID_FILE)" "$(TUNNEL_URL_FILE)"; \
+	echo "cloudflared exited early or timed out; see $(TUNNEL_LOG_FILE)" >&2; \
 	exit 1
 
 attach-tunnel:

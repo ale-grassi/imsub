@@ -51,7 +51,9 @@ type fakeSubscriptionGraceStore struct {
 	listDueFn             func(ctx context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error)
 	claimFn               func(ctx context.Context, jobID string, ttl time.Duration) (bool, error)
 	deleteFn              func(ctx context.Context, creatorID, twitchUserID string) error
+	deleteBucketFn        func(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error
 	isSubscriberFn        func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+	creatorFn             func(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	listManagedGroupsByFn func(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
 	removeTrackedMemberFn func(ctx context.Context, chatID, telegramUserID int64) error
 }
@@ -212,11 +214,25 @@ func (f *fakeSubscriptionGraceStore) DeleteSubscriptionEndGrace(ctx context.Cont
 	return nil
 }
 
+func (f *fakeSubscriptionGraceStore) DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error {
+	if f.deleteBucketFn != nil {
+		return f.deleteBucketFn(ctx, creatorID, twitchUserID, grace)
+	}
+	return nil
+}
+
 func (f *fakeSubscriptionGraceStore) IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
 	if f.isSubscriberFn != nil {
 		return f.isSubscriberFn(ctx, creatorID, twitchUserID)
 	}
 	return false, nil
+}
+
+func (f *fakeSubscriptionGraceStore) Creator(ctx context.Context, creatorID string) (core.Creator, bool, error) {
+	if f.creatorFn != nil {
+		return f.creatorFn(ctx, creatorID)
+	}
+	return core.Creator{}, false, nil
 }
 
 func (f *fakeSubscriptionGraceStore) ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error) {
@@ -1010,30 +1026,41 @@ func TestMemberCleanupTaskProcessJobCapsWorkPerRun(t *testing.T) {
 func TestSubscriptionGraceTaskEnforcesDueJobs(t *testing.T) {
 	t.Parallel()
 
-	deleted := 0
+	deletedBuckets := 0
 	removed := 0
 	store := &fakeSubscriptionGraceStore{
 		listDueFn: func(_ context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error) {
 			return []core.PendingSubscriptionEndGrace{{
-				ID:             "c1:u1",
+				ID:             "c1:u1:24h",
 				CreatorID:      "c1",
 				CreatorLogin:   "creator",
 				TwitchUserID:   "u1",
 				TelegramUserID: 7,
 				ViewerLogin:    "viewer",
 				Language:       "it",
+				Grace:          core.SubscriptionEndGrace24h,
 				DueAt:          now.Add(-time.Minute),
 			}}, nil
 		},
-		deleteFn: func(_ context.Context, creatorID, twitchUserID string) error {
-			if creatorID != "c1" || twitchUserID != "u1" {
-				t.Fatalf("DeleteSubscriptionEndGrace() = (%q, %q), want (c1, u1)", creatorID, twitchUserID)
+		creatorFn: func(_ context.Context, creatorID string) (core.Creator, bool, error) {
+			return core.Creator{ID: creatorID, SubscriptionEndGrace: core.SubscriptionEndGrace24h}, true, nil
+		},
+		deleteBucketFn: func(_ context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error {
+			if creatorID != "c1" || twitchUserID != "u1" || grace != core.SubscriptionEndGrace24h {
+				t.Fatalf("DeleteSubscriptionEndGraceBucket() = (%q, %q, %q), want (c1, u1, 24h)", creatorID, twitchUserID, grace)
 			}
-			deleted++
+			deletedBuckets++
 			return nil
 		},
 		listManagedGroupsByFn: func(_ context.Context, creatorID string) ([]core.ManagedGroup, error) {
-			return []core.ManagedGroup{{ChatID: 100, CreatorID: creatorID}, {ChatID: 101, CreatorID: creatorID}}, nil
+			// Both groups inherit the creator's 24h default and match this
+			// job's bucket; a third group overridden to 72h should be left
+			// untouched by this job.
+			return []core.ManagedGroup{
+				{ChatID: 100, CreatorID: creatorID},
+				{ChatID: 101, CreatorID: creatorID},
+				{ChatID: 102, CreatorID: creatorID, SubscriptionEndGraceOverride: core.SubscriptionEndGrace72h},
+			}, nil
 		},
 		removeTrackedMemberFn: func(_ context.Context, chatID, telegramUserID int64) error {
 			removed++
@@ -1048,16 +1075,83 @@ func TestSubscriptionGraceTaskEnforcesDueJobs(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if got := kicker.snapshot(); len(got) != 2 {
-		t.Fatalf("kicks = %#v, want 2 group kicks", got)
+		t.Fatalf("kicks = %#v, want 2 group kicks (not the 72h-overridden group)", got)
 	}
 	if removed != 2 {
 		t.Fatalf("removed tracked members = %d, want 2", removed)
 	}
-	if deleted != 1 {
-		t.Fatalf("deleted jobs = %d, want 1", deleted)
+	if deletedBuckets != 1 {
+		t.Fatalf("deleted buckets = %d, want 1", deletedBuckets)
 	}
 	if len(notifier.results) != 1 || notifier.results[0].TelegramUserID != 7 {
 		t.Fatalf("notifications = %+v, want one result for telegram user 7", notifier.results)
+	}
+}
+
+func TestSubscriptionGraceTaskResubscribedViewerDeletesAllBuckets(t *testing.T) {
+	t.Parallel()
+
+	deletedAll := 0
+	store := &fakeSubscriptionGraceStore{
+		listDueFn: func(_ context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error) {
+			return []core.PendingSubscriptionEndGrace{{
+				ID: "c1:u1:24h", CreatorID: "c1", TwitchUserID: "u1", TelegramUserID: 7,
+				Grace: core.SubscriptionEndGrace24h, DueAt: now.Add(-time.Minute),
+			}}, nil
+		},
+		isSubscriberFn: func(context.Context, string, string) (bool, error) { return true, nil },
+		deleteFn: func(_ context.Context, creatorID, twitchUserID string) error {
+			if creatorID != "c1" || twitchUserID != "u1" {
+				t.Fatalf("DeleteSubscriptionEndGrace() = (%q, %q), want (c1, u1)", creatorID, twitchUserID)
+			}
+			deletedAll++
+			return nil
+		},
+	}
+	kicker := &fakeGroupKicker{}
+	notifier := &fakeSubscriptionGraceNotifier{}
+	task := NewSubscriptionGraceTask(store, kicker, notifier, nil, nil)
+
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if deletedAll != 1 {
+		t.Fatalf("deleted-all-buckets calls = %d, want 1 (resubscribe cancels every pending bucket)", deletedAll)
+	}
+	if got := kicker.snapshot(); len(got) != 0 {
+		t.Fatalf("kicks = %#v, want none for a resubscribed viewer", got)
+	}
+}
+
+func TestSubscriptionGraceTaskGodListedViewerDeletesAllBuckets(t *testing.T) {
+	t.Parallel()
+
+	deletedAll := 0
+	store := &fakeSubscriptionGraceStore{
+		listDueFn: func(_ context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error) {
+			return []core.PendingSubscriptionEndGrace{{
+				ID: "c1:u1:24h", CreatorID: "c1", TwitchUserID: "u1", TelegramUserID: 42,
+				Grace: core.SubscriptionEndGrace24h, DueAt: now.Add(-time.Minute),
+			}}, nil
+		},
+		deleteFn: func(_ context.Context, creatorID, twitchUserID string) error {
+			deletedAll++
+			return nil
+		},
+	}
+	kicker := &fakeGroupKicker{}
+	notifier := &fakeSubscriptionGraceNotifier{}
+	god := core.NewGodAccessChecker(42)
+	task := NewSubscriptionGraceTask(store, kicker, notifier, god, nil)
+
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if deletedAll != 1 {
+		t.Fatalf("deleted-all-buckets calls = %d, want 1 (god-listed viewer cancels every pending bucket)", deletedAll)
+	}
+	if got := kicker.snapshot(); len(got) != 0 {
+		t.Fatalf("kicks = %#v, want none for a god-listed viewer", got)
 	}
 }
 

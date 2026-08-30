@@ -95,8 +95,7 @@ func (c *Bot) HandleViewerOAuthCallback(ctx context.Context, code string, payloa
 	if flowErr != nil {
 		view := buildViewerErrorView(lang)
 		wrappedErr := fmt.Errorf("viewer unexpected fail: %w", flowErr)
-		var fe *core.FlowError
-		if errors.As(flowErr, &fe) {
+		if fe, ok := errors.AsType[*core.FlowError](flowErr); ok {
 			switch fe.Kind {
 			case core.KindTokenExchange:
 				wrappedErr = fmt.Errorf("viewer token exchange failed: %w", flowErr)

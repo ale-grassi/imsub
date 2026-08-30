@@ -717,16 +717,27 @@ func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcas
 	if !res.Prepared.Found {
 		return nil
 	}
-	if res.Prepared.Mode == core.SubscriptionEndModeGrace {
-		view := buildSubscriptionGraceStartView(res.Prepared.Language, res.Prepared.BroadcasterLogin, res.Prepared.GraceUntil)
-		c.sendMsg(ctx, res.Prepared.TelegramUserID, view.text, &view.opts)
-		return nil
-	}
 
-	for _, groupChatID := range res.Prepared.GroupChatIDs {
+	for _, groupChatID := range res.Prepared.ImmediateGroupChatIDs {
 		if err := c.KickFromGroup(ctx, groupChatID, res.Prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
 			c.log().Warn("kickFromGroup failed", "telegram_user_id", res.Prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
 		}
+	}
+
+	// Some groups may still be waiting out their own grace window even after
+	// the immediate ones above were kicked; show the grace notice whenever any
+	// bucket remains, using the latest due time across buckets (v1: one
+	// combined notice rather than per-bucket copy).
+	if len(res.Prepared.GraceBuckets) > 0 {
+		graceUntil := res.Prepared.GraceBuckets[0].DueAt
+		for _, bucket := range res.Prepared.GraceBuckets[1:] {
+			if bucket.DueAt.After(graceUntil) {
+				graceUntil = bucket.DueAt
+			}
+		}
+		view := buildSubscriptionGraceStartView(res.Prepared.Language, res.Prepared.BroadcasterLogin, graceUntil)
+		c.sendMsg(ctx, res.Prepared.TelegramUserID, view.text, &view.opts)
+		return nil
 	}
 
 	view := buildSubscriptionEndView(res.Prepared.Language, res.Prepared.BroadcasterLogin)

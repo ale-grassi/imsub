@@ -240,7 +240,7 @@ func TestRequestIDMiddleware(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/x", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
-	if rec.Header().Get("X-Request-Id") == "" {
-		t.Fatal("expected X-Request-Id response header")
+	if rec.Header().Get("X-Request-ID") == "" {
+		t.Fatal("expected X-Request-ID response header")
 	}
 }

@@ -149,6 +149,30 @@ func TestBuildCreatorGracePickerView(t *testing.T) {
 	}
 }
 
+func TestBuildCreatorGroupGracePickerView(t *testing.T) {
+	t.Parallel()
+
+	creator := core.Creator{TwitchLogin: "creator", SubscriptionEndGrace: core.SubscriptionEndGrace24h}
+	group := core.ManagedGroup{ChatID: 1, GroupName: "VIP", SubscriptionEndGraceOverride: core.SubscriptionEndGrace72h}
+	view := buildCreatorGroupGracePickerView("en", creator, group)
+
+	if !strings.Contains(view.text, "Change group grace period") {
+		t.Fatalf("buildCreatorGroupGracePickerView() text = %q, want real translated title, not a raw key", view.text)
+	}
+	if !strings.Contains(view.text, "72 hours") {
+		t.Fatalf("buildCreatorGroupGracePickerView() text = %q, want current override 72 hours", view.text)
+	}
+	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 6 {
+		t.Fatalf("buildCreatorGroupGracePickerView() markup = %+v, want 6 rows (inherit, off, 24h, 48h, 72h, back)", view.opts.Markup)
+	}
+	if got := view.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorGroupGraceExecuteCallback(1, groupGraceInheritToken) {
+		t.Fatalf("buildCreatorGroupGracePickerView() inherit callback = %q, want %q", got, creatorGroupGraceExecuteCallback(1, groupGraceInheritToken))
+	}
+	if !strings.Contains(view.opts.Markup.InlineKeyboard[0][0].Text, "24 hours") {
+		t.Fatalf("buildCreatorGroupGracePickerView() inherit button text = %q, want it to show the creator's current default", view.opts.Markup.InlineKeyboard[0][0].Text)
+	}
+}
+
 func TestBuildCreatorManagedGroupsView(t *testing.T) {
 	t.Parallel()
 
@@ -161,7 +185,8 @@ func TestBuildCreatorManagedGroupsView(t *testing.T) {
 func TestBuildCreatorGroupSettingsView(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorGroupSettingsView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserveWarn, MemberTagSyncEnabled: true}, creatorMenuCallback(), "notice")
+	creator := core.Creator{SubscriptionEndGrace: core.SubscriptionEndGrace24h}
+	view := buildCreatorGroupSettingsView("en", creator, core.ManagedGroup{ChatID: 1, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserveWarn, MemberTagSyncEnabled: true}, creatorMenuCallback(), "notice")
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorGroupSettingsView() = %+v, want non-empty text and markup", view)
 	}
@@ -176,6 +201,9 @@ func TestBuildCreatorGroupSettingsView(t *testing.T) {
 	}
 	if got := view.opts.Markup.InlineKeyboard[2][0].CallbackData; got != creatorGroupMemberTagsOpenCallback(1) {
 		t.Fatalf("buildCreatorGroupSettingsView() member tags callback = %q, want %q", got, creatorGroupMemberTagsOpenCallback(1))
+	}
+	if got := view.opts.Markup.InlineKeyboard[3][0].CallbackData; got != creatorGroupGraceOpenCallback(1) {
+		t.Fatalf("buildCreatorGroupSettingsView() grace callback = %q, want %q", got, creatorGroupGraceOpenCallback(1))
 	}
 }
 

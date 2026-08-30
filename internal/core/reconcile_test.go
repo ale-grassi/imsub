@@ -105,8 +105,8 @@ func TestReconcileSubscribersOnceRunsCreatorsConcurrently(t *testing.T) {
 	}
 	started := make(chan string, len(creators))
 	release := make(chan struct{})
-	var running int64
-	var maxRunning int64
+	var running atomic.Int64
+	var maxRunning atomic.Int64
 
 	svc := NewReconcilerService(
 		&reconcileFakeStore{
@@ -115,16 +115,16 @@ func TestReconcileSubscribersOnceRunsCreatorsConcurrently(t *testing.T) {
 			},
 		},
 		func(_ context.Context, c Creator) (int, error) {
-			nowRunning := atomic.AddInt64(&running, 1)
+			nowRunning := running.Add(1)
 			for {
-				observed := atomic.LoadInt64(&maxRunning)
-				if nowRunning <= observed || atomic.CompareAndSwapInt64(&maxRunning, observed, nowRunning) {
+				observed := maxRunning.Load()
+				if nowRunning <= observed || maxRunning.CompareAndSwap(observed, nowRunning) {
 					break
 				}
 			}
 			started <- c.ID
 			<-release
-			atomic.AddInt64(&running, -1)
+			running.Add(-1)
 			return 1, nil
 		},
 		slog.New(slog.DiscardHandler),
@@ -141,7 +141,7 @@ func TestReconcileSubscribersOnceRunsCreatorsConcurrently(t *testing.T) {
 	for range creators {
 		<-started
 	}
-	if got := atomic.LoadInt64(&maxRunning); got < 2 {
+	if got := maxRunning.Load(); got < 2 {
 		t.Fatalf("max concurrent dumps = %d, want at least 2", got)
 	}
 	close(release)

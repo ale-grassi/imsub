@@ -1,6 +1,7 @@
 package webapp
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -21,7 +22,7 @@ func TestRequireInitDataValid(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/status", nil)
 	req.Header.Set("X-Telegram-Init-Data", raw)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -42,7 +43,7 @@ func TestRequireInitDataMissingHeader(t *testing.T) {
 		called = true
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/status", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
@@ -77,7 +78,7 @@ func TestRequireInitDataInvalidHeaderReturnsGenericError(t *testing.T) {
 				called = true
 			})
 
-			req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/status", nil)
 			req.Header.Set("X-Telegram-Init-Data", raw)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)

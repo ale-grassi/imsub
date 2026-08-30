@@ -1,6 +1,6 @@
 import { api, ApiError } from "../api.js";
 
-const GRACE_OPTIONS = [
+export const GRACE_OPTIONS = [
   ["off", "Off"],
   ["24h", "24 hours"],
   ["48h", "48 hours"],

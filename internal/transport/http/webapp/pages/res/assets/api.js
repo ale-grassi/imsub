@@ -41,6 +41,8 @@ export const api = {
     request(`/groups/${chatID}/language`, { method: "PUT", body: { language } }),
   updateGroupMemberTags: (chatID, enabled) =>
     request(`/groups/${chatID}/member-tags`, { method: "PUT", body: { enabled } }),
+  updateGroupGrace: (chatID, grace) =>
+    request(`/groups/${chatID}/grace`, { method: "PUT", body: { grace } }),
   unregisterGroup: (chatID, action) =>
     request(`/groups/${chatID}`, { method: "DELETE", body: { action } }),
   updateGrace: (grace) => request("/grace", { method: "PUT", body: { grace } }),

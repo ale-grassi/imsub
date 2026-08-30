@@ -65,6 +65,12 @@ linters:
     - bidichk
 
   settings:
+    goconst:
+      # Composite literals frequently contain schema keys, metric labels, and
+      # preview fixture values where extracting constants reduces readability.
+      exclude-types:
+        - Call
+        - CompositeLit
     revive:
       rules:
         - name: comment-spacings

@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +13,7 @@ func TestNewServesIndex(t *testing.T) {
 
 	index, _, _ := New("/app/creator")
 
-	req := httptest.NewRequest(http.MethodGet, "/app/creator/", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/", nil)
 	rec := httptest.NewRecorder()
 	index(rec, req)
 
@@ -32,7 +33,7 @@ func TestNewRedirectsBasePathToIndex(t *testing.T) {
 
 	_, redirect, _ := New("/app/creator")
 
-	req := httptest.NewRequest(http.MethodGet, "/app/creator", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator", nil)
 	rec := httptest.NewRecorder()
 	redirect(rec, req)
 
@@ -49,7 +50,7 @@ func TestNewServesAsset(t *testing.T) {
 
 	_, _, assets := New("/app/creator")
 
-	req := httptest.NewRequest(http.MethodGet, "/app/creator/assets/app.css", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/assets/app.css", nil)
 	req.SetPathValue("file", "app.css")
 	rec := httptest.NewRecorder()
 	assets(rec, req)
@@ -67,7 +68,7 @@ func TestNewServesNestedAsset(t *testing.T) {
 
 	_, _, assets := New("/app/creator")
 
-	req := httptest.NewRequest(http.MethodGet, "/app/creator/assets/views/dashboard.js", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/assets/views/dashboard.js", nil)
 	req.SetPathValue("file", "views/dashboard.js")
 	rec := httptest.NewRecorder()
 	assets(rec, req)
@@ -82,7 +83,7 @@ func TestNewAssetRejectsPathTraversal(t *testing.T) {
 
 	_, _, assets := New("/app/creator")
 
-	req := httptest.NewRequest(http.MethodGet, "/app/creator/assets/../../secret", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/assets/../../secret", nil)
 	req.SetPathValue("file", "../../secret")
 	rec := httptest.NewRecorder()
 	assets(rec, req)
@@ -97,7 +98,7 @@ func TestNewAssetNotFound(t *testing.T) {
 
 	_, _, assets := New("/app/creator")
 
-	req := httptest.NewRequest(http.MethodGet, "/app/creator/assets/does-not-exist.js", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/assets/does-not-exist.js", nil)
 	req.SetPathValue("file", "does-not-exist.js")
 	rec := httptest.NewRecorder()
 	assets(rec, req)

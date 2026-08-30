@@ -97,9 +97,14 @@ type ManagedGroup struct {
 	Language             string
 	Policy               GroupPolicy
 	MemberTagSyncEnabled bool
-	RegistrationThreadID int
-	RegisteredAt         time.Time
-	UpdatedAt            time.Time
+	// SubscriptionEndGraceOverride overrides the creator's SubscriptionEndGrace
+	// default for this group. Empty means "inherit the creator's default" —
+	// distinct from SubscriptionEndGraceOff, which explicitly disables grace
+	// for this group. See EffectiveSubscriptionEndGrace.
+	SubscriptionEndGraceOverride SubscriptionEndGrace
+	RegistrationThreadID         int
+	RegisteredAt                 time.Time
+	UpdatedAt                    time.Time
 }
 
 // UntrackedGroupMember represents a user observed in a managed group but not

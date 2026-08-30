@@ -294,6 +294,11 @@ func parseCreatorPickExecuteAction(action callbackAction, parts []string) (callb
 			if !validMemberTagToggle(action.toggle) {
 				return callbackAction{}, false
 			}
+		case creatorCallbackTargetGroupGrace:
+			action.toggle = parts[3]
+			if !validGroupGraceToggle(action.toggle) {
+				return callbackAction{}, false
+			}
 		case creatorCallbackTargetGroup:
 			if action.verb != callbackVerbExecute {
 				return callbackAction{}, false
@@ -325,6 +330,7 @@ const (
 	creatorCallbackTargetPolicy       = "policy"
 	creatorCallbackTargetLanguage     = "language"
 	creatorCallbackTargetMemberTags   = "member_tags"
+	creatorCallbackTargetGroupGrace   = "group_grace"
 )
 
 func validCreatorOpenTarget(target string) bool {
@@ -332,7 +338,7 @@ func validCreatorOpenTarget(target string) bool {
 }
 
 func validCreatorOpenChatTarget(target string) bool {
-	return target == creatorCallbackTargetGroupConfirm || target == creatorCallbackTargetPolicy || target == creatorCallbackTargetLanguage || target == creatorCallbackTargetMemberTags
+	return target == creatorCallbackTargetGroupConfirm || target == creatorCallbackTargetPolicy || target == creatorCallbackTargetLanguage || target == creatorCallbackTargetMemberTags || target == creatorCallbackTargetGroupGrace
 }
 
 func (o resetOrigin) valid() bool {
@@ -393,6 +399,20 @@ func validMemberTagToggle(toggle string) bool {
 	return toggle == "on" || toggle == "off"
 }
 
+// groupGraceInheritToken is the callback-data token for clearing a group's
+// grace override back to the creator's default. It is not a valid
+// core.SubscriptionEndGrace value, so it's carried in the generic toggle
+// field (which round-trips non-empty strings) rather than the grace field
+// (which is dropped from the callback string when empty).
+const groupGraceInheritToken = "inherit"
+
+func validGroupGraceToggle(toggle string) bool {
+	if toggle == groupGraceInheritToken {
+		return true
+	}
+	return validSubscriptionEndGrace(core.SubscriptionEndGrace(toggle))
+}
+
 func viewerRefreshCallback() string {
 	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbRefresh}.String()
 }
@@ -427,6 +447,10 @@ func creatorGroupLanguageOpenCallback(chatID int64) string {
 
 func creatorGroupMemberTagsOpenCallback(chatID int64) string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetMemberTags, chatID: chatID}.String()
+}
+
+func creatorGroupGraceOpenCallback(chatID int64) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetGroupGrace, chatID: chatID}.String()
 }
 
 func creatorGroupConfirmCallback(chatID int64) string {
@@ -473,6 +497,10 @@ func creatorGraceExecuteCallback(grace core.SubscriptionEndGrace) string {
 
 func creatorGroupMemberTagsExecuteCallback(chatID int64, toggle string) string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetMemberTags, toggle: toggle, chatID: chatID}.String()
+}
+
+func creatorGroupGraceExecuteCallback(chatID int64, token string) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetGroupGrace, toggle: token, chatID: chatID}.String()
 }
 
 func groupRegisterPolicyCallback(chatID int64, threadID int, policy core.GroupPolicy) string {

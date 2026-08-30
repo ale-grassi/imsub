@@ -14,16 +14,16 @@ import (
 
 // --- Request ID (delegated to httputil) ---
 
-// RequestIDMiddleware injects or propagates an X-Request-Id header
+// RequestIDMiddleware injects or propagates an X-Request-ID header
 // and stores the value in the request context.
 func RequestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rid := httputil.RequestID(r)
 		if rid == "" {
 			rid = httputil.NewRequestID()
-			r.Header.Set("X-Request-Id", rid)
+			r.Header.Set("X-Request-ID", rid)
 		}
-		w.Header().Set("X-Request-Id", rid)
+		w.Header().Set("X-Request-ID", rid)
 		ctx := httputil.WithRequestID(r.Context(), rid)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

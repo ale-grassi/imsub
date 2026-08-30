@@ -58,7 +58,7 @@ Access is enforced continuously: Twitch EventSub webhooks trigger grants and kic
 
 ### Prerequisites
 
-- **Go 1.26+**
+- **Go 1.27+**
 - **Redis** — reachable from the machine running ImSub
 - **Telegram Bot Token** — create one via [@BotFather](https://t.me/BotFather)
 - **Twitch OAuth Credentials** — register an application in the [Twitch Developer Console](https://dev.twitch.tv/console/apps)
@@ -194,7 +194,7 @@ make prod-redis-proxy CONFIRM=prod-redis-proxy
 
 ### Prerequisites
 
-- Go 1.26+
+- Go 1.27+
 - `pre-commit` (optional, for local secret scanning hook)
 
 ### Getting Started

@@ -163,6 +163,7 @@ func Run() error {
 	groupPolicyUpdateUC := usecase.NewGroupPolicyUpdateUseCase(s, eventSink)
 	groupLanguageUpdateUC := usecase.NewGroupLanguageUpdateUseCase(s, eventSink)
 	groupMemberTagUpdateUC := usecase.NewGroupMemberTagUpdateUseCase(s, eventSink)
+	groupGraceUpdateUC := usecase.NewGroupGraceUpdateUseCase(s, eventSink)
 	creatorGraceUpdateUC := usecase.NewCreatorGraceUpdateUseCase(s, eventSink)
 	creatorActivationUC := usecase.NewCreatorActivationUseCase(eventSubSvc, eventSink)
 	jobRunner := jobs.NewRunner(logger, eventSink)
@@ -235,6 +236,7 @@ func Run() error {
 		GroupPolicyUpdate:   groupPolicyUpdateUC,
 		GroupLanguageUpdate: groupLanguageUpdateUC,
 		GroupMemberTagSync:  groupMemberTagUpdateUC,
+		GroupGraceUpdate:    groupGraceUpdateUC,
 		GroupBootstrap:      groupBootstrapSvc,
 		CreatorActivation:   creatorActivationUC,
 		SubscriptionEnd:     subscriptionEndUC,
@@ -296,6 +298,7 @@ func Run() error {
 		GroupPolicy:     groupPolicyUpdateUC,
 		GroupLanguage:   groupLanguageUpdateUC,
 		GroupMemberTags: groupMemberTagUpdateUC,
+		GroupGrace:      groupGraceUpdateUC,
 		GroupUnregister: groupUnregistrationUC,
 		Grace:           creatorGraceUpdateUC,
 		Blocklist:       creatorBlocklistUpdateUC,
@@ -352,6 +355,7 @@ func Run() error {
 				WebAppGroupPolicy:     webAppController.GroupPolicy,
 				WebAppGroupLanguage:   webAppController.GroupLanguage,
 				WebAppGroupMemberTags: webAppController.GroupMemberTags,
+				WebAppGroupGrace:      webAppController.GroupGrace,
 				WebAppGroupUnregister: webAppController.GroupUnregister,
 				WebAppGrace:           webAppController.Grace,
 				WebAppBlocklist:       webAppController.Blocklist,

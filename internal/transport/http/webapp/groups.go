@@ -133,6 +133,38 @@ func (c *Controller) handleGroupMemberTags(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+func (c *Controller) handleGroupGrace(w http.ResponseWriter, r *http.Request) {
+	userID, ok := telegramUserIDFromContext(r.Context())
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "invalid_init_data")
+		return
+	}
+	chatID, ok := chatIDFromPath(r)
+	if !ok {
+		writeAPIError(w, http.StatusBadRequest, "invalid_chat_id")
+		return
+	}
+	var req graceRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_body")
+		return
+	}
+
+	result, err := c.groupGraceUC.UpdateGroupGrace(r.Context(), userID, chatID, core.SubscriptionEndGrace(req.Grace))
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "update_failed")
+		return
+	}
+	switch result.Outcome {
+	case usecase.UpdateGroupGraceOutcomeNotManaged:
+		writeAPIError(w, http.StatusNotFound, "not_managed")
+	case usecase.UpdateGroupGraceOutcomeNotOwner:
+		writeAPIError(w, http.StatusForbidden, "not_owner")
+	case usecase.UpdateGroupGraceOutcomeUnchanged, usecase.UpdateGroupGraceOutcomeUpdated:
+		writeJSON(w, http.StatusOK, outcomeResponse{Outcome: string(result.Outcome)})
+	}
+}
+
 type unregisterRequest struct {
 	Action string `json:"action"`
 }

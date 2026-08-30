@@ -26,7 +26,7 @@ func TestRequestID(t *testing.T) {
 			req: func() *http.Request {
 				r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 				r.Header.Set("Fly-Request-Id", " fly-id ")
-				r.Header.Set("X-Request-Id", "x-id")
+				r.Header.Set("X-Request-ID", "x-id")
 				return r
 			}(),
 			want: "fly-id",
@@ -35,7 +35,7 @@ func TestRequestID(t *testing.T) {
 			name: "x_request_id_fallback",
 			req: func() *http.Request {
 				r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-				r.Header.Set("X-Request-Id", " x-id ")
+				r.Header.Set("X-Request-ID", " x-id ")
 				return r
 			}(),
 			want: "x-id",

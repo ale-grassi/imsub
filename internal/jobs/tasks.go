@@ -52,7 +52,9 @@ type subscriptionGraceStore interface {
 	ListDueSubscriptionEndGrace(ctx context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error)
 	ClaimSubscriptionEndGrace(ctx context.Context, jobID string, ttl time.Duration) (bool, error)
 	DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error
+	DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error
 	IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+	Creator(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
 	RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 }
@@ -781,11 +783,24 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		return nil
 	}
 
+	creator, _, err := t.store.Creator(ctx, job.CreatorID)
+	if err != nil {
+		return fmt.Errorf("load creator: %w", err)
+	}
 	groups, err := t.store.ListManagedGroupsByCreator(ctx, job.CreatorID)
 	if err != nil {
 		return fmt.Errorf("list managed groups by creator: %w", err)
 	}
+	// Recompute each group's effective grace fresh rather than trusting a
+	// stored chat-ID list: a group reconfigured mid-window (override changed,
+	// or the creator's default changed) is honored, and only groups that
+	// still match this bucket's duration are enforced now.
+	matched := 0
 	for _, group := range groups {
+		if group.EffectiveSubscriptionEndGrace(creator) != job.Grace {
+			continue
+		}
+		matched++
 		if err := t.kicker.KickFromGroup(ctx, group.ChatID, job.TelegramUserID, core.KickReasonSubscriptionGrace); err != nil {
 			t.logger.Warn("subscription grace kick failed", "creator_id", job.CreatorID, "chat_id", group.ChatID, "telegram_user_id", job.TelegramUserID, "error", err)
 			continue
@@ -797,10 +812,10 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		}
 		t.counts.inc("removed")
 	}
-	if err := t.store.DeleteSubscriptionEndGrace(ctx, job.CreatorID, job.TwitchUserID); err != nil {
+	if err := t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace); err != nil {
 		return fmt.Errorf("delete subscription-end grace job: %w", err)
 	}
-	if t.notifier != nil && job.TelegramUserID != 0 && len(groups) > 0 {
+	if t.notifier != nil && job.TelegramUserID != 0 && matched > 0 {
 		lang := job.Language
 		if lang == "" {
 			lang = "en"

@@ -34,8 +34,7 @@ func (e *HTTPError) Unwrap() error {
 
 // WriteHTTPError writes a transport-safe HTTP response for err.
 func WriteHTTPError(w http.ResponseWriter, err error) {
-	var he *HTTPError
-	if errors.As(err, &he) {
+	if he, ok := errors.AsType[*HTTPError](err); ok {
 		http.Error(w, he.Message, he.Status)
 		return
 	}

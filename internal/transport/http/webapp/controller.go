@@ -27,6 +27,7 @@ type Dependencies struct {
 	GroupPolicy     *usecase.GroupPolicyUpdateUseCase
 	GroupLanguage   *usecase.GroupLanguageUpdateUseCase
 	GroupMemberTags *usecase.GroupMemberTagUpdateUseCase
+	GroupGrace      *usecase.GroupGraceUpdateUseCase
 	GroupUnregister *usecase.GroupUnregistrationUseCase
 	Grace           *usecase.CreatorGraceUpdateUseCase
 	Blocklist       *usecase.CreatorBlocklistUpdateUseCase
@@ -44,6 +45,7 @@ type Controller struct {
 	groupPolicyUC     *usecase.GroupPolicyUpdateUseCase
 	groupLanguageUC   *usecase.GroupLanguageUpdateUseCase
 	groupMemberTagsUC *usecase.GroupMemberTagUpdateUseCase
+	groupGraceUC      *usecase.GroupGraceUpdateUseCase
 	groupUnregisterUC *usecase.GroupUnregistrationUseCase
 	graceUC           *usecase.CreatorGraceUpdateUseCase
 	blocklistUC       *usecase.CreatorBlocklistUpdateUseCase
@@ -53,6 +55,7 @@ type Controller struct {
 	GroupPolicy     http.HandlerFunc
 	GroupLanguage   http.HandlerFunc
 	GroupMemberTags http.HandlerFunc
+	GroupGrace      http.HandlerFunc
 	GroupUnregister http.HandlerFunc
 	Grace           http.HandlerFunc
 	Blocklist       http.HandlerFunc
@@ -73,6 +76,7 @@ func New(deps Dependencies) *Controller {
 		groupPolicyUC:     deps.GroupPolicy,
 		groupLanguageUC:   deps.GroupLanguage,
 		groupMemberTagsUC: deps.GroupMemberTags,
+		groupGraceUC:      deps.GroupGrace,
 		groupUnregisterUC: deps.GroupUnregister,
 		graceUC:           deps.Grace,
 		blocklistUC:       deps.Blocklist,
@@ -84,6 +88,7 @@ func New(deps Dependencies) *Controller {
 	c.GroupPolicy = requireInitData(botToken, logger, c.handleGroupPolicy)
 	c.GroupLanguage = requireInitData(botToken, logger, c.handleGroupLanguage)
 	c.GroupMemberTags = requireInitData(botToken, logger, c.handleGroupMemberTags)
+	c.GroupGrace = requireInitData(botToken, logger, c.handleGroupGrace)
 	c.GroupUnregister = requireInitData(botToken, logger, c.handleGroupUnregister)
 	c.Grace = requireInitData(botToken, logger, c.handleGrace)
 	c.Blocklist = requireInitData(botToken, logger, c.handleBlocklist)

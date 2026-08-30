@@ -14,16 +14,18 @@ import (
 )
 
 // SubscriptionEndGraceJobID returns the deterministic pending grace job ID for
-// one creator/viewer pair.
-func (s *Store) SubscriptionEndGraceJobID(creatorID, twitchUserID string) string {
-	return creatorID + ":" + twitchUserID
+// one creator/viewer pair and grace bucket. A creator/viewer pair can have up
+// to one pending job per non-off SubscriptionEndGrace value, since different
+// managed groups can resolve to different effective grace durations.
+func (s *Store) SubscriptionEndGraceJobID(creatorID, twitchUserID string, grace core.SubscriptionEndGrace) string {
+	return creatorID + ":" + twitchUserID + ":" + string(grace)
 }
 
 // UpsertSubscriptionEndGrace stores or refreshes a pending delayed sub-end job.
 func (s *Store) UpsertSubscriptionEndGrace(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error) {
 	now := time.Now().UTC()
 	if job.ID == "" {
-		job.ID = s.SubscriptionEndGraceJobID(job.CreatorID, job.TwitchUserID)
+		job.ID = s.SubscriptionEndGraceJobID(job.CreatorID, job.TwitchUserID, job.Grace)
 	}
 	if job.CreatedAt.IsZero() {
 		job.CreatedAt = now
@@ -45,14 +47,34 @@ func (s *Store) UpsertSubscriptionEndGrace(ctx context.Context, job core.Pending
 	return job, nil
 }
 
-// DeleteSubscriptionEndGrace deletes a pending delayed sub-end job.
+// DeleteSubscriptionEndGrace deletes every pending delayed sub-end job for a
+// creator/viewer pair, across all grace buckets. Used when every pending
+// removal should be cancelled outright (resubscribe, god-listed viewer).
 func (s *Store) DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error {
-	jobID := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	pipe := s.rdb.Pipeline()
+	for _, grace := range core.AllSubscriptionEndGraceDurations {
+		jobID := s.SubscriptionEndGraceJobID(creatorID, twitchUserID, grace)
+		pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
+		pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("redis exec delete subscription-end grace: %w", err)
+	}
+	return nil
+}
+
+// DeleteSubscriptionEndGraceBucket deletes one pending delayed sub-end job
+// (a single grace bucket), leaving any other buckets for the same
+// creator/viewer pair untouched. Used when a bucket finishes processing
+// normally, since a viewer's other groups may still be waiting out a
+// different grace duration.
+func (s *Store) DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error {
+	jobID := s.SubscriptionEndGraceJobID(creatorID, twitchUserID, grace)
 	pipe := s.rdb.Pipeline()
 	pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
 	pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
 	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("redis exec delete subscription-end grace: %w", err)
+		return fmt.Errorf("redis exec delete subscription-end grace bucket: %w", err)
 	}
 	return nil
 }

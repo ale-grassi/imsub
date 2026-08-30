@@ -10,8 +10,7 @@ import (
 
 // IsForbidden reports whether err is a Telegram API 403 Forbidden response.
 func IsForbidden(err error) bool {
-	var apiErr *telegoapi.Error
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*telegoapi.Error](err); ok {
 		return apiErr.ErrorCode == http.StatusForbidden
 	}
 	return false
@@ -19,8 +18,7 @@ func IsForbidden(err error) bool {
 
 // IsBadRequest reports whether err is a Telegram API 400 Bad Request response.
 func IsBadRequest(err error) bool {
-	var apiErr *telegoapi.Error
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*telegoapi.Error](err); ok {
 		return apiErr.ErrorCode == http.StatusBadRequest
 	}
 	return false
@@ -28,8 +26,7 @@ func IsBadRequest(err error) bool {
 
 // IsTooManyRequests reports whether err is a Telegram API 429 Too Many Requests response.
 func IsTooManyRequests(err error) bool {
-	var apiErr *telegoapi.Error
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*telegoapi.Error](err); ok {
 		return apiErr.ErrorCode == http.StatusTooManyRequests
 	}
 	return false

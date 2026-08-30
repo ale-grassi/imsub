@@ -23,7 +23,7 @@ type requestIDKeyType struct{}
 
 var requestIDKey requestIDKeyType
 
-// RequestID extracts an existing request ID from Fly-Request-Id or X-Request-Id headers.
+// RequestID extracts an existing request ID from Fly-Request-Id or X-Request-ID headers.
 func RequestID(r *http.Request) string {
 	if r == nil {
 		return ""
@@ -31,7 +31,7 @@ func RequestID(r *http.Request) string {
 	if rid := strings.TrimSpace(r.Header.Get("Fly-Request-Id")); rid != "" {
 		return rid
 	}
-	if rid := strings.TrimSpace(r.Header.Get("X-Request-Id")); rid != "" {
+	if rid := strings.TrimSpace(r.Header.Get("X-Request-ID")); rid != "" {
 		return rid
 	}
 	return ""

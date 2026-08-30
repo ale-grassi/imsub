@@ -20,6 +20,9 @@ type statusGroupJSON struct {
 	Language             string `json:"language"`
 	Policy               string `json:"policy"`
 	MemberTagSyncEnabled bool   `json:"member_tag_sync_enabled"`
+	// SubscriptionEndGrace is the raw override for this group: empty means
+	// "inherit the creator's default" (statusCreatorJSON.SubscriptionEndGrace).
+	SubscriptionEndGrace string `json:"subscription_end_grace"`
 }
 
 type statusResponse struct {
@@ -55,6 +58,7 @@ func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
 			Language:             g.Language,
 			Policy:               string(g.Policy),
 			MemberTagSyncEnabled: g.MemberTagSyncEnabled,
+			SubscriptionEndGrace: string(g.SubscriptionEndGraceOverride),
 		})
 	}
 

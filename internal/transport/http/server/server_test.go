@@ -70,8 +70,8 @@ func TestNewHandlerHealthzOK(t *testing.T) {
 	if rec.Body.String() != "ok" {
 		t.Errorf("newHandler(...).ServeHTTP(GET /healthz).Body = %q, want %q", rec.Body.String(), "ok")
 	}
-	if rec.Header().Get("X-Request-Id") == "" {
-		t.Error("newHandler(...).ServeHTTP(GET /healthz).Header(\"X-Request-Id\") is empty, want non-empty")
+	if rec.Header().Get("X-Request-ID") == "" {
+		t.Error("newHandler(...).ServeHTTP(GET /healthz).Header(\"X-Request-ID\") is empty, want non-empty")
 	}
 	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("newHandler(...).ServeHTTP(GET /healthz).Header(%q) = %q, want %q", "X-Content-Type-Options", rec.Header().Get("X-Content-Type-Options"), "nosniff")

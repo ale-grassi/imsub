@@ -45,8 +45,7 @@ func (u *CreatorOAuthUseCase) Complete(ctx context.Context, code string, payload
 	res, err := u.svc.LinkCreator(ctx, code, payload)
 	if err != nil {
 		label := creatorOAuthResultStoreFailed
-		var fe *core.FlowError
-		if errors.As(err, &fe) {
+		if fe, ok := errors.AsType[*core.FlowError](err); ok {
 			switch fe.Kind {
 			case core.KindTokenExchange:
 				label = creatorOAuthResultTokenExchangeFailed

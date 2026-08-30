@@ -1,5 +1,5 @@
 ARG BASE_IMAGE=mcr.microsoft.com/devcontainers/base:ubuntu-22.04
-ARG GO_IMAGE=golang:1.26.2-bookworm
+ARG GO_IMAGE=golang:1.27.0-bookworm
 ARG NODE_IMAGE=node:24-bookworm-slim
 
 FROM ${GO_IMAGE} AS go-toolchain
@@ -9,7 +9,7 @@ FROM ${NODE_IMAGE} AS node-toolchain
 FROM ${BASE_IMAGE} AS devcontainer
 
 ARG TARGETARCH
-ARG GOLANGCI_LINT_VERSION=v2.10.1
+ARG GOLANGCI_LINT_VERSION=v2.13.2
 ARG FLYCTL_VERSION=
 ARG TWITCH_CLI_VERSION=v1.1.24
 

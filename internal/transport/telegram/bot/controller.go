@@ -103,6 +103,7 @@ type Dependencies struct {
 	GroupPolicyUpdate   *usecase.GroupPolicyUpdateUseCase
 	GroupLanguageUpdate *usecase.GroupLanguageUpdateUseCase
 	GroupMemberTagSync  *usecase.GroupMemberTagUpdateUseCase
+	GroupGraceUpdate    *usecase.GroupGraceUpdateUseCase
 	GroupBootstrap      *core.GroupBootstrapService
 	CreatorActivation   *usecase.CreatorActivationUseCase
 	SubscriptionEnd     *usecase.SubscriptionEndUseCase
@@ -161,6 +162,7 @@ type Bot struct {
 	groupPolicyUpdate   *usecase.GroupPolicyUpdateUseCase
 	groupLanguageUpdate *usecase.GroupLanguageUpdateUseCase
 	groupMemberTagSync  *usecase.GroupMemberTagUpdateUseCase
+	groupGraceUpdate    *usecase.GroupGraceUpdateUseCase
 	groupBootstrap      *core.GroupBootstrapService
 	creatorActivation   *usecase.CreatorActivationUseCase
 	subscriptionEnd     *usecase.SubscriptionEndUseCase
@@ -201,6 +203,7 @@ func New(deps Dependencies) *Bot {
 		groupPolicyUpdate:   deps.GroupPolicyUpdate,
 		groupLanguageUpdate: deps.GroupLanguageUpdate,
 		groupMemberTagSync:  deps.GroupMemberTagSync,
+		groupGraceUpdate:    deps.GroupGraceUpdate,
 		groupBootstrap:      deps.GroupBootstrap,
 		creatorActivation:   deps.CreatorActivation,
 		subscriptionEnd:     deps.SubscriptionEnd,

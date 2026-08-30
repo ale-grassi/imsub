@@ -41,6 +41,7 @@ type Handlers struct {
 	WebAppGroupPolicy     http.HandlerFunc
 	WebAppGroupLanguage   http.HandlerFunc
 	WebAppGroupMemberTags http.HandlerFunc
+	WebAppGroupGrace      http.HandlerFunc
 	WebAppGroupUnregister http.HandlerFunc
 	WebAppGrace           http.HandlerFunc
 	WebAppBlocklist       http.HandlerFunc
@@ -118,6 +119,7 @@ func registerWebAppRoutes(mux *http.ServeMux, deps Dependencies, limiter *httpha
 	mux.Handle("PUT "+base+"/api/groups/{chatID}/policy", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_policy", deps.Handlers.WebAppGroupPolicy)))
 	mux.Handle("PUT "+base+"/api/groups/{chatID}/language", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_language", deps.Handlers.WebAppGroupLanguage)))
 	mux.Handle("PUT "+base+"/api/groups/{chatID}/member-tags", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_member_tags", deps.Handlers.WebAppGroupMemberTags)))
+	mux.Handle("PUT "+base+"/api/groups/{chatID}/grace", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_grace", deps.Handlers.WebAppGroupGrace)))
 	mux.Handle("DELETE "+base+"/api/groups/{chatID}", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_group_unregister", deps.Handlers.WebAppGroupUnregister)))
 	mux.Handle("PUT "+base+"/api/grace", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_grace", deps.Handlers.WebAppGrace)))
 	mux.Handle("PUT "+base+"/api/blocklist", httphandlers.RateLimit(limiter, withForegroundOperation("http_webapp_blocklist", deps.Handlers.WebAppBlocklist)))

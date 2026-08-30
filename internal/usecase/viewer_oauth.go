@@ -45,8 +45,7 @@ func (u *ViewerOAuthUseCase) Complete(ctx context.Context, code string, payload 
 	res, err := u.svc.LinkViewer(ctx, code, payload, lang)
 	if err != nil {
 		label := viewerOAuthResultSaveFailed
-		var fe *core.FlowError
-		if errors.As(err, &fe) {
+		if fe, ok := errors.AsType[*core.FlowError](err); ok {
 			switch fe.Kind {
 			case core.KindTokenExchange:
 				label = viewerOAuthResultTokenExchangeFailed

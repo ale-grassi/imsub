@@ -1,5 +1,5 @@
 import { api, ApiError } from "../api.js";
-import { escapeHTML } from "./dashboard.js";
+import { escapeHTML, GRACE_OPTIONS } from "./dashboard.js";
 import { confirm } from "./confirm-dialog.js";
 
 const POLICY_OPTIONS = [
@@ -14,6 +14,11 @@ const LANGUAGE_OPTIONS = [
   ["it", "Italiano"],
 ];
 
+function graceLabel(value) {
+  const found = GRACE_OPTIONS.find(([val]) => val === value);
+  return found ? found[1] : GRACE_OPTIONS[0][1];
+}
+
 export async function renderGroupDetail(app, chatID) {
   app.innerHTML = `<div class="loading" role="status">Loading…</div>`;
   try {
@@ -23,7 +28,7 @@ export async function renderGroupDetail(app, chatID) {
       app.innerHTML = `<div class="empty"><p>Group not found.</p></div>`;
       return;
     }
-    renderLoaded(app, group);
+    renderLoaded(app, group, status.creator);
   } catch {
     app.innerHTML = `
       <div class="error">
@@ -34,7 +39,8 @@ export async function renderGroupDetail(app, chatID) {
   }
 }
 
-function renderLoaded(app, group) {
+function renderLoaded(app, group, creator) {
+  const creatorDefaultLabel = graceLabel(creator ? creator.subscription_end_grace : "off");
   const el = document.createElement("div");
   el.innerHTML = `
     <a class="back" href="#/">‹ Back</a>
@@ -66,6 +72,15 @@ function renderLoaded(app, group) {
       </div>
     </div>
 
+    <h2>Subscription-end grace period</h2>
+    <div class="card">
+      <button class="btn${!group.subscription_end_grace ? " active" : ""}" data-grace="">Use creator default (${creatorDefaultLabel})</button>
+      ${GRACE_OPTIONS.map(
+        ([val, label]) =>
+          `<button class="btn${group.subscription_end_grace === val ? " active" : ""}" data-grace="${val}">${label}</button>`
+      ).join("")}
+    </div>
+
     <h2>Danger zone</h2>
     <div class="card">
       <button class="btn danger" data-unregister="keep_members">Unlink group (keep members)</button>
@@ -89,6 +104,16 @@ function renderLoaded(app, group) {
     btn.addEventListener("click", async () => {
       try {
         await api.updateGroupLanguage(group.chat_id, btn.dataset.language);
+      } finally {
+        renderGroupDetail(app, group.chat_id);
+      }
+    });
+  });
+
+  el.querySelectorAll("[data-grace]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api.updateGroupGrace(group.chat_id, btn.dataset.grace);
       } finally {
         renderGroupDetail(app, group.chat_id);
       }
