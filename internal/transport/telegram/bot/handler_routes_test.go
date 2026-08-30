@@ -493,10 +493,14 @@ func TestRegisterTelegramHandlersGroupRegisterPolicyCallbackShowsWarningsInMessa
 		},
 	})
 
-	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageTextContains(t, body, "Step 3 of 4")
-	h.assertEditMessageTextContains(t, body, "Invite Users")
-	h.assertEditMessageTextContains(t, body, "Ban Users")
+	body := h.caller.lastSendRichMessageBody()
+	h.assertRichMessageContains(t, body, "Step 3 of 4")
+	h.assertRichMessageContains(t, body, "Invite Users")
+	h.assertRichMessageContains(t, body, "Ban Users")
+	ephemeral := parseRichMessageRequest(t, body).EphemeralMessageParameters
+	if ephemeral.ReceiverUserID != 77 || ephemeral.CallbackQueryID != "cb-group-warnings" || !ephemeral.ReplaceCallbackQueryMessage {
+		t.Fatalf("ephemeral parameters = %+v, want private callback replacement", ephemeral)
+	}
 
 	callbackBody := h.caller.lastAnswerCallbackBody()
 	var ack answerCallbackRequest
@@ -508,6 +512,60 @@ func TestRegisterTelegramHandlersGroupRegisterPolicyCallbackShowsWarningsInMessa
 	}
 	if ack.ShowAlert {
 		t.Fatal("answerCallbackQuery show_alert = true, want false")
+	}
+}
+
+func TestRegisterTelegramHandlersGroupCallbackEditsExistingEphemeralOverlay(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.store.setOwnedCreator(core.Creator{ID: "creator-1", TwitchLogin: "streamer", OwnerTelegramID: 77})
+	h.caller.setBotUserID()
+	h.caller.setChatMember(77, mustMarshalJSON(map[string]any{
+		"status": "administrator",
+		"user":   map[string]any{"id": 77, "is_bot": false, "first_name": "Owner"},
+	}))
+	h.caller.setChatMember(999, mustMarshalJSON(map[string]any{
+		"status":               "administrator",
+		"user":                 map[string]any{"id": 999, "is_bot": true, "first_name": "ImSub"},
+		"can_invite_users":     false,
+		"can_restrict_members": false,
+	}))
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 402,
+		CallbackQuery: &telego.CallbackQuery{
+			ID:   "cb-ephemeral-follow-up",
+			Data: groupRegisterPolicyCallback(-1007, 0, core.GroupPolicyGraceWeek),
+			From: telego.User{ID: 77, LanguageCode: "en"},
+			Message: &telego.Message{
+				EphemeralMessageID: 17,
+				ReceiverUser:       &telego.User{ID: 77, FirstName: "Owner"},
+				Chat:               telego.Chat{ID: -1007, Type: telego.ChatTypeSupergroup, Title: "VIP Group"},
+			},
+		},
+	})
+
+	body := h.caller.lastEditEphemeralMessageBody()
+	if len(body) == 0 {
+		t.Fatal("expected callback from ephemeral overlay to edit it")
+	}
+	var request struct {
+		ChatID             int64 `json:"chat_id"`
+		ReceiverUserID     int64 `json:"receiver_user_id"`
+		EphemeralMessageID int   `json:"ephemeral_message_id"`
+		RichMessage        struct {
+			HTML string `json:"html"`
+		} `json:"rich_message"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		t.Fatalf("json.Unmarshal(editEphemeralMessageText body) error = %v", err)
+	}
+	if request.ChatID != -1007 || request.ReceiverUserID != 77 || request.EphemeralMessageID != 17 {
+		t.Fatalf("edit ephemeral target = %+v, want chat -1007 user 77 message 17", request)
+	}
+	if !strings.Contains(request.RichMessage.HTML, "Invite Users") {
+		t.Fatalf("edit ephemeral rich HTML = %q, want permission warning", request.RichMessage.HTML)
 	}
 }
 
@@ -971,7 +1029,7 @@ func TestRegisterTelegramHandlersRegisterGroupBlocksWhenBotLacksRequiredPermissi
 		},
 	})
 
-	h.caller.assertExactMethods(t, "getChatMember", "getMe", "getChatMember", "sendMessage")
+	h.caller.assertExactMethods(t, "getChatMember", "getMe", "getChatMember", "sendRichMessage")
 }
 
 func TestRegisterTelegramHandlersRegisterGroupRepliesInSameForumTopic(t *testing.T) {
@@ -1011,8 +1069,8 @@ func TestRegisterTelegramHandlersRegisterGroupRepliesInSameForumTopic(t *testing
 	})
 
 	var body map[string]any
-	if err := json.Unmarshal(h.caller.lastSendMessageBody(), &body); err != nil {
-		t.Fatalf("json.Unmarshal(sendMessage body) error = %v", err)
+	if err := json.Unmarshal(h.caller.lastSendRichMessageBody(), &body); err != nil {
+		t.Fatalf("json.Unmarshal(sendRichMessage body) error = %v", err)
 	}
 	if got := body["message_thread_id"]; got != float64(321) {
 		t.Fatalf("sendMessage message_thread_id = %v, want 321", got)
@@ -1054,14 +1112,14 @@ func TestRegisterTelegramHandlersRegisterGroupAlwaysPromptsForPolicy(t *testing.
 		},
 	})
 
-	body := h.caller.lastSendMessageBody()
-	h.assertEditMessageTextContains(t, body, "Step 4 of 4")
-	h.assertEditMessageTextContains(t, body, "Choose the group policy")
-	h.assertEditMessageLacksCallback(t, body, creatorRefreshCallback())
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyObserve))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyObserveWarn))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyKick))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyGraceWeek))
+	body := h.caller.lastSendRichMessageBody()
+	h.assertRichMessageContains(t, body, "Step 4 of 4")
+	h.assertRichMessageContains(t, body, "Choose the group policy")
+	h.assertRichMessageLacksCallback(t, body, creatorRefreshCallback())
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyObserve))
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyObserveWarn))
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyKick))
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyGraceWeek))
 	h.assertEmittedEvent(t, events.NameTelegramCommand, "", map[string]string{"command": "linkgroup", "chat_type": "group"})
 	h.assertEmittedEvent(t, events.NameTelegramCommandResponse, "prompted_policy", map[string]string{"command": "linkgroup", "chat_type": "group"})
 	if h.store.hasManagedGroup(-1005) {
@@ -1104,14 +1162,14 @@ func TestRegisterTelegramHandlersRegisterGroupPromptIncludesExistingMemberWarnin
 		},
 	})
 
-	body := h.caller.lastSendMessageBody()
-	h.assertEditMessageTextContains(t, body, "Step 4 of 4")
-	h.assertEditMessageTextContains(t, body, "Choose the group policy")
-	h.assertEditMessageTextContains(t, body, "4 existing non-admin members detected")
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyObserve))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyObserveWarn))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyKick))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyGraceWeek))
+	body := h.caller.lastSendRichMessageBody()
+	h.assertRichMessageContains(t, body, "Step 4 of 4")
+	h.assertRichMessageContains(t, body, "Choose the group policy")
+	h.assertRichMessageContains(t, body, "4 existing non-admin members detected")
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyObserve))
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyObserveWarn))
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyKick))
+	h.assertRichMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyGraceWeek))
 	if h.store.hasManagedGroup(-1006) {
 		t.Fatal("group should not be registered before choosing a policy")
 	}
@@ -1157,8 +1215,8 @@ func TestRegisterTelegramHandlersRegisterGroupPolicyCallbackRegistersGroup(t *te
 	if group.Policy != core.GroupPolicyGraceWeek {
 		t.Fatalf("group policy = %q, want %q", group.Policy, core.GroupPolicyGraceWeek)
 	}
-	if body := h.caller.lastEditMessageBody(); len(body) == 0 {
-		t.Fatal("expected registration callback to edit the policy message")
+	if body := h.caller.lastSendRichMessageBody(); len(body) == 0 {
+		t.Fatal("expected registration callback to send a rich ephemeral replacement")
 	}
 	if ackBody := h.caller.lastAnswerCallbackBody(); len(ackBody) == 0 {
 		t.Fatal("expected registration callback to acknowledge the callback query")
@@ -1200,10 +1258,10 @@ func TestRegisterTelegramHandlersUnregisterGroupCommand(t *testing.T) {
 		},
 	})
 
-	h.caller.assertExactMethods(t, "sendMessage")
-	body := h.caller.lastSendMessageBody()
-	h.assertSendMessageHasCallback(t, body, groupUnregisterExecuteCallback(-10077, core.CreatorResetKeepMembers))
-	h.assertSendMessageHasCallback(t, body, groupUnregisterExecuteCallback(-10077, core.CreatorResetKickTrackedMembers))
+	h.caller.assertExactMethods(t, "sendRichMessage")
+	body := h.caller.lastSendRichMessageBody()
+	h.assertRichMessageHasCallback(t, body, groupUnregisterExecuteCallback(-10077, core.CreatorResetKeepMembers))
+	h.assertRichMessageHasCallback(t, body, groupUnregisterExecuteCallback(-10077, core.CreatorResetKickTrackedMembers))
 }
 
 func TestRegisterTelegramHandlersChatMemberJoinTracksUntrackedUser(t *testing.T) {

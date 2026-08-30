@@ -47,6 +47,18 @@ type sendMessageRequest struct {
 	} `json:"reply_markup"`
 }
 
+type richMessageRequest struct {
+	ChatID      int64 `json:"chat_id"`
+	RichMessage struct {
+		HTML string `json:"html"`
+	} `json:"rich_message"`
+	EphemeralMessageParameters struct {
+		ReceiverUserID              int64  `json:"receiver_user_id"`
+		CallbackQueryID             string `json:"callback_query_id"`
+		ReplaceCallbackQueryMessage bool   `json:"replace_callback_query_message"`
+	} `json:"ephemeral_message_parameters"`
+}
+
 type routeTestHarness struct {
 	controller *Bot
 	bot        *telego.Bot
@@ -212,18 +224,28 @@ func (h routeTestHarness) assertEditMessageTextContains(t *testing.T, body json.
 	}
 }
 
-func (h routeTestHarness) assertSendMessageHasCallback(t *testing.T, body json.RawMessage, want string) {
+func (h routeTestHarness) assertRichMessageContains(t *testing.T, body json.RawMessage, want string) {
 	t.Helper()
 
-	got := parseSendMessageRequest(t, body)
-	for _, row := range got.ReplyMarkup.InlineKeyboard {
-		for _, button := range row {
-			if button.CallbackData == want {
-				return
-			}
-		}
+	got := parseRichMessageRequest(t, body)
+	if !strings.Contains(got.RichMessage.HTML, want) {
+		t.Fatalf("rich_message.html = %q, want substring %q", got.RichMessage.HTML, want)
 	}
-	t.Fatalf("sendMessage callback data = %+v, want %q", got.ReplyMarkup.InlineKeyboard, want)
+}
+
+func (h routeTestHarness) assertRichMessageHasCallback(t *testing.T, body json.RawMessage, want string) {
+	t.Helper()
+
+	h.assertRichMessageContains(t, body, `data="`+want+`"`)
+}
+
+func (h routeTestHarness) assertRichMessageLacksCallback(t *testing.T, body json.RawMessage, unwanted string) {
+	t.Helper()
+
+	got := parseRichMessageRequest(t, body)
+	if strings.Contains(got.RichMessage.HTML, `data="`+unwanted+`"`) {
+		t.Fatalf("rich_message.html = %q, did not expect callback %q", got.RichMessage.HTML, unwanted)
+	}
 }
 
 func (h routeTestHarness) assertEmittedEvent(t *testing.T, wantName, wantOutcome string, wantFields map[string]string) {
@@ -266,6 +288,16 @@ func parseSendMessageRequest(t *testing.T, body json.RawMessage) sendMessageRequ
 	var got sendMessageRequest
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("json.Unmarshal(sendMessage body) error = %v, body = %s", err, body)
+	}
+	return got
+}
+
+func parseRichMessageRequest(t *testing.T, body json.RawMessage) richMessageRequest {
+	t.Helper()
+
+	var got richMessageRequest
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("json.Unmarshal(rich message body) error = %v, body = %s", err, body)
 	}
 	return got
 }
@@ -357,7 +389,17 @@ func (c *routeTestCaller) Call(_ context.Context, url string, data *telegoapi.Re
 				"chat": {"id": 1, "type": "private"}
 			}`),
 		}, nil
-	case "answerCallbackQuery", "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "setChatMemberTag":
+	case "sendRichMessage":
+		return &telegoapi.Response{
+			Ok: true,
+			Result: json.RawMessage(`{
+				"message_id": 101,
+				"ephemeral_message_id": 17,
+				"date": 0,
+				"chat": {"id": 1, "type": "private"}
+			}`),
+		}, nil
+	case "answerCallbackQuery", "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "setChatMemberTag", "editEphemeralMessageText", "deleteEphemeralMessage":
 		return &telegoapi.Response{
 			Ok:     true,
 			Result: json.RawMessage(`true`),
@@ -449,6 +491,26 @@ func (c *routeTestCaller) lastSendMessageBody() json.RawMessage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	bodies := c.requestBodies["sendMessage"]
+	if len(bodies) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), bodies[len(bodies)-1]...)
+}
+
+func (c *routeTestCaller) lastSendRichMessageBody() json.RawMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	bodies := c.requestBodies["sendRichMessage"]
+	if len(bodies) == 0 {
+		return nil
+	}
+	return append(json.RawMessage(nil), bodies[len(bodies)-1]...)
+}
+
+func (c *routeTestCaller) lastEditEphemeralMessageBody() json.RawMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	bodies := c.requestBodies["editEphemeralMessageText"]
 	if len(bodies) == 0 {
 		return nil
 	}

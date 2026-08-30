@@ -422,13 +422,17 @@ func (c *Bot) RegisterTelegramHandlers() {
 func (c *Bot) onCallbackQuery(ctx context.Context, q telego.CallbackQuery) {
 	lang := i18n.NormalizeLanguage(q.From.LanguageCode)
 	exec := callbackExecution{
-		userID: q.From.ID,
-		lang:   lang,
+		userID:     q.From.ID,
+		callbackID: q.ID,
+		lang:       lang,
 	}
 	if q.Message != nil {
 		exec.editMsgID = q.Message.GetMessageID()
 		exec.editChatID = q.Message.GetChat().ID
 		exec.editChatTitle = q.Message.GetChat().Title
+		if message, ok := q.Message.(*telego.Message); ok {
+			exec.ephemeralMsgID = message.EphemeralMessageID
+		}
 	}
 
 	action, ok := parseCallbackAction(q.Data)
@@ -459,12 +463,14 @@ func (c *Bot) onCallbackQuery(ctx context.Context, q telego.CallbackQuery) {
 }
 
 type callbackExecution struct {
-	userID        int64
-	editChatID    int64
-	editChatTitle string
-	editMsgID     int
-	lang          string
-	action        callbackAction
+	userID         int64
+	editChatID     int64
+	editChatTitle  string
+	editMsgID      int
+	ephemeralMsgID int
+	callbackID     string
+	lang           string
+	action         callbackAction
 }
 
 func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution) callbackFeedback {
@@ -474,7 +480,7 @@ func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution
 	case callbackDomainCreator:
 		return c.handleCreatorCallback(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
 	case callbackDomainGroup:
-		return c.handleGroupCallback(ctx, exec.userID, exec.editChatID, exec.editChatTitle, exec.editMsgID, exec.lang, exec.action)
+		return c.handleGroupCallback(ctx, exec.userID, exec.editChatID, exec.editChatTitle, exec.editMsgID, exec.ephemeralMsgID, exec.callbackID, exec.lang, exec.action)
 	case callbackDomainReset:
 		return c.handleResetAction(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
 	}

@@ -68,18 +68,8 @@ func TestBuildGroupRegistrationViewRegistered(t *testing.T) {
 	if !strings.Contains(view.text, formatGroupPolicyLine("en", core.GroupPolicyObserve)) {
 		t.Errorf("buildGroupRegistrationView() text = %q, want policy line", view.text)
 	}
-	copyFound := false
-	if view.opts.Markup != nil {
-		for _, row := range view.opts.Markup.InlineKeyboard {
-			for _, button := range row {
-				if button.CopyText != nil && button.CopyText.Text == "https://t.me/imsub_bot" {
-					copyFound = true
-				}
-			}
-		}
-	}
-	if !copyFound {
-		t.Errorf("buildGroupRegistrationView() markup = %+v, want copy-link button", view.opts.Markup)
+	if view.opts.RichMessage == nil || !strings.Contains(view.opts.RichMessage.HTML, `type="copy_text" text="https://t.me/imsub_bot"`) {
+		t.Errorf("buildGroupRegistrationView() rich message = %+v, want embedded copy-link button", view.opts.RichMessage)
 	}
 }
 
@@ -130,14 +120,11 @@ func TestBuildGroupRegistrationPolicyPromptView(t *testing.T) {
 	t.Parallel()
 
 	view := buildGroupRegistrationPolicyPromptView("en", 10, -100, 321, 4)
-	if view.text == "" || view.opts.ReplyToMessageID != 10 || view.opts.Markup == nil {
-		t.Fatalf("buildGroupRegistrationPolicyPromptView() = %+v, want text reply target and markup", view)
+	if view.text == "" || view.opts.ReplyToMessageID != 10 || view.opts.RichMessage == nil {
+		t.Fatalf("buildGroupRegistrationPolicyPromptView() = %+v, want text reply target and rich message", view)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != "5253959125838090076" {
-		t.Fatalf("buildGroupRegistrationPolicyPromptView() first icon = %q, want %q", got, "5253959125838090076")
-	}
-	if got := view.opts.Markup.InlineKeyboard[1][0].IconCustomEmojiID; got != "5253959125838090076" {
-		t.Fatalf("buildGroupRegistrationPolicyPromptView() second icon = %q, want %q", got, "5253959125838090076")
+	if got := strings.Count(view.opts.RichMessage.HTML, `emoji-id="5253959125838090076"`); got != 2 {
+		t.Fatalf("buildGroupRegistrationPolicyPromptView() matching icons = %d, want 2", got)
 	}
 }
 

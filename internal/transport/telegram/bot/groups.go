@@ -143,7 +143,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 	return nil
 }
 
-func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, chatTitle string, editMsgID int, lang string, action callbackAction) callbackFeedback {
+func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, chatTitle string, editMsgID, ephemeralMsgID int, callbackID, lang string, action callbackAction) callbackFeedback {
 	lang = c.groupChatLanguage(ctx, chatID, lang)
 	if chatID == 0 || action.chatID == 0 || action.chatID != chatID {
 		setTelegramCallbackResponseResult(ctx, "chat_mismatch")
@@ -185,7 +185,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 		if eval := c.evaluateBotGroupCapabilities(ctx, chatID); len(eval.issues(lang)) > 0 {
 			setTelegramCallbackResponseResult(ctx, "capability_warning")
 			view := buildGroupPermissionsBlockedView(lang, editMsgID)
-			c.reply(ctx, chatID, editMsgID, view.text, &view.opts)
+			c.replyGroupCallback(ctx, chatID, userID, ephemeralMsgID, callbackID, view)
 			return noCallbackFeedback()
 		}
 		regRes, err := c.groupRegistration.RegisterGroup(ctx, userID, chatID, chatTitle, lang, action.policy, action.threadID)
@@ -222,7 +222,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 				return noCallbackFeedback()
 			}
 		}
-		c.reply(ctx, chatID, editMsgID, view.text, &view.opts)
+		c.replyGroupCallback(ctx, chatID, userID, ephemeralMsgID, callbackID, sharedView{text: view.text, opts: view.opts})
 		if view.dispatchFollowUp {
 			c.dispatchGroupRegistrationFollowUp(ctx, lang, regRes)
 		}
@@ -254,7 +254,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 			return noCallbackFeedback()
 		}
 		view := buildGroupUnregisteredView(lang, editMsgID)
-		c.reply(ctx, chatID, editMsgID, view.text, &view.opts)
+		c.replyGroupCallback(ctx, chatID, userID, ephemeralMsgID, callbackID, view)
 		return noCallbackFeedback()
 	case callbackVerbRefresh, callbackVerbRegister, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbCancel, callbackVerbExport:
 		setTelegramCallbackResponseResult(ctx, "unsupported")
@@ -264,6 +264,26 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 		setTelegramCallbackResponseResult(ctx, "unsupported")
 		c.log().Warn("unknown group callback action", "telegram_user_id", userID, "verb", action.verb, "chat_id", action.chatID)
 		return noCallbackFeedback()
+	}
+}
+
+func (c *Bot) replyGroupCallback(
+	ctx context.Context,
+	chatID, receiverUserID int64,
+	ephemeralMessageID int,
+	callbackID string,
+	view sharedView,
+) {
+	if c == nil || c.telegramClient == nil {
+		return
+	}
+	if ephemeralMessageID > 0 {
+		c.telegramClient.EditEphemeral(ctx, chatID, receiverUserID, ephemeralMessageID, view.text, &view.opts)
+		return
+	}
+	messageID := c.telegramClient.SendEphemeral(ctx, chatID, receiverUserID, callbackID, true, view.text, &view.opts)
+	if messageID != 0 {
+		c.observeTelegramCallbackResponse(ctx, "ok")
 	}
 }
 
@@ -609,7 +629,7 @@ func buildGroupRegistrationView(lang string, replyToMessageID int, botUsername s
 				Available: true,
 			}}}}
 		}
-		shared := sharedScreenViewFromHTML(telegramui.TrustedHTML(text), actions, nil, false)
+		shared := sharedRichScreenViewFromHTML(telegramui.TrustedHTML(text), actions)
 		view.text = shared.text
 		view.opts = shared.opts
 		view.opts.ReplyToMessageID = replyToMessageID
@@ -995,12 +1015,12 @@ func buildGroupRegistrationPolicyPromptView(lang string, replyToMessageID int, c
 		)
 	}
 
-	view := sharedScreenViewFromHTML(telegramui.TrustedHTML(text), []telegramui.ActionGroup{
+	view := sharedRichScreenViewFromHTML(telegramui.TrustedHTML(text), []telegramui.ActionGroup{
 		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyObserve), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyObserve), "5253959125838090076", ""),
 		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyObserveWarn), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyObserveWarn), "5253959125838090076", ""),
 		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyKick), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyKick), "5258318620722733379", "danger"),
 		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyGrace), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyGraceWeek), "5258123337149717894", "danger"),
-	}, nil, false)
+	})
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }
@@ -1027,7 +1047,7 @@ func buildGroupSetupPermissionsView(lang string) sharedView {
 }
 
 func buildGroupPermissionsBlockedView(lang string, replyToMessageID int) sharedView {
-	view := sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, msgGroupPermissionsBlocked)), nil, nil, false)
+	view := sharedRichScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, msgGroupPermissionsBlocked)), nil)
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }
@@ -1077,7 +1097,7 @@ func telegramUserMentionHTML(userID int64, label string) string {
 }
 
 func buildGroupUnregisterPromptView(lang string, replyToMessageID int, chatID int64) sharedView {
-	view := sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, msgGroupUnregisterPrompt)), []telegramui.ActionGroup{
+	view := sharedRichScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, msgGroupUnregisterPrompt)), []telegramui.ActionGroup{
 		{Items: []telegramui.ActionItem{{
 			Kind:      telegramui.ActionKindCallback,
 			Label:     i18n.Translate(lang, btnResetKeepMembers),
@@ -1092,13 +1112,13 @@ func buildGroupUnregisterPromptView(lang string, replyToMessageID int, chatID in
 			Style:       "danger",
 			Available:   true,
 		}}},
-	}, nil, false)
+	})
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }
 
 func buildGroupUnregisteredView(lang string, replyToMessageID int) sharedView {
-	view := buildTextView(lang, msgGroupUnregistered)
+	view := buildRichTextView(lang, msgGroupUnregistered)
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }

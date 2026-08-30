@@ -28,11 +28,20 @@ func sharedViewFromRendered(rendered ui.RenderedScreen) sharedView {
 }
 
 func sharedScreenViewFromHTML(textHTML ui.HTML, actions []ui.ActionGroup, navigation []ui.NavigationItem, disablePreview bool) sharedView {
+	return sharedScreenViewFromHTMLMode(textHTML, actions, navigation, disablePreview, false)
+}
+
+func sharedRichScreenViewFromHTML(textHTML ui.HTML, actions []ui.ActionGroup) sharedView {
+	return sharedScreenViewFromHTMLMode(textHTML, actions, nil, false, true)
+}
+
+func sharedScreenViewFromHTMLMode(textHTML ui.HTML, actions []ui.ActionGroup, navigation []ui.NavigationItem, disablePreview, rich bool) sharedView {
 	emoji, title, bodyHTML := splitScreenText(string(textHTML))
 	screen := ui.Screen{
 		Actions:        actions,
 		Navigation:     navigation,
 		DisablePreview: disablePreview,
+		Rich:           rich,
 	}
 	if emoji != "" && title != "" {
 		screen.Header = ui.HeaderSection{Emoji: emoji, Title: title, BodyHTML: ui.TrustedHTML(bodyHTML)}
@@ -44,6 +53,10 @@ func sharedScreenViewFromHTML(textHTML ui.HTML, actions []ui.ActionGroup, naviga
 
 func buildTextView(lang, key string) sharedView {
 	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, key)), nil, nil, false)
+}
+
+func buildRichTextView(lang, key string) sharedView {
+	return sharedRichScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, key)), nil)
 }
 
 func buildMainMenuTextView(lang, key string) sharedView {
