@@ -634,3 +634,29 @@ func TestMemberTagSyncServiceForgetsMembersWhoLeft(t *testing.T) {
 		t.Fatalf("disabledGroups = %+v, want none", store.disabledGroups)
 	}
 }
+
+func TestMemberTagSyncServiceLongNameIsNoopOnceStored(t *testing.T) {
+	t.Parallel()
+
+	store := &memberTagSyncStoreStub{
+		group:   ManagedGroup{ChatID: 100, CreatorID: "c1", MemberTagSyncEnabled: true},
+		groupOK: true,
+		identities: map[int64]UserIdentity{
+			10: {TelegramUserID: 10, TwitchDisplayName: "laromasilalaziono"},
+		},
+		trackedByGroup: map[int64][]int64{100: {10}},
+		managedTagsByGroup: map[int64][]ManagedMemberTag{
+			100: {{ChatID: 100, TelegramUserID: 10, Tag: "laromasilalazion"}},
+		},
+	}
+	setter := &memberTagSetterStub{}
+	svc := NewMemberTagSyncService(store, setter, nil, nil, nil)
+
+	counts, err := svc.SyncGroup(t.Context(), 100, false)
+	if err != nil {
+		t.Fatalf("SyncGroup() error = %v", err)
+	}
+	if counts.Noop != 1 || counts.Set != 0 || len(setter.calls) != 0 {
+		t.Fatalf("counts = %+v calls = %+v, want truncated stored tag treated as up to date", counts, setter.calls)
+	}
+}

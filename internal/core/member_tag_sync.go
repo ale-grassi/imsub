@@ -308,7 +308,9 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 		if !ok {
 			continue
 		}
-		desired[telegramUserID] = trackedMemberTag(identity)
+		// Compare in the stored (sanitized) form; otherwise names longer than
+		// Telegram's 16-rune limit never match and are re-set on every run.
+		desired[telegramUserID] = sanitizeMemberTag(trackedMemberTag(identity))
 		counts.DesiredTracked++
 	}
 	for _, member := range untracked {
