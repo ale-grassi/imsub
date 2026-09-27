@@ -155,7 +155,7 @@ func (c *Client) run(ctx context.Context, fn func(context.Context, *telegram.Cli
 			return errUnauthorizedSession
 		}
 
-		manager := peers.Options{}.Build(client.API())
+		manager := peerManagerOptions().Build(client.API())
 		if err := manager.Init(ctx); err != nil {
 			return fmt.Errorf("init mtproto peer manager: %w", err)
 		}
@@ -164,6 +164,13 @@ func (c *Client) run(ctx context.Context, fn func(context.Context, *telegram.Cli
 		return fmt.Errorf("%w: %w", errRunClient, err)
 	}
 	return nil
+}
+
+// peerManagerOptions keeps users from each participants page in memory. The
+// default NoopCache made gotd refetch every member with its own users.getUsers
+// call, which on large groups escalated into long FLOOD_WAITs.
+func peerManagerOptions() peers.Options {
+	return peers.Options{Cache: &peers.InmemoryCache{}}
 }
 
 func dumpPeerMembers(ctx context.Context, peer peers.Peer) ([]core.TelegramMember, error) {
