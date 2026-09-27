@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/gotd/td/telegram/peers"
 	"github.com/gotd/td/telegram/peers/members"
 
 	"imsub/internal/core"
@@ -55,5 +56,13 @@ func TestRoleFromStatus(t *testing.T) {
 		if gotRole != tc.wantRole || gotInclude != tc.wantInclude {
 			t.Fatalf("roleFromStatus(%v) = (%q, %v), want (%q, %v)", tc.status, gotRole, gotInclude, tc.wantRole, tc.wantInclude)
 		}
+	}
+}
+
+func TestPeerManagerOptionsCachesUsers(t *testing.T) {
+	t.Parallel()
+
+	if _, ok := peerManagerOptions().Cache.(*peers.InmemoryCache); !ok {
+		t.Fatalf("Cache = %T, want *peers.InmemoryCache so member dumps reuse page users", peerManagerOptions().Cache)
 	}
 }
