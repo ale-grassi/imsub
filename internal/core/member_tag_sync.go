@@ -23,6 +23,8 @@ type memberTagSyncStore interface {
 	UpsertManagedMemberTag(ctx context.Context, item ManagedMemberTag) error
 	RemoveManagedMemberTag(ctx context.Context, chatID, telegramUserID int64) error
 	RemoveManagedMemberTagsForGroup(ctx context.Context, chatID int64) error
+	RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
+	RemoveUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 	UpdateManagedGroupMemberTagSyncEnabled(ctx context.Context, chatID int64, enabled bool) error
 }
 
@@ -52,6 +54,7 @@ type MemberTagSyncCounts struct {
 	Cleared                  int
 	Noop                     int
 	Errors                   int
+	Departed                 int
 	TrackedStored            int
 	UntrackedStored          int
 	DesiredTracked           int
@@ -125,6 +128,19 @@ func (s *MemberTagSyncService) ClearManagedTag(ctx context.Context, chatID, tele
 			return fmt.Errorf("remove stale managed member tag: %w", err)
 		}
 		return nil
+	}
+	if err := s.store.RemoveManagedMemberTag(ctx, chatID, telegramUserID); err != nil {
+		return fmt.Errorf("remove managed member tag: %w", err)
+	}
+	return nil
+}
+
+func (s *MemberTagSyncService) forgetDepartedMember(ctx context.Context, chatID, telegramUserID int64) error {
+	if err := s.store.RemoveTrackedGroupMember(ctx, chatID, telegramUserID); err != nil {
+		return fmt.Errorf("remove tracked group member: %w", err)
+	}
+	if err := s.store.RemoveUntrackedGroupMember(ctx, chatID, telegramUserID); err != nil {
+		return fmt.Errorf("remove untracked group member: %w", err)
 	}
 	if err := s.store.RemoveManagedMemberTag(ctx, chatID, telegramUserID); err != nil {
 		return fmt.Errorf("remove managed member tag: %w", err)
@@ -236,6 +252,7 @@ func (s *MemberTagSyncService) SyncEnabledGroups(ctx context.Context) (MemberTag
 		total.Cleared += counts.Cleared
 		total.Noop += counts.Noop
 		total.Errors += counts.Errors
+		total.Departed += counts.Departed
 		total.TrackedStored += counts.TrackedStored
 		total.UntrackedStored += counts.UntrackedStored
 		total.DesiredTracked += counts.DesiredTracked
@@ -325,6 +342,17 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 			continue
 		}
 		if err := s.setOwnedTag(ctx, group.ChatID, telegramUserID, tag); err != nil {
+			if isMemberTagUserGone(err) {
+				// The stored membership is stale: the user left while no leave
+				// update reached us. Forget them so later runs stop retrying.
+				if forgetErr := s.forgetDepartedMember(ctx, group.ChatID, telegramUserID); forgetErr != nil {
+					counts.Errors++
+					s.logger.Warn("forget departed group member failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", forgetErr)
+					continue
+				}
+				counts.Departed++
+				continue
+			}
 			counts.Errors++
 			if isMemberTagPermissionFailure(err) {
 				permissionFailures++
@@ -405,7 +433,8 @@ func (s *MemberTagSyncService) logSyncKnownMembersSummary(group ManagedGroup, ha
 		"set", counts.Set,
 		"cleared", counts.Cleared,
 		"noop", counts.Noop,
-		"errors", counts.Errors)
+		"errors", counts.Errors,
+		"departed", counts.Departed)
 }
 
 func (s *MemberTagSyncService) disableMemberTagSync(ctx context.Context, group ManagedGroup, reason string, cause error) error {
