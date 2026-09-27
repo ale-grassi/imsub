@@ -21,6 +21,18 @@ type memberTagSyncStoreStub struct {
 	removed            [][2]int64
 	removedGroups      []int64
 	disabledGroups     []int64
+	forgotTracked      [][2]int64
+	forgotUntracked    [][2]int64
+}
+
+func (s *memberTagSyncStoreStub) RemoveTrackedGroupMember(_ context.Context, chatID, telegramUserID int64) error {
+	s.forgotTracked = append(s.forgotTracked, [2]int64{chatID, telegramUserID})
+	return nil
+}
+
+func (s *memberTagSyncStoreStub) RemoveUntrackedGroupMember(_ context.Context, chatID, telegramUserID int64) error {
+	s.forgotUntracked = append(s.forgotUntracked, [2]int64{chatID, telegramUserID})
+	return nil
 }
 
 func (s *memberTagSyncStoreStub) ManagedGroupByChatID(context.Context, int64) (ManagedGroup, bool, error) {
@@ -582,5 +594,43 @@ func TestMemberTagSyncServiceSyncEnabledGroupsContinuesAfterPermissionDisable(t 
 	}
 	if setter.calls[1].ChatID != 200 || setter.calls[1].TelegramUserID != 20 {
 		t.Fatalf("second setter call = %+v, want group 200 user 20", setter.calls[1])
+	}
+}
+
+func TestMemberTagSyncServiceForgetsMembersWhoLeft(t *testing.T) {
+	t.Parallel()
+
+	store := &memberTagSyncStoreStub{
+		group:   ManagedGroup{ChatID: 100, CreatorID: "c1", MemberTagSyncEnabled: true},
+		groupOK: true,
+		identities: map[int64]UserIdentity{
+			10: {TelegramUserID: 10, TwitchDisplayName: "Left Viewer"},
+			11: {TelegramUserID: 11, TwitchDisplayName: "Viewer One"},
+		},
+		trackedByGroup: map[int64][]int64{100: {10, 11}},
+	}
+	setter := &memberTagSetterStub{
+		errs: map[int64]error{
+			10: errors.New(`telego: setChatMemberTag: request call: 400 "Bad Request: USER_NOT_PARTICIPANT"`),
+		},
+	}
+	svc := NewMemberTagSyncService(store, setter, nil, nil, nil)
+
+	counts, err := svc.SyncGroup(t.Context(), 100, false)
+	if err != nil {
+		t.Fatalf("SyncGroup() error = %v", err)
+	}
+	if counts.Set != 1 || counts.Departed != 1 || counts.Errors != 0 {
+		t.Fatalf("counts = %+v, want set=1 departed=1 errors=0", counts)
+	}
+	want := [][2]int64{{100, 10}}
+	if len(store.forgotTracked) != 1 || store.forgotTracked[0] != want[0] {
+		t.Fatalf("forgotTracked = %+v, want %+v", store.forgotTracked, want)
+	}
+	if len(store.forgotUntracked) != 1 || store.forgotUntracked[0] != want[0] {
+		t.Fatalf("forgotUntracked = %+v, want %+v", store.forgotUntracked, want)
+	}
+	if len(store.disabledGroups) != 0 {
+		t.Fatalf("disabledGroups = %+v, want none", store.disabledGroups)
 	}
 }

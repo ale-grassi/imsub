@@ -298,6 +298,7 @@ func (t memberTagSyncTask) Run(ctx context.Context) error {
 	t.counts.add("cleared", counts.Cleared)
 	t.counts.add("noop", counts.Noop)
 	t.counts.add("errors", counts.Errors)
+	t.counts.add("departed", counts.Departed)
 	t.counts.add("tracked_stored", counts.TrackedStored)
 	t.counts.add("untracked_stored", counts.UntrackedStored)
 	t.counts.add("desired_tracked", counts.DesiredTracked)
