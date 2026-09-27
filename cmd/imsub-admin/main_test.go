@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +15,9 @@ import (
 	"time"
 
 	"imsub/internal/adapter/s3"
+
+	"github.com/gotd/td/telegram/auth/qrlogin"
+	"github.com/gotd/td/tg"
 )
 
 type fakeBackupObjectStore struct {
@@ -231,5 +236,105 @@ func TestUsageErrorIncludesBackupCommands(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "imsub-admin mtproto-session") {
 		t.Fatalf("usageError() = %q, want mtproto-session usage", err)
+	}
+}
+
+func TestInteractiveAuthCodeResendSwitchesDelivery(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	var resentHash string
+	a := &interactiveAuth{
+		reader: bufio.NewReader(strings.NewReader("resend\n12345\n")),
+		writer: &out,
+		phone:  "+10000000000",
+		resend: func(_ context.Context, hash string) (tg.AuthSentCodeClass, error) {
+			resentHash = hash
+			return &tg.AuthSentCode{Type: &tg.AuthSentCodeTypeSMS{Length: 5}, PhoneCodeHash: hash}, nil
+		},
+	}
+	sent := &tg.AuthSentCode{Type: &tg.AuthSentCodeTypeApp{Length: 5}, PhoneCodeHash: "hash-1"}
+	sent.SetNextType(&tg.AuthCodeTypeSMS{})
+
+	code, err := a.Code(context.Background(), sent)
+	if err != nil {
+		t.Fatalf("Code() error = %v", err)
+	}
+	if code != "12345" {
+		t.Fatalf("Code() = %q, want 12345", code)
+	}
+	if resentHash != "hash-1" {
+		t.Fatalf("resend hash = %q, want hash-1", resentHash)
+	}
+	for _, want := range []string{"auth.sentCodeTypeApp", "auth.codeTypeSms", "auth.sentCodeTypeSms"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output %q missing %q", out.String(), want)
+		}
+	}
+}
+
+func TestInteractiveAuthCodeRepromptsOnEmptyInput(t *testing.T) {
+	t.Parallel()
+
+	a := &interactiveAuth{reader: bufio.NewReader(strings.NewReader("\n\n54321\n")), writer: io.Discard}
+	code, err := a.Code(context.Background(), &tg.AuthSentCode{Type: &tg.AuthSentCodeTypeApp{Length: 5}})
+	if err != nil {
+		t.Fatalf("Code() error = %v", err)
+	}
+	if code != "54321" {
+		t.Fatalf("Code() = %q, want 54321", code)
+	}
+}
+
+func TestInteractiveAuthCodeFailsWhenInputCloses(t *testing.T) {
+	t.Parallel()
+
+	a := &interactiveAuth{reader: bufio.NewReader(strings.NewReader("")), writer: io.Discard}
+	if _, err := a.Code(context.Background(), &tg.AuthSentCode{Type: &tg.AuthSentCodeTypeApp{Length: 5}}); !errors.Is(err, errMTProtoCodeMissing) {
+		t.Fatalf("Code() error = %v, want errMTProtoCodeMissing", err)
+	}
+}
+
+func TestNormalizePhone(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"+4915140385175":      "+4915140385175",
+		" +49 151 40385175 ":  "+4915140385175",
+		"+49 (151) 4038-5175": "+4915140385175",
+	} {
+		if got := normalizePhone(in); got != want {
+			t.Errorf("normalizePhone(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRunMTProtoSessionRejectsUnquotedPhoneParts(t *testing.T) {
+	t.Parallel()
+
+	err := runMTProtoSession([]string{"-phone", "+49", "151", "40385175"})
+	if !errors.Is(err, errMTProtoUnexpectedArgs) {
+		t.Fatalf("runMTProtoSession() error = %v, want errMTProtoUnexpectedArgs", err)
+	}
+}
+
+func TestShowLoginQRWritesTerminalAndPNG(t *testing.T) {
+	t.Parallel()
+
+	var out bytes.Buffer
+	pngPath := filepath.Join(t.TempDir(), "qr.png")
+	token := qrlogin.NewToken([]byte("login-token"), int(time.Now().Add(time.Minute).Unix()))
+	if err := showLoginQR(&out, token, pngPath); err != nil {
+		t.Fatalf("showLoginQR() error = %v", err)
+	}
+	raw, err := os.ReadFile(pngPath) // #nosec G304 -- path is a test temp dir.
+	if err != nil {
+		t.Fatalf("read png: %v", err)
+	}
+	if !bytes.HasPrefix(raw, []byte("\x89PNG")) {
+		t.Fatal("qr file is not a PNG")
+	}
+	if !strings.Contains(out.String(), "Link Desktop Device") || !strings.Contains(out.String(), "█") {
+		t.Fatalf("terminal output missing QR or instructions: %q", out.String())
 	}
 }
