@@ -91,9 +91,8 @@ func (s *MemberTagSyncService) ApplyTrackedMemberTag(ctx context.Context, group 
 		return nil
 	}
 	if err := s.setOwnedTag(ctx, group.ChatID, telegramUserID, trackedMemberTag(identity)); err != nil {
-		if isMemberTagPermissionFailure(err) {
-			return s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
-		}
+		// A refusal for one member (typically the chat owner) says nothing
+		// about the rest of the group, so it must not disable sync.
 		return err
 	}
 	return nil
@@ -105,9 +104,8 @@ func (s *MemberTagSyncService) ApplyUntrackedMemberTag(ctx context.Context, grou
 		return nil
 	}
 	if err := s.setOwnedTag(ctx, group.ChatID, telegramUserID, untrackedMemberTag); err != nil {
-		if isMemberTagPermissionFailure(err) {
-			return s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
-		}
+		// A refusal for one member (typically the chat owner) says nothing
+		// about the rest of the group, so it must not disable sync.
 		return err
 	}
 	return nil
@@ -317,6 +315,8 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 	}
 	counts.ExistingTags = len(existing)
 
+	permissionFailures := 0
+	var firstPermissionErr error
 	for telegramUserID, tag := range desired {
 		if existing[telegramUserID] == tag {
 			counts.Noop++
@@ -325,19 +325,29 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 		if err := s.setOwnedTag(ctx, group.ChatID, telegramUserID, tag); err != nil {
 			counts.Errors++
 			if isMemberTagPermissionFailure(err) {
-				s.logger.Warn("set managed member tag permission failure",
+				permissionFailures++
+				if firstPermissionErr == nil {
+					firstPermissionErr = err
+				}
+				s.logger.Warn("set managed member tag permission failure; skipping member",
 					"chat_id", group.ChatID,
 					"creator_id", group.CreatorID,
 					"telegram_user_id", telegramUserID,
 					"tag", tag,
 					"reason", memberTagPermissionFailureReason(err),
 					"error", err)
-				return counts, s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
+				continue
 			}
 			s.logger.Warn("set managed member tag failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "tag", tag, "error", err)
 			continue
 		}
 		counts.Set++
+	}
+	// Telegram refuses tags on the chat owner with CHAT_CREATOR_REQUIRED, so a
+	// single refusal is expected. Only treat it as a group-wide permission loss
+	// when nothing in this run could be tagged at all.
+	if permissionFailures > 0 && counts.Set == 0 && counts.Noop == 0 {
+		return counts, s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(firstPermissionErr), firstPermissionErr)
 	}
 	for telegramUserID := range existing {
 		if _, ok := desired[telegramUserID]; ok {
@@ -357,13 +367,13 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 		if err := s.ClearManagedTag(ctx, group.ChatID, telegramUserID); err != nil {
 			counts.Errors++
 			if isMemberTagPermissionFailure(err) {
-				s.logger.Warn("clear stale managed member tag permission failure",
+				s.logger.Warn("clear stale managed member tag permission failure; skipping member",
 					"chat_id", group.ChatID,
 					"creator_id", group.CreatorID,
 					"telegram_user_id", telegramUserID,
 					"reason", memberTagPermissionFailureReason(err),
 					"error", err)
-				return counts, s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
+				continue
 			}
 			s.logger.Warn("clear stale managed member tag failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
 			continue
