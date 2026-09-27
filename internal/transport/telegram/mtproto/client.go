@@ -144,6 +144,7 @@ func (c *Client) run(ctx context.Context, fn func(context.Context, *telegram.Cli
 
 	client := telegram.NewClient(c.appID, c.appHash, telegram.Options{
 		SessionStorage: storage,
+		Middlewares:    []telegram.Middleware{floodWaitMiddleware(sleepContext)},
 	})
 	if err := client.Run(ctx, func(ctx context.Context) error {
 		status, err := client.Auth().Status(ctx)
