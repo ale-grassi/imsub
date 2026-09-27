@@ -268,7 +268,7 @@ func TestMemberTagSyncServiceApplyTrackedMemberTagSkipsUnknownIdentity(t *testin
 	}
 }
 
-func TestMemberTagSyncServiceApplyUntrackedMemberTagPermissionFailureDisablesGroup(t *testing.T) {
+func TestMemberTagSyncServiceApplyUntrackedMemberTagPermissionFailureKeepsGroupEnabled(t *testing.T) {
 	t.Parallel()
 
 	store := &memberTagSyncStoreStub{
@@ -288,16 +288,13 @@ func TestMemberTagSyncServiceApplyUntrackedMemberTagPermissionFailureDisablesGro
 
 	err := svc.ApplyUntrackedMemberTag(t.Context(), ManagedGroup{ChatID: 100, CreatorID: "c1", MemberTagSyncEnabled: true}, 10)
 	if err == nil {
-		t.Fatal("ApplyUntrackedMemberTag() error = nil, want disabled error")
+		t.Fatal("ApplyUntrackedMemberTag() error = nil, want permission error")
 	}
-	if !IsMemberTagSyncDisabledError(err) {
-		t.Fatalf("ApplyUntrackedMemberTag() error = %v, want disabled error", err)
+	if IsMemberTagSyncDisabledError(err) {
+		t.Fatalf("ApplyUntrackedMemberTag() error = %v, want plain error for a single member", err)
 	}
-	if len(store.disabledGroups) != 1 || store.disabledGroups[0] != 100 {
-		t.Fatalf("disabledGroups = %+v, want [100]", store.disabledGroups)
-	}
-	if len(store.removedGroups) != 1 || store.removedGroups[0] != 100 {
-		t.Fatalf("removedGroups = %+v, want [100]", store.removedGroups)
+	if len(store.disabledGroups) != 0 || len(store.removedGroups) != 0 {
+		t.Fatalf("disabled=%+v removed=%+v, want group left enabled", store.disabledGroups, store.removedGroups)
 	}
 }
 
@@ -473,7 +470,7 @@ func TestMemberTagSyncServiceSyncGroupFallsBackWhenSnapshotFails(t *testing.T) {
 	}
 }
 
-func TestMemberTagSyncServicePermissionFailureDisablesGroupAndStops(t *testing.T) {
+func TestMemberTagSyncServicePermissionFailureDisablesGroupWhenNoMemberCanBeTagged(t *testing.T) {
 	t.Parallel()
 
 	store := &memberTagSyncStoreStub{
@@ -502,8 +499,8 @@ func TestMemberTagSyncServicePermissionFailureDisablesGroupAndStops(t *testing.T
 	if err == nil {
 		t.Fatal("SyncGroup() error = nil, want permission error")
 	}
-	if counts.Errors != 1 {
-		t.Fatalf("counts = %+v, want one group-level error", counts)
+	if counts.Errors != 2 || counts.Set != 0 {
+		t.Fatalf("counts = %+v, want errors=2 set=0", counts)
 	}
 	if len(store.disabledGroups) != 1 || store.disabledGroups[0] != 100 {
 		t.Fatalf("disabledGroups = %+v, want [100]", store.disabledGroups)
@@ -511,8 +508,40 @@ func TestMemberTagSyncServicePermissionFailureDisablesGroupAndStops(t *testing.T
 	if len(store.removedGroups) != 1 || store.removedGroups[0] != 100 {
 		t.Fatalf("removedGroups = %+v, want [100]", store.removedGroups)
 	}
-	if len(setter.calls) != 1 {
-		t.Fatalf("setter calls = %+v, want processing stopped after first failure", setter.calls)
+	if len(setter.calls) != 2 {
+		t.Fatalf("setter calls = %+v, want every desired member attempted", setter.calls)
+	}
+}
+
+func TestMemberTagSyncServiceOwnerRefusalSkipsOnlyThatMember(t *testing.T) {
+	t.Parallel()
+
+	store := &memberTagSyncStoreStub{
+		group:   ManagedGroup{ChatID: 100, CreatorID: "c1", MemberTagSyncEnabled: true},
+		groupOK: true,
+		identities: map[int64]UserIdentity{
+			10: {TelegramUserID: 10, TwitchDisplayName: "Owner"},
+			11: {TelegramUserID: 11, TwitchDisplayName: "Viewer One"},
+			12: {TelegramUserID: 12, TwitchDisplayName: "Viewer Two"},
+		},
+		trackedByGroup: map[int64][]int64{100: {10, 11, 12}},
+	}
+	setter := &memberTagSetterStub{
+		errs: map[int64]error{
+			10: errors.New(`telego: setChatMemberTag: request call: 400 "Bad Request: CHAT_CREATOR_REQUIRED"`),
+		},
+	}
+	svc := NewMemberTagSyncService(store, setter, nil, nil, nil)
+
+	counts, err := svc.SyncGroup(t.Context(), 100, false)
+	if err != nil {
+		t.Fatalf("SyncGroup() error = %v", err)
+	}
+	if counts.Set != 2 || counts.Errors != 1 {
+		t.Fatalf("counts = %+v, want set=2 errors=1", counts)
+	}
+	if len(store.disabledGroups) != 0 || len(store.removedGroups) != 0 {
+		t.Fatalf("disabled=%+v removed=%+v, want group left enabled", store.disabledGroups, store.removedGroups)
 	}
 }
 
