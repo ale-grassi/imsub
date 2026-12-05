@@ -5,23 +5,34 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
-    groups:
-      go-dependencies:
-        patterns:
-          - "*"
+      time: "06:00"
+      timezone: "Europe/Rome"
+    labels:
+      - "dependencies"
+      - "go"
     commit-message:
-      prefix: "chore(deps)"
+      prefix: "deps"
+    groups:
+      go-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 10
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
+      time: "06:30"
+      timezone: "Europe/Rome"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "deps"
     groups:
       github-actions:
         patterns:
           - "*"
-    commit-message:
-      prefix: "chore(ci)"
+    open-pull-requests-limit: 10
