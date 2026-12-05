@@ -43,10 +43,12 @@ import (
 )
 
 const (
-	telegramRetryMaxAttempts = 3
-	telegramRetryExponent    = 2
-	telegramRetryStartDelay  = 250 * time.Millisecond
-	telegramRetryMaxDelay    = 60 * time.Second
+	telegramRetryMaxAttempts    = 3
+	telegramRetryExponent       = 2
+	telegramRetryStartDelay     = 250 * time.Millisecond
+	telegramRetryMaxDelay       = 60 * time.Second
+	telegramHTTPTimeout         = 30 * time.Second
+	telegramHTTPIdleConnTimeout = 60 * time.Second
 )
 
 func telegramAllowedUpdates() []string {
@@ -461,7 +463,13 @@ func initTelegramRuntime(ctx context.Context, deps telegramRuntimeDeps) (*telego
 
 func newTelegramAPICaller() telegoapi.Caller {
 	return &telegoapi.RetryCaller{
-		Caller:            telegoapi.FastHTTPCaller{Client: &fasthttp.Client{}},
+		Caller: telegoapi.FastHTTPCaller{
+			Client: &fasthttp.Client{
+				ReadTimeout:         telegramHTTPTimeout,
+				WriteTimeout:        telegramHTTPTimeout,
+				MaxIdleConnDuration: telegramHTTPIdleConnTimeout,
+			},
+		},
 		MaxAttempts:       telegramRetryMaxAttempts,
 		ExponentBase:      telegramRetryExponent,
 		StartDelay:        telegramRetryStartDelay,
