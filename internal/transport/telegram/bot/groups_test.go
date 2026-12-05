@@ -8,6 +8,8 @@ import (
 	"imsub/internal/core"
 	"imsub/internal/events"
 	"imsub/internal/usecase"
+
+	"github.com/mymmrac/telego"
 )
 
 type bootstrapEventSinkStub struct {
@@ -201,5 +203,22 @@ func TestDispatchGroupRegistrationFollowUpEmitsDisabledBootstrapOutcome(t *testi
 	}
 	if got := sink.events[0].Fields["reason"]; got != "mtproto_not_configured" {
 		t.Fatalf("event reason = %q, want %q", got, "mtproto_not_configured")
+	}
+}
+
+func TestEphemeralReplyUserID(t *testing.T) {
+	t.Parallel()
+
+	if got := ephemeralReplyUserID(telego.Message{From: &telego.User{ID: 77}}); got != 77 {
+		t.Errorf("normal user ephemeralReplyUserID() = %d, want 77", got)
+	}
+	if got := ephemeralReplyUserID(telego.Message{From: &telego.User{ID: 1087968824, IsBot: true}}); got != 0 {
+		t.Errorf("bot user ephemeralReplyUserID() = %d, want 0", got)
+	}
+	if got := ephemeralReplyUserID(telego.Message{From: &telego.User{ID: 77}, SenderChat: &telego.Chat{ID: -1001}}); got != 0 {
+		t.Errorf("anonymous admin ephemeralReplyUserID() = %d, want 0", got)
+	}
+	if got := ephemeralReplyUserID(telego.Message{}); got != 0 {
+		t.Errorf("nil From ephemeralReplyUserID() = %d, want 0", got)
 	}
 }

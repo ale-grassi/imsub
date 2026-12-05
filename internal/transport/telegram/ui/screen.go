@@ -114,6 +114,7 @@ type ActionItem struct {
 	IconEmojiID string
 	Style       string
 	Available   bool
+	Disabled    bool
 	Reason      string
 }
 
@@ -318,20 +319,27 @@ func renderActionMarkup(groups []ActionGroup, navigation []NavigationItem) *tele
 
 func renderActionButton(item ActionItem) (telego.InlineKeyboardButton, bool) {
 	label := strings.TrimSpace(item.Label)
-	target := strings.TrimSpace(item.Target)
-	if label == "" || target == "" {
+	if label == "" {
 		return telego.InlineKeyboardButton{}, false
 	}
 	var button telego.InlineKeyboardButton
-	switch item.Kind {
-	case ActionKindURL:
-		button = IconURLButton(label, target, item.IconEmojiID)
-	case ActionKindCopy:
-		button = CopyTextButton(label, target)
-	case ActionKindCallback:
-		fallthrough
-	default:
-		button = IconCallbackButton(label, target, item.IconEmojiID)
+	if item.Disabled {
+		button = IconDisabledButton(label, item.IconEmojiID)
+	} else {
+		target := strings.TrimSpace(item.Target)
+		if target == "" {
+			return telego.InlineKeyboardButton{}, false
+		}
+		switch item.Kind {
+		case ActionKindURL:
+			button = IconURLButton(label, target, item.IconEmojiID)
+		case ActionKindCopy:
+			button = CopyTextButton(label, target)
+		case ActionKindCallback:
+			fallthrough
+		default:
+			button = IconCallbackButton(label, target, item.IconEmojiID)
+		}
 	}
 	if style := strings.TrimSpace(item.Style); style != "" {
 		button = button.WithStyle(style)

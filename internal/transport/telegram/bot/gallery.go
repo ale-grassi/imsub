@@ -650,6 +650,9 @@ func previewFromGroupRegistration(view groupRegistrationView) PreviewView {
 	}
 }
 
+// PreviewButtonKindDisabled is the preview button kind for Bot API disabled buttons.
+const PreviewButtonKindDisabled = "disabled"
+
 func previewButtons(markup *telego.InlineKeyboardMarkup) [][]PreviewButton {
 	if markup == nil {
 		return nil
@@ -661,6 +664,9 @@ func previewButtons(markup *telego.InlineKeyboardMarkup) [][]PreviewButton {
 			kind := "callback"
 			target := button.CallbackData
 			switch {
+			case button.Disabled != nil:
+				kind = PreviewButtonKindDisabled
+				target = ""
 			case strings.TrimSpace(button.URL) != "":
 				kind = "url"
 				target = button.URL

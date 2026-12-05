@@ -144,6 +144,10 @@ func TestBuildCreatorGracePickerView(t *testing.T) {
 	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 5 {
 		t.Fatalf("buildCreatorGracePickerView() markup = %+v, want 5 rows", view.opts.Markup)
 	}
+	selected := view.opts.Markup.InlineKeyboard[1][0]
+	if selected.Disabled == nil || selected.CallbackData != "" || selected.Style != "success" {
+		t.Fatalf("buildCreatorGracePickerView() active 24h button = %+v, want disabled success button", selected)
+	}
 	if got := view.opts.Markup.InlineKeyboard[2][0].CallbackData; got != creatorGraceExecuteCallback(core.SubscriptionEndGrace48h) {
 		t.Fatalf("buildCreatorGracePickerView() 48h callback = %q, want %q", got, creatorGraceExecuteCallback(core.SubscriptionEndGrace48h))
 	}
@@ -228,6 +232,10 @@ func TestBuildCreatorGroupLanguagePickerView(t *testing.T) {
 	if got := view.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorGroupLanguageExecuteCallback(1, "en") {
 		t.Fatalf("buildCreatorGroupLanguagePickerView() callback = %q, want %q", got, creatorGroupLanguageExecuteCallback(1, "en"))
 	}
+	selectedLang := view.opts.Markup.InlineKeyboard[1][0]
+	if selectedLang.Disabled == nil || selectedLang.CallbackData != "" || selectedLang.Style != "success" {
+		t.Fatalf("buildCreatorGroupLanguagePickerView() active Italian button = %+v, want disabled success button", selectedLang)
+	}
 }
 
 func TestBuildCreatorGroupPolicyPickerView(t *testing.T) {
@@ -240,7 +248,11 @@ func TestBuildCreatorGroupPolicyPickerView(t *testing.T) {
 	if !strings.Contains(view.text, "Allow") {
 		t.Fatalf("buildCreatorGroupPolicyPickerView() text = %q, want current policy line", view.text)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != "5253959125838090076" {
+	selectedPolicy := view.opts.Markup.InlineKeyboard[0][0]
+	if selectedPolicy.Disabled == nil || selectedPolicy.CallbackData != "" || selectedPolicy.Style != "success" {
+		t.Fatalf("buildCreatorGroupPolicyPickerView() active observe button = %+v, want disabled success button", selectedPolicy)
+	}
+	if got := selectedPolicy.IconCustomEmojiID; got != "5253959125838090076" {
 		t.Fatalf("buildCreatorGroupPolicyPickerView() ignore icon = %q, want %q", got, "5253959125838090076")
 	}
 	if got := view.opts.Markup.InlineKeyboard[1][0].IconCustomEmojiID; got != "5253959125838090076" {

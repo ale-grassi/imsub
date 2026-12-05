@@ -209,6 +209,40 @@ func TestRenderScreenWithoutButtonsHasNilMarkup(t *testing.T) {
 	}
 }
 
+func TestRenderScreenDisabledActionButton(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Header: HeaderSection{Emoji: "ℹ️", Title: "Title"},
+		Actions: []ActionGroup{
+			{Items: []ActionItem{{
+				Kind:        ActionKindCallback,
+				Label:       "Current option",
+				Target:      "cb:ignored",
+				IconEmojiID: "123",
+				Style:       StyleSuccess,
+				Available:   true,
+				Disabled:    true,
+			}}},
+		},
+	})
+
+	markup := rendered.Opts.Markup
+	if markup == nil || len(markup.InlineKeyboard) != 1 || len(markup.InlineKeyboard[0]) != 1 {
+		t.Fatalf("RenderScreen() markup = %+v, want 1 disabled button", markup)
+	}
+	btn := markup.InlineKeyboard[0][0]
+	if btn.Disabled == nil {
+		t.Fatalf("disabled button Disabled = nil, want non-nil")
+	}
+	if btn.CallbackData != "" || btn.URL != "" {
+		t.Errorf("disabled button has active target CallbackData=%q URL=%q, want both empty", btn.CallbackData, btn.URL)
+	}
+	if btn.Style != StyleSuccess || btn.IconCustomEmojiID != "123" || btn.Text != "Current option" {
+		t.Errorf("disabled button = %+v, want text/icon/style preserved", btn)
+	}
+}
+
 func TestEscapeHTML(t *testing.T) {
 	t.Parallel()
 
