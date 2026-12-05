@@ -8,10 +8,12 @@ GOVULNCHECK_VERSION ?= v1.10.0
 GITLEAKS ?= gitleaks
 CACHE_HOME ?= $(HOME)/.cache
 CI_CHECK_JOBS ?= 4
-export GOPATH := /tmp/gopath
-export GOMODCACHE := $(CACHE_HOME)/gomod
-export GOCACHE := $(CACHE_HOME)/go-build
-export GOLANGCI_LINT_CACHE := $(CACHE_HOME)/golangci-lint
+ifeq ($(filter true 1,$(CI)),)
+export GOPATH ?= /tmp/gopath
+export GOMODCACHE ?= $(CACHE_HOME)/gomod
+export GOCACHE ?= $(CACHE_HOME)/go-build
+export GOLANGCI_LINT_CACHE ?= $(CACHE_HOME)/golangci-lint
+endif
 TUNNEL_URL_FILE := tmp/ngrok-url
 TUNNEL_PID_FILE := tmp/ngrok.pid
 TUNNEL_LOG_FILE := tmp/ngrok.log

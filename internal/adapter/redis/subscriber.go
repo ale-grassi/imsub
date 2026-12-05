@@ -51,8 +51,37 @@ func (s *Store) CreatorSubscriberCount(ctx context.Context, creatorID string) (i
 // survive the finalize RENAME.
 func (s *Store) NewSubscriberDumpKey(creatorID string) string {
 	tmpKey := fmt.Sprintf("%s:tmp:%d", keyCreatorSubscribers(creatorID), time.Now().UnixNano())
-	s.dumps.begin(keyCreatorSubscribers(creatorID), tmpKey)
+	s.dumps.beginWithGen(keyCreatorSubscribers(creatorID), tmpKey, s.reads.subscriberDigestGen(creatorID))
 	return tmpKey
+}
+
+// MatchSubscriberDumpDigest reports whether the creator's subscriber set in
+// Redis is already known to have the exact same canonical digest and expected
+// cardinality with zero intervening mutations during the active dump. Checking
+// SCARD ensures external key loss (eviction, flush, or manual DEL) heals on the
+// next reconcile rather than waiting for the 6h digest TTL. On a match it
+// discards the empty dump journal so the caller can skip writing to Redis.
+func (s *Store) MatchSubscriberDumpDigest(ctx context.Context, creatorID, tmpKey string, digest [32]byte, expectedCount int) bool {
+	startGen, unmodified := s.dumps.peekUnmodified(tmpKey)
+	if !unmodified || !s.reads.matchesSubscriberDigest(creatorID, startGen, digest) {
+		s.emitReadCache(ctx, "subscriber_dump", "miss")
+		return false
+	}
+	card, err := s.rdb.SCard(ctx, keyCreatorSubscribers(creatorID)).Result()
+	if err != nil || card != int64(expectedCount) {
+		s.reads.invalidateSubscriberDigest(creatorID)
+		s.emitReadCache(ctx, "subscriber_dump", "miss")
+		return false
+	}
+	// Re-check local journal and digest generation after the SCARD round-trip
+	// so a concurrent EventSub mutation racing SCARD cannot be missed.
+	if currentGen, stillUnmodified := s.dumps.peekUnmodified(tmpKey); !stillUnmodified || currentGen != startGen || !s.reads.matchesSubscriberDigest(creatorID, startGen, digest) {
+		s.emitReadCache(ctx, "subscriber_dump", "miss")
+		return false
+	}
+	s.dumps.discard(tmpKey)
+	s.emitReadCache(ctx, "subscriber_dump", "hit")
+	return true
 }
 
 // AddToSubscriberDump appends user IDs to a temporary subscriber dump set.
@@ -75,13 +104,39 @@ func (s *Store) FinalizeSubscriberDump(ctx context.Context, creatorID, tmpKey st
 		if err := s.rdb.Del(ctx, destKey).Err(); err != nil {
 			return fmt.Errorf("redis del subscriber dest: %w", err)
 		}
-		s.replayDumpJournal(ctx, tmpKey)
+		_ = s.replayDumpJournal(ctx, tmpKey)
 		return nil
 	}
 	if err := s.rdb.Rename(ctx, tmpKey, destKey).Err(); err != nil {
 		return fmt.Errorf("redis rename subscriber tmp to dest: %w", err)
 	}
-	s.replayDumpJournal(ctx, tmpKey)
+	_ = s.replayDumpJournal(ctx, tmpKey)
+	return nil
+}
+
+// FinalizeSubscriberDumpWithDigest replaces the creator's subscriber set and
+// records its canonical digest when no concurrent mutations raced the swap,
+// allowing subsequent unchanged reconciles to skip Redis writes completely.
+func (s *Store) FinalizeSubscriberDumpWithDigest(ctx context.Context, creatorID, tmpKey string, hasData bool, digest [32]byte) error {
+	destKey := keyCreatorSubscribers(creatorID)
+	beforeGen := s.reads.subscriberDigestGen(creatorID)
+	writeCtx := skipReadCacheInvalidation(ctx)
+	if !hasData {
+		if err := s.rdb.Del(writeCtx, destKey).Err(); err != nil {
+			s.reads.invalidateSubscriberDigest(creatorID)
+			return fmt.Errorf("redis del subscriber dest: %w", err)
+		}
+	} else {
+		if err := s.rdb.Rename(writeCtx, tmpKey, destKey).Err(); err != nil {
+			s.reads.invalidateSubscriberDigest(creatorID)
+			return fmt.Errorf("redis rename subscriber tmp to dest: %w", err)
+		}
+	}
+	if replayed := s.replayDumpJournal(ctx, tmpKey); replayed == 0 {
+		s.reads.storeSubscriberDigest(beforeGen, creatorID, digest)
+	} else {
+		s.reads.invalidateSubscriberDigest(creatorID)
+	}
 	return nil
 }
 

@@ -440,7 +440,8 @@ The bot is mostly state-driven. User actions from Telegram callbacks/commands re
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/` | Redirects to the GitHub repository homepage |
-| `GET` | `/healthz` | Liveness/readiness check (includes Redis ping) |
+| `GET` | `/healthz` | Liveness and startup-readiness check (no Redis round trip) |
+| `GET` | `/readyz` | Deep readiness check including Redis `PING` |
 | `GET` | `/metrics` | Prometheus metrics when `IMSUB_METRICS_ENABLED=true` (served on `IMSUB_METRICS_LISTEN_ADDR` when set) |
 | `GET` | `/auth/start/{state}` | Validates OAuth state, serves Twitch auth launch page |
 | `GET` | `/auth/callback` | Completes viewer or creator OAuth based on stored state |

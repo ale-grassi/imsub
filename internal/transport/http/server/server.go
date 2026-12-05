@@ -59,13 +59,22 @@ func newMux(deps Dependencies) *http.ServeMux {
 		http.Redirect(w, r, repoHomepageURL, http.StatusFound)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		ctx := events.WithForegroundOperationContext(r.Context(), "http_healthz")
 		if deps.Readiness != nil && !deps.Readiness.Ready() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("starting"))
 			return
 		}
-		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		w.WriteHeader(http.StatusOK)
+		// A write error here only means the client connection closed early.
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.Handle("GET /readyz", httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_readyz", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if deps.Readiness != nil && !deps.Readiness.Ready() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("starting"))
+			return
+		}
+		checkCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := deps.Store.Ping(checkCtx); err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -76,7 +85,7 @@ func newMux(deps Dependencies) *http.ServeMux {
 		w.WriteHeader(http.StatusOK)
 		// A write error here only means the client connection closed early.
 		_, _ = w.Write([]byte("ok"))
-	})
+	}))))
 	mux.Handle("GET /auth/start/{state}", httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_oauth_start", deps.Handlers.OAuthStart)))
 	mux.Handle("GET /auth/callback", httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_oauth_callback", deps.Handlers.TwitchCallback)))
 	mux.Handle("POST "+deps.Config.TwitchWebhookPath, httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_eventsub_webhook", deps.Handlers.EventSubWebhook)))
@@ -116,7 +125,7 @@ func newHandler(deps Dependencies, logger *slog.Logger) http.Handler {
 
 	handler := httphandlers.SecurityHeaders(newMux(deps))
 	if deps.Metrics != nil {
-		quietRoutes := []string{"GET /healthz", "GET " + deps.Config.MetricsPath}
+		quietRoutes := []string{"GET /healthz", "GET /readyz", "GET " + deps.Config.MetricsPath}
 		handler = deps.Metrics.Middleware(logger, quietRoutes, handler)
 	}
 	return httphandlers.RequestIDMiddleware(handler)

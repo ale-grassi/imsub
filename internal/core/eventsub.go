@@ -2,9 +2,11 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"imsub/internal/events"
@@ -30,8 +32,16 @@ type creatorReconnectNotifier interface {
 	NotifyCreatorReconnectRequired(ctx context.Context, creator Creator) error
 }
 
-const creatorAuthErrorTokenRefreshFailed = "token_refresh_failed"
-const eventSubDeletePause = 50 * time.Millisecond
+type subscriberDigestStore interface {
+	MatchSubscriberDumpDigest(ctx context.Context, creatorID, tmpKey string, digest [32]byte, expectedCount int) bool
+	FinalizeSubscriberDumpWithDigest(ctx context.Context, creatorID, tmpKey string, hasData bool, digest [32]byte) error
+}
+
+const (
+	creatorAuthErrorTokenRefreshFailed = "token_refresh_failed"
+	eventSubDeletePause                = 50 * time.Millisecond
+	maxInMemorySubscriberDigestIDs     = 50_000
+)
 
 // EventSubService manages EventSub lifecycle checks, creation, and subscriber dumps.
 type EventSubService struct {
@@ -282,6 +292,8 @@ func (e *EventSubService) DumpCurrentSubscribers(ctx context.Context, creator Cr
 	}()
 	refreshed := false
 	wroteAny := false
+	digestStore, canDigest := e.store.(subscriberDigestStore)
+	var bufferedIDs []string
 	dumpIDs := make([]string, 0, dumpIDChunkSize)
 	for {
 		userIDs, nextCursor, err := e.twitch.ListSubscriberPage(ctx, creator.AccessToken, creator.ID, cursor)
@@ -301,14 +313,30 @@ func (e *EventSubService) DumpCurrentSubscribers(ctx context.Context, creator Cr
 
 		total += len(userIDs)
 		if len(userIDs) > 0 {
-			var flushed bool
-			dumpIDs, flushed, err = appendDumpIDs(dumpIDs, userIDs, func(ids []string) error {
-				return e.store.AddToSubscriberDump(ctx, tmpKey, ids)
-			})
-			if err != nil {
-				return total, fmt.Errorf("add to subscriber dump: %w", err)
+			if canDigest && len(bufferedIDs)+len(userIDs) <= maxInMemorySubscriberDigestIDs {
+				bufferedIDs = append(bufferedIDs, userIDs...)
+			} else {
+				if canDigest {
+					// Exceeded in-memory digest cap: flush buffered IDs and stream the rest.
+					canDigest = false
+					flushed, flushErr := writeBufferedDumpIDs(bufferedIDs, &dumpIDs, func(ids []string) error {
+						return e.store.AddToSubscriberDump(ctx, tmpKey, ids)
+					})
+					if flushErr != nil {
+						return total, fmt.Errorf("add to subscriber dump: %w", flushErr)
+					}
+					wroteAny = wroteAny || flushed
+					bufferedIDs = nil
+				}
+				var flushed bool
+				dumpIDs, flushed, err = appendDumpIDs(dumpIDs, userIDs, func(ids []string) error {
+					return e.store.AddToSubscriberDump(ctx, tmpKey, ids)
+				})
+				if err != nil {
+					return total, fmt.Errorf("add to subscriber dump: %w", err)
+				}
+				wroteAny = wroteAny || flushed
 			}
-			wroteAny = wroteAny || flushed
 		}
 
 		if nextCursor == "" {
@@ -316,15 +344,43 @@ func (e *EventSubService) DumpCurrentSubscribers(ctx context.Context, creator Cr
 		}
 		cursor = nextCursor
 	}
-	flushed, err := flushDumpIDs(dumpIDs, func(ids []string) error {
-		return e.store.AddToSubscriberDump(ctx, tmpKey, ids)
-	})
-	if err != nil {
-		return total, fmt.Errorf("add to subscriber dump: %w", err)
-	}
-	wroteAny = wroteAny || flushed
-	if err := e.store.FinalizeSubscriberDump(ctx, creator.ID, tmpKey, wroteAny); err != nil {
-		return total, fmt.Errorf("finalize subscriber dump: %w", err)
+	if canDigest {
+		digest, uniqueCount := subscriberSetDigest(bufferedIDs)
+		if !creator.LastSyncAt.IsZero() && digestStore.MatchSubscriberDumpDigest(ctx, creator.ID, tmpKey, digest, uniqueCount) {
+			finalized = true
+			if err := e.clearCreatorReconnectRequired(ctx, creator, time.Now().UTC()); err != nil {
+				return total, err
+			}
+			return total, nil
+		}
+		flushed, flushErr := writeBufferedDumpIDs(bufferedIDs, &dumpIDs, func(ids []string) error {
+			return e.store.AddToSubscriberDump(ctx, tmpKey, ids)
+		})
+		if flushErr != nil {
+			return total, fmt.Errorf("add to subscriber dump: %w", flushErr)
+		}
+		wroteAny = wroteAny || flushed
+		flushed, err := flushDumpIDs(dumpIDs, func(ids []string) error {
+			return e.store.AddToSubscriberDump(ctx, tmpKey, ids)
+		})
+		if err != nil {
+			return total, fmt.Errorf("add to subscriber dump: %w", err)
+		}
+		wroteAny = wroteAny || flushed
+		if err := digestStore.FinalizeSubscriberDumpWithDigest(ctx, creator.ID, tmpKey, wroteAny, digest); err != nil {
+			return total, fmt.Errorf("finalize subscriber dump: %w", err)
+		}
+	} else {
+		flushed, err := flushDumpIDs(dumpIDs, func(ids []string) error {
+			return e.store.AddToSubscriberDump(ctx, tmpKey, ids)
+		})
+		if err != nil {
+			return total, fmt.Errorf("add to subscriber dump: %w", err)
+		}
+		wroteAny = wroteAny || flushed
+		if err := e.store.FinalizeSubscriberDump(ctx, creator.ID, tmpKey, wroteAny); err != nil {
+			return total, fmt.Errorf("finalize subscriber dump: %w", err)
+		}
 	}
 	finalized = true
 	now := time.Now().UTC()
@@ -335,6 +391,33 @@ func (e *EventSubService) DumpCurrentSubscribers(ctx context.Context, creator Cr
 		return total, err
 	}
 	return total, nil
+}
+
+func writeBufferedDumpIDs(buffered []string, dumpIDs *[]string, add func([]string) error) (bool, error) {
+	if len(buffered) == 0 {
+		return false, nil
+	}
+	var err error
+	var flushed bool
+	*dumpIDs, flushed, err = appendDumpIDs(*dumpIDs, buffered, add)
+	return flushed, err
+}
+
+func subscriberSetDigest(userIDs []string) ([32]byte, int) {
+	if len(userIDs) == 0 {
+		return sha256.Sum256(nil), 0
+	}
+	h := sha256.New()
+	sorted := slices.Clone(userIDs)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	for _, id := range sorted {
+		_, _ = h.Write([]byte(id))
+		_, _ = h.Write([]byte{0})
+	}
+	var out [32]byte
+	h.Sum(out[:0])
+	return out, len(sorted)
 }
 
 func (e *EventSubService) refreshCreatorAccessToken(ctx context.Context, creator Creator) (Creator, error) {
