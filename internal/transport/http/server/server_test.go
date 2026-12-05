@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"imsub/internal/platform/config"
@@ -211,16 +212,22 @@ func TestDedicatedMetricsServerSeparatesPublicAndInternalHandlers(t *testing.T) 
 	if got := pubRec.Header().Get("Location"); got != repoHomepageURL {
 		t.Errorf("public handler GET %s Location = %q, want %q", deps.Config.MetricsPath, got, repoHomepageURL)
 	}
+	if strings.Contains(pubRec.Body.String(), "go_goroutines") {
+		t.Errorf("public handler GET %s unexpectedly exposed metrics payload", deps.Config.MetricsPath)
+	}
 
-	metricsHandler := newMetricsHandler(deps, nil)
+	metricsHandler := newMetricsHandler(deps)
 	metReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, deps.Config.MetricsPath, nil)
 	metRec := httptest.NewRecorder()
 	metricsHandler.ServeHTTP(metRec, metReq)
 	if metRec.Code != http.StatusOK {
 		t.Errorf("metrics handler GET %s status = %d, want %d", deps.Config.MetricsPath, metRec.Code, http.StatusOK)
 	}
-	if metRec.Body.Len() == 0 {
-		t.Errorf("metrics handler GET %s body is empty, want metrics output", deps.Config.MetricsPath)
+	if !strings.Contains(metRec.Body.String(), "go_goroutines") {
+		t.Errorf("metrics handler GET %s body missing expected metrics series", deps.Config.MetricsPath)
+	}
+	if strings.Contains(metRec.Body.String(), `route="GET /metrics"`) {
+		t.Errorf("metrics handler GET %s polluted HTTP request metrics", deps.Config.MetricsPath)
 	}
 
 	healthReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)

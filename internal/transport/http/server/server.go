@@ -97,17 +97,12 @@ func useDedicatedMetricsServer(cfg config.Config, metrics *observability.Metrics
 		cfg.MetricsListenAddr != cfg.ListenAddr
 }
 
-func newMetricsHandler(deps Dependencies, logger *slog.Logger) http.Handler {
-	logger = loggerOrDefault(logger)
-
+func newMetricsHandler(deps Dependencies) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
-	handler := httphandlers.SecurityHeaders(mux)
 	if deps.Metrics != nil {
-		quietRoutes := []string{"GET " + deps.Config.MetricsPath}
-		handler = deps.Metrics.Middleware(logger, quietRoutes, handler)
+		mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
 	}
-	return httphandlers.RequestIDMiddleware(handler)
+	return httphandlers.RequestIDMiddleware(httphandlers.SecurityHeaders(mux))
 }
 
 func withForegroundOperation(operation string, next http.Handler) http.Handler {
@@ -147,7 +142,7 @@ func Run(ctx context.Context, deps Dependencies) error {
 	servers := []*http.Server{mainSrv}
 	names := []string{"http server"}
 	if useDedicatedMetricsServer(deps.Config, deps.Metrics) {
-		metricsSrv := newHTTPServer(deps.Config.MetricsListenAddr, newMetricsHandler(deps, logger))
+		metricsSrv := newHTTPServer(deps.Config.MetricsListenAddr, newMetricsHandler(deps))
 		servers = append(servers, metricsSrv)
 		names = append(names, "metrics http server")
 	}
