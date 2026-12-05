@@ -98,6 +98,20 @@ func CopyTextButton(text, copyText string) telego.InlineKeyboardButton {
 	})
 }
 
+// DisabledButton creates a non-interactive disabled inline button (Bot API 10.x).
+func DisabledButton(text string) telego.InlineKeyboardButton {
+	return tu.InlineKeyboardButton(text).WithDisabled(&telego.DisabledButton{})
+}
+
+// IconDisabledButton creates a disabled inline button with an optional custom emoji icon.
+func IconDisabledButton(text, iconCustomEmojiID string) telego.InlineKeyboardButton {
+	button := DisabledButton(text)
+	if strings.TrimSpace(iconCustomEmojiID) == "" {
+		return button
+	}
+	return button.WithIconCustomEmojiID(iconCustomEmojiID)
+}
+
 // LinkButton creates a link/open/connect action button.
 func LinkButton(text, targetURL string) telego.InlineKeyboardButton {
 	return IconURLButton(text, targetURL, linkButtonEmojiID).WithStyle("primary")

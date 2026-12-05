@@ -65,11 +65,15 @@ func assertRenderedPreview(t *testing.T, scenarioID, lang string, view PreviewVi
 			if strings.TrimSpace(button.Label) == "" {
 				t.Errorf("scenario %q lang %q button %+v has empty label", scenarioID, lang, button)
 			}
-			if strings.TrimSpace(button.Target) == "" {
-				t.Errorf("scenario %q lang %q button %q has empty target", scenarioID, lang, button.Label)
-			}
 			switch button.Kind {
+			case PreviewButtonKindDisabled:
+				if strings.TrimSpace(button.Target) != "" {
+					t.Errorf("scenario %q lang %q disabled button %q has non-empty target %q, want empty", scenarioID, lang, button.Label, button.Target)
+				}
 			case "callback":
+				if strings.TrimSpace(button.Target) == "" {
+					t.Errorf("scenario %q lang %q button %q has empty target", scenarioID, lang, button.Label)
+				}
 				if len(button.Target) > telegramCallbackDataLimit {
 					t.Errorf("scenario %q lang %q button %q callback data %q is %d bytes, exceeds Telegram limit %d", scenarioID, lang, button.Label, button.Target, len(button.Target), telegramCallbackDataLimit)
 				}

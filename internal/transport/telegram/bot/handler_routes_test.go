@@ -973,6 +973,14 @@ func TestRegisterTelegramHandlersRegisterGroupBlocksWhenBotLacksRequiredPermissi
 	})
 
 	h.caller.assertExactMethods(t, "getChatMember", "getMe", "getChatMember", "sendMessage")
+	var body map[string]any
+	if err := json.Unmarshal(h.caller.lastSendMessageBody(), &body); err != nil {
+		t.Fatalf("json.Unmarshal(sendMessage body) error = %v", err)
+	}
+	eph, ok := body["ephemeral_message_parameters"].(map[string]any)
+	if !ok || eph["receiver_user_id"] != float64(77) {
+		t.Fatalf("sendMessage ephemeral_message_parameters = %#v, want receiver_user_id=77", body["ephemeral_message_parameters"])
+	}
 }
 
 func TestRegisterTelegramHandlersRegisterGroupRepliesInSameForumTopic(t *testing.T) {

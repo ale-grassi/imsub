@@ -34,6 +34,7 @@ type MessageOptions struct {
 	EnablePreview      bool
 	MessageThreadID    int
 	ReplyToMessageID   int
+	EphemeralUserID    int64
 }
 
 // Client wraps Telegram send/edit/delete/callback operations with limiter and
@@ -130,6 +131,10 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 				WithMessageID(opts.ReplyToMessageID).
 				WithAllowSendingWithoutReply())
 		}
+		if opts.EphemeralUserID > 0 {
+			params.WithEphemeralMessageParameters((&telego.EphemeralMessageParameters{}).
+				WithReceiverUserID(int(opts.EphemeralUserID)))
+		}
 	}
 	if c.limiter != nil {
 		if err := c.limiter.Wait(ctx, chatID); err != nil {
@@ -138,6 +143,17 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 		}
 	}
 	msg, err := c.bot.SendMessage(ctx, params)
+	if err != nil && params.EphemeralMessageParameters != nil && normalizeTelegramAPIErrorReason(err) == "bad_request" {
+		c.logger.Debug("Ephemeral send rejected; retrying as standard message", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
+		params.EphemeralMessageParameters = nil
+		if c.limiter != nil {
+			if waitErr := c.limiter.Wait(ctx, chatID); waitErr != nil {
+				c.logger.Warn("Send message fallback rate limit wait failed", "chat_id", chatID, "error", waitErr)
+				return 0
+			}
+		}
+		msg, err = c.bot.SendMessage(ctx, params)
+	}
 	if err != nil {
 		if !telegram.IsForbidden(err) {
 			c.logger.Warn("Send message failed", "chat_id", chatID, "error", err)
@@ -148,7 +164,10 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	if msg == nil {
 		return 0
 	}
-	return msg.MessageID
+	if msg.MessageID != 0 {
+		return msg.MessageID
+	}
+	return msg.EphemeralMessageID
 }
 
 // Edit edits a Telegram message in place and returns the edited message ID, or 0 on failure.

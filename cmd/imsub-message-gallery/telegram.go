@@ -120,6 +120,8 @@ func buildTelegramPreviewMarkup(scenarioID string, card galleryCard) *telego.Inl
 func buildTelegramPreviewButton(scenarioID, language string, rowIdx, colIdx int, item bot.PreviewButton) telego.InlineKeyboardButton {
 	var button telego.InlineKeyboardButton
 	switch item.Kind {
+	case bot.PreviewButtonKindDisabled:
+		button = tu.InlineKeyboardButton(item.Label).WithDisabled(&telego.DisabledButton{})
 	case "url":
 		button = tu.InlineKeyboardButton(item.Label).WithURL(item.Target)
 	case "copy":

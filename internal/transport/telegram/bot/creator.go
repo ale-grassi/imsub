@@ -1100,6 +1100,15 @@ func creatorStatusRequirements(lang string, status core.Status, groups []core.Ma
 	return items
 }
 
+func markSelectedActionItem(item ui.ActionItem, selected bool) ui.ActionItem {
+	if !selected {
+		return item
+	}
+	item.Disabled = true
+	item.Style = ui.StyleSuccess
+	return item
+}
+
 func buildCreatorGracePickerView(lang string, creator core.Creator) sharedView {
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
@@ -1112,10 +1121,10 @@ func buildCreatorGracePickerView(lang string, creator core.Creator) sharedView {
 			ValueHTML: ui.EscapeHTML(formatCreatorGraceValue(lang, creator.SubscriptionEndGrace)),
 		}}},
 		Actions: []ui.ActionGroup{
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriodOff), creatorGraceExecuteCallback(core.SubscriptionEndGraceOff))}},
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod24h), creatorGraceExecuteCallback(core.SubscriptionEndGrace24h))}},
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod48h), creatorGraceExecuteCallback(core.SubscriptionEndGrace48h))}},
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod72h), creatorGraceExecuteCallback(core.SubscriptionEndGrace72h))}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriodOff), creatorGraceExecuteCallback(core.SubscriptionEndGraceOff)), creator.SubscriptionEndGrace == core.SubscriptionEndGraceOff)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod24h), creatorGraceExecuteCallback(core.SubscriptionEndGrace24h)), creator.SubscriptionEndGrace == core.SubscriptionEndGrace24h)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod48h), creatorGraceExecuteCallback(core.SubscriptionEndGrace48h)), creator.SubscriptionEndGrace == core.SubscriptionEndGrace48h)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod72h), creatorGraceExecuteCallback(core.SubscriptionEndGrace72h)), creator.SubscriptionEndGrace == core.SubscriptionEndGrace72h)}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorMenuCallback()}},
 	}))
@@ -1208,6 +1217,7 @@ func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup
 
 func buildCreatorGroupLanguagePickerView(lang string, group core.ManagedGroup) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
+	currentLang := i18n.NormalizeLanguage(group.Language)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
 			Emoji:    "🌐",
@@ -1219,8 +1229,8 @@ func buildCreatorGroupLanguagePickerView(lang string, group core.ManagedGroup) s
 			{Label: i18n.Translate(lang, labelCurrentLanguage) + ":", ValueHTML: ui.EscapeHTML(formatGroupLanguageValue(lang, group.Language))},
 		}},
 		Actions: []ui.ActionGroup{
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnLanguageEnglish), creatorGroupLanguageExecuteCallback(group.ChatID, "en"))}},
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnLanguageItalian), creatorGroupLanguageExecuteCallback(group.ChatID, "it"))}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnLanguageEnglish), creatorGroupLanguageExecuteCallback(group.ChatID, "en")), currentLang == "en")}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnLanguageItalian), creatorGroupLanguageExecuteCallback(group.ChatID, "it")), currentLang == "it")}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorGroupPickCallback(group.ChatID)}},
 	}))
@@ -1239,10 +1249,10 @@ func buildCreatorGroupPolicyPickerView(lang string, group core.ManagedGroup) sha
 			{Label: i18n.Translate(lang, labelCurrentPolicy) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupPolicyValue(lang, group.Policy))},
 		}},
 		Actions: []ui.ActionGroup{
-			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserve), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyObserve), "5253959125838090076")}},
-			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserveWarn), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyObserveWarn), "5253959125838090076")}},
-			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyKick), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyKick), "5258318620722733379")}},
-			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyGrace), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyGraceWeek), "5258123337149717894")}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserve), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyObserve), "5253959125838090076"), group.Policy == core.GroupPolicyObserve)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserveWarn), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyObserveWarn), "5253959125838090076"), group.Policy == core.GroupPolicyObserveWarn)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyKick), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyKick), "5258318620722733379"), group.Policy == core.GroupPolicyKick)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyGrace), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyGraceWeek), "5258123337149717894"), group.Policy == core.GroupPolicyGraceWeek)}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorGroupPickCallback(group.ChatID)}},
 	}))

@@ -102,6 +102,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		c.log().Warn("Get chat member rate limit wait failed", "error", waitErr)
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
+		view.opts.EphemeralUserID = msg.From.ID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -128,6 +129,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		setTelegramCommandResponseResult(ctx, "not_admin")
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
+		view.opts.EphemeralUserID = msg.From.ID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -147,6 +149,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		setTelegramCommandResponseResult(ctx, "not_creator")
 		view := buildGroupReplyView(lang, msgGroupNotCreator, msg.MessageID)
 		view.opts.MessageThreadID = threadID
+		view.opts.EphemeralUserID = msg.From.ID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -154,6 +157,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		setTelegramCommandResponseResult(ctx, "capability_warning")
 		view := buildGroupPermissionsBlockedView(lang, msg.MessageID)
 		view.opts.MessageThreadID = threadID
+		view.opts.EphemeralUserID = msg.From.ID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -350,6 +354,7 @@ func (c *Bot) onUnregisterCommand(ctx *tghandler.Context, msg telego.Message) er
 		return nil
 	}
 	if !ok || group.CreatorID != creator.ID {
+		view.opts.EphemeralUserID = msg.From.ID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}

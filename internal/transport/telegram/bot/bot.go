@@ -433,10 +433,10 @@ func (c *Bot) RegisterTelegramHandlers() {
 	c.tgHandler.HandleChatJoinRequest(func(ctx *tghandler.Context, req telego.ChatJoinRequest) error {
 		return c.onChatJoinRequest(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_join_request")), req)
 	})
-	c.tgHandler.HandleChatMemberUpdated(func(ctx *tghandler.Context, update telego.ChatMemberUpdated) error {
+	c.tgHandler.HandleChatMember(func(ctx *tghandler.Context, update telego.ChatMemberUpdated) error {
 		return c.onChatMemberUpdated(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_chat_member_update")), update)
 	})
-	c.tgHandler.HandleMyChatMemberUpdated(func(ctx *tghandler.Context, update telego.ChatMemberUpdated) error {
+	c.tgHandler.HandleMyChatMember(func(ctx *tghandler.Context, update telego.ChatMemberUpdated) error {
 		return c.onMyChatMemberUpdated(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_my_chat_member_update")), update)
 	})
 	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
