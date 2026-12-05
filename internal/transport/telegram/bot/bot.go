@@ -519,7 +519,7 @@ func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution
 
 func (c *Bot) onInfoCommand(ctx *tghandler.Context, msg telego.Message) error {
 	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
-	view := buildInfoView(lang)
+	view := buildInfoView(lang, c.cfg.PrivacyPolicyURL)
 	c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 	return nil
 }
@@ -535,7 +535,7 @@ func (c *Bot) onUnknownMessage(ctx *tghandler.Context, message telego.Message) e
 			key = msgCmdHelp
 		}
 	}
-	view := buildMainMenuTextView(lang, key)
+	view := buildHelpView(lang, key, c.cfg.PrivacyPolicyURL)
 	c.sendMsg(ctx, message.Chat.ID, view.text, &view.opts)
 	return nil
 }

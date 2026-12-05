@@ -17,8 +17,11 @@ const DefaultS3Region = "auto"
 var ErrMissingEnv = errors.New("missing env vars")
 
 var (
-	errInvalidBackupInterval     = errors.New("IMSUB_BACKUP_INTERVAL must be > 0")
-	errInvalidFullBackupInterval = errors.New("IMSUB_FULL_BACKUP_INTERVAL must be > 0")
+	errInvalidBackupInterval       = errors.New("IMSUB_BACKUP_INTERVAL must be > 0")
+	errInvalidFullBackupInterval   = errors.New("IMSUB_FULL_BACKUP_INTERVAL must be > 0")
+	errInvalidOperatorAlertChatID  = errors.New("IMSUB_OPERATOR_ALERT_CHAT_ID must be a non-zero integer")
+	errInvalidOperatorAlertThread  = errors.New("IMSUB_OPERATOR_ALERT_THREAD_ID must be > 0")
+	errOperatorAlertThreadRequires = errors.New("IMSUB_OPERATOR_ALERT_THREAD_ID requires IMSUB_OPERATOR_ALERT_CHAT_ID")
 )
 
 // Config holds runtime configuration sourced from environment variables.
@@ -52,6 +55,13 @@ type Config struct {
 	PrivacyReceiptTTL      time.Duration
 	UntrackedRetention     time.Duration
 	GodTelegramUserIDs     []int64
+	OperatorAlertChatID    int64
+	OperatorAlertThreadID  int
+}
+
+// OperatorAlertsEnabled reports whether the Telegram operator alert channel is configured.
+func (c Config) OperatorAlertsEnabled() bool {
+	return c.OperatorAlertChatID != 0
 }
 
 // MTProtoEnabled reports whether MTProto bootstrap support is fully configured.
@@ -93,6 +103,30 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("parse IMSUB_GOD_TELEGRAM_USER_IDS: %w", err)
 	}
 	cfg.GodTelegramUserIDs = godIDs
+
+	if rawChatID := strings.TrimSpace(os.Getenv("IMSUB_OPERATOR_ALERT_CHAT_ID")); rawChatID != "" {
+		chatID, err := strconv.ParseInt(rawChatID, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse IMSUB_OPERATOR_ALERT_CHAT_ID: %w", err)
+		}
+		if chatID == 0 {
+			return Config{}, errInvalidOperatorAlertChatID
+		}
+		cfg.OperatorAlertChatID = chatID
+	}
+	if rawThreadID := strings.TrimSpace(os.Getenv("IMSUB_OPERATOR_ALERT_THREAD_ID")); rawThreadID != "" {
+		threadID, err := strconv.Atoi(rawThreadID)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse IMSUB_OPERATOR_ALERT_THREAD_ID: %w", err)
+		}
+		if threadID <= 0 {
+			return Config{}, errInvalidOperatorAlertThread
+		}
+		if cfg.OperatorAlertChatID == 0 {
+			return Config{}, errOperatorAlertThreadRequires
+		}
+		cfg.OperatorAlertThreadID = threadID
+	}
 
 	backupIntervalRaw := strings.TrimSpace(os.Getenv("IMSUB_BACKUP_INTERVAL"))
 	fullBackupIntervalRaw := strings.TrimSpace(os.Getenv("IMSUB_FULL_BACKUP_INTERVAL"))

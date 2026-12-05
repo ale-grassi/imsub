@@ -149,6 +149,8 @@ All configuration is done through environment variables. See `.env.example` for 
 | `IMSUB_METRICS_ENABLED` | `true` | Enable Prometheus metrics endpoint |
 | `IMSUB_METRICS_PATH` | `/metrics` | Path for the metrics endpoint |
 | `IMSUB_METRICS_LISTEN_ADDR` | — | Optional dedicated listen address for `/metrics` (e.g. `:9091`) to keep metrics off the public HTTP listener |
+| `IMSUB_OPERATOR_ALERT_CHAT_ID` | — | Optional Telegram chat/channel ID (e.g. `-1001234567890`) to receive throttled high-signal operational alerts (failed jobs, EventSub revocations/errors, reconnect-required transitions, failed kicks) |
+| `IMSUB_OPERATOR_ALERT_THREAD_ID` | — | Optional Telegram forum topic thread ID within `IMSUB_OPERATOR_ALERT_CHAT_ID` |
 | `IMSUB_S3_ENDPOINT` | — | S3-compatible endpoint for periodic Redis backups, such as `fly.storage.tigris.dev` |
 | `IMSUB_S3_BUCKET` | — | Dedicated Tigris/S3 bucket used only for backup objects |
 | `IMSUB_S3_ACCESS_KEY_ID` | — | Access key for the backup bucket |
@@ -582,7 +584,6 @@ Planned improvements and open design questions, roughly ordered by impact.
 
 ### Operational visibility
 
-- **Telegram operator log channel**: forward high-signal service events to one Telegram channel owned by the operator, such as EventSub failures, OAuth errors, reconciliation warnings, failed kicks, and automatic unregisters. This is for bot/service monitoring, not creator-facing audit logs.
 - **Creator moderation log channel**: let each creator optionally bind one Telegram channel where ImSub posts member-access actions for that creator's groups, such as approved joins, declined joins, kicks, grace-expiry removals, and ban-sync removals, with the affected user and reason.
 - **Dashboard refinement**: keep expanding Grafana panels and alerting around product health, Telegram API errors, reconciliation drift, and creator reconnect state so operator action is obvious without reading logs.
 

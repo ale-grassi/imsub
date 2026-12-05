@@ -307,6 +307,55 @@ func TestLoadParsesMetricsListenAddr(t *testing.T) {
 	}
 }
 
+func TestLoadParsesOperatorAlertChannel(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("IMSUB_OPERATOR_ALERT_CHAT_ID", " -1001234567890 ")
+	t.Setenv("IMSUB_OPERATOR_ALERT_THREAD_ID", "42")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v, want nil", err)
+	}
+	if !cfg.OperatorAlertsEnabled() {
+		t.Fatal("OperatorAlertsEnabled() = false, want true")
+	}
+	if cfg.OperatorAlertChatID != -1001234567890 || cfg.OperatorAlertThreadID != 42 {
+		t.Fatalf("operator alert config = (%d, %d), want (-1001234567890, 42)", cfg.OperatorAlertChatID, cfg.OperatorAlertThreadID)
+	}
+}
+
+func TestLoadRejectsInvalidOperatorAlertConfig(t *testing.T) {
+	t.Run("non_numeric_chat_id", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("IMSUB_OPERATOR_ALERT_CHAT_ID", "not-an-id")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() error = nil, want error")
+		}
+	})
+	t.Run("zero_chat_id", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("IMSUB_OPERATOR_ALERT_CHAT_ID", "0")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() error = nil, want error")
+		}
+	})
+	t.Run("thread_without_chat_id", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("IMSUB_OPERATOR_ALERT_THREAD_ID", "12")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() error = nil, want error")
+		}
+	})
+	t.Run("non_positive_thread_id", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("IMSUB_OPERATOR_ALERT_CHAT_ID", "-1001")
+		t.Setenv("IMSUB_OPERATOR_ALERT_THREAD_ID", "0")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() error = nil, want error")
+		}
+	})
+}
+
 func TestEnvParsers(t *testing.T) {
 	t.Parallel()
 
