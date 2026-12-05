@@ -44,9 +44,11 @@ const (
 	// and transient 5xx responses. Every Helix call in this package tolerates
 	// a duplicate send (create treats 409 as success, delete treats 404 as
 	// success, the rest are reads).
-	helixMaxAttempts    = 3
-	helixRetryBaseDelay = time.Second
-	helixRetryMaxDelay  = 30 * time.Second
+	helixMaxAttempts       = 3
+	helixRetryBaseDelay    = time.Second
+	helixRetryMaxDelay     = 30 * time.Second
+	fetchUserMaxAttempts   = 2
+	fetchUserRetryMaxDelay = 2 * time.Second
 )
 
 var _ core.TwitchAPI = (*Client)(nil)
@@ -102,6 +104,10 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // responses. The final response is returned unretried for the caller's normal
 // status handling.
 func (c *Client) doHelixRequest(ctx context.Context, build func() (*http.Request, error)) (*http.Response, error) {
+	return c.doHelixRequestWithBudget(ctx, helixMaxAttempts, helixRetryMaxDelay, build)
+}
+
+func (c *Client) doHelixRequestWithBudget(ctx context.Context, maxAttempts int, maxDelay time.Duration, build func() (*http.Request, error)) (*http.Response, error) {
 	for attempt := 1; ; attempt++ {
 		req, err := build()
 		if err != nil {
@@ -111,10 +117,10 @@ func (c *Client) doHelixRequest(ctx context.Context, build func() (*http.Request
 		if err != nil {
 			return nil, fmt.Errorf("do helix request: %w", err)
 		}
-		if attempt >= helixMaxAttempts || !isRetryableHelixStatus(resp.StatusCode) {
+		if attempt >= maxAttempts || !isRetryableHelixStatus(resp.StatusCode) {
 			return resp, nil
 		}
-		delay := helixRetryDelay(resp.Header, c.now(), attempt)
+		delay := min(helixRetryDelay(resp.Header, c.now(), attempt), maxDelay)
 		_ = resp.Body.Close()
 		if c.observer != nil {
 			reason := "server_error"
@@ -374,9 +380,11 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (core.To
 	return tr, nil
 }
 
-// FetchUser implements the core.TwitchAPI interface.
+// FetchUser implements the core.TwitchAPI interface. Uses a tighter retry
+// budget than background Helix calls so OAuth callbacks stay well inside the
+// HTTP server's WriteTimeout.
 func (c *Client) FetchUser(ctx context.Context, userToken string) (id, login, displayName string, err error) {
-	resp, err := c.doHelixRequest(ctx, func() (*http.Request, error) {
+	resp, err := c.doHelixRequestWithBudget(ctx, fetchUserMaxAttempts, fetchUserRetryMaxDelay, func() (*http.Request, error) {
 		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.twitch.tv/helix/users", nil)
 		if reqErr != nil {
 			return nil, fmt.Errorf("create users request: %w", reqErr)

@@ -4,11 +4,13 @@ import (
 	"context"
 	crand "crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -461,68 +463,87 @@ func newTelegramAPICaller() telegoapi.Caller {
 }
 
 func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratelimit.RateLimiter, recorder *startup.Recorder) error {
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		return recorder.Phase("telegram_set_commands", func() error {
-			if err := tgLimiter.Wait(gctx, 0); err != nil {
-				return fmt.Errorf("limiter wait for bot commands: %w", err)
-			}
-			if err := bot.SetMyCommands(gctx, &telego.SetMyCommandsParams{
-				Commands: []telego.BotCommand{
-					{Command: "start", Description: "Open user dashboard"},
-					{Command: "creator", Description: "Register creator account"},
-					{Command: "linkgroup", Description: "Link this group to creator"},
-					{Command: "unlinkgroup", Description: "Unlink this group from creator"},
-					{Command: "reset", Description: "Clear your linked data"},
-					{Command: "info", Description: "About this bot"},
-				},
-			}); err != nil {
-				return fmt.Errorf("set my commands: %w", err)
-			}
-			return nil
+	steps := []struct {
+		phase string
+		run   func(context.Context) error
+	}{
+		{
+			phase: "telegram_set_commands",
+			run: func(stepCtx context.Context) error {
+				if err := tgLimiter.Wait(stepCtx, 0); err != nil {
+					return fmt.Errorf("limiter wait for bot commands: %w", err)
+				}
+				if err := bot.SetMyCommands(stepCtx, &telego.SetMyCommandsParams{
+					Commands: []telego.BotCommand{
+						{Command: "start", Description: "Open user dashboard"},
+						{Command: "creator", Description: "Register creator account"},
+						{Command: "linkgroup", Description: "Link this group to creator"},
+						{Command: "unlinkgroup", Description: "Unlink this group from creator"},
+						{Command: "reset", Description: "Clear your linked data"},
+						{Command: "info", Description: "About this bot"},
+					},
+				}); err != nil {
+					return fmt.Errorf("set my commands: %w", err)
+				}
+				return nil
+			},
+		},
+		{
+			phase: "telegram_set_short_description",
+			run: func(stepCtx context.Context) error {
+				if err := tgLimiter.Wait(stepCtx, 0); err != nil {
+					return fmt.Errorf("limiter wait for bot short description: %w", err)
+				}
+				if err := bot.SetMyShortDescription(stepCtx, &telego.SetMyShortDescriptionParams{
+					ShortDescription: "Subscribers-only Telegram groups, powered by Twitch.",
+				}); err != nil {
+					return fmt.Errorf("set my short description: %w", err)
+				}
+				return nil
+			},
+		},
+		{
+			phase: "telegram_set_description",
+			run: func(stepCtx context.Context) error {
+				if err := tgLimiter.Wait(stepCtx, 0); err != nil {
+					return fmt.Errorf("limiter wait for bot description: %w", err)
+				}
+				if err := bot.SetMyDescription(stepCtx, &telego.SetMyDescriptionParams{
+					Description: "ImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\nHow it works\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\nCommands\n/start — connect Twitch and see available groups\n/creator — set up a creator account\n/reset — delete your linked data\n/info — about this bot\n\nProject: github.com/ale-grassi/imsub\nLicense: MIT",
+				}); err != nil {
+					return fmt.Errorf("set my description: %w", err)
+				}
+				return nil
+			},
+		},
+		{
+			phase: "telegram_set_settings",
+			run: func(stepCtx context.Context) error {
+				if err := tgLimiter.Wait(stepCtx, 0); err != nil {
+					return fmt.Errorf("limiter wait for bot settings: %w", err)
+				}
+				if err := bot.SetMySettings(stepCtx, (&telego.SetMySettingsParams{}).
+					WithCanJoinGroups(true).
+					WithCanReadAllGroupMessages(false).
+					WithSupportsInlineQueries(false)); err != nil {
+					return fmt.Errorf("set my settings: %w", err)
+				}
+				return nil
+			},
+		},
+	}
+
+	errs := make([]error, len(steps))
+	var wg sync.WaitGroup
+	for i, step := range steps {
+		wg.Go(func() {
+			errs[i] = recorder.Phase(step.phase, func() error {
+				return step.run(ctx)
+			})
 		})
-	})
-	g.Go(func() error {
-		return recorder.Phase("telegram_set_short_description", func() error {
-			if err := tgLimiter.Wait(gctx, 0); err != nil {
-				return fmt.Errorf("limiter wait for bot short description: %w", err)
-			}
-			if err := bot.SetMyShortDescription(gctx, &telego.SetMyShortDescriptionParams{
-				ShortDescription: "Subscribers-only Telegram groups, powered by Twitch.",
-			}); err != nil {
-				return fmt.Errorf("set my short description: %w", err)
-			}
-			return nil
-		})
-	})
-	g.Go(func() error {
-		return recorder.Phase("telegram_set_description", func() error {
-			if err := tgLimiter.Wait(gctx, 0); err != nil {
-				return fmt.Errorf("limiter wait for bot description: %w", err)
-			}
-			if err := bot.SetMyDescription(gctx, &telego.SetMyDescriptionParams{
-				Description: "ImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\nHow it works\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\nCommands\n/start — connect Twitch and see available groups\n/creator — set up a creator account\n/reset — delete your linked data\n/info — about this bot\n\nProject: github.com/ale-grassi/imsub\nLicense: MIT",
-			}); err != nil {
-				return fmt.Errorf("set my description: %w", err)
-			}
-			return nil
-		})
-	})
-	g.Go(func() error {
-		return recorder.Phase("telegram_set_settings", func() error {
-			if err := tgLimiter.Wait(gctx, 0); err != nil {
-				return fmt.Errorf("limiter wait for bot settings: %w", err)
-			}
-			if err := bot.SetMySettings(gctx, (&telego.SetMySettingsParams{}).
-				WithCanJoinGroups(true).
-				WithCanReadAllGroupMessages(false).
-				WithSupportsInlineQueries(false)); err != nil {
-				return fmt.Errorf("set my settings: %w", err)
-			}
-			return nil
-		})
-	})
-	if err := g.Wait(); err != nil {
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("configure bot commands: %w", err)
 	}
 	return nil

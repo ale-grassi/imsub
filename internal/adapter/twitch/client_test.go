@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -583,15 +584,23 @@ func TestFetchUserRetriesOnTransient5xx(t *testing.T) {
 	t.Parallel()
 
 	var calls atomic.Int32
+	var slept time.Duration
+	now := time.Unix(1_700_000_000, 0)
 	client := NewClient(testConfig(), &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if calls.Add(1) == 1 {
-				return response(http.StatusServiceUnavailable, "upstream hiccup"), nil
+				resp := response(http.StatusTooManyRequests, "rate limited")
+				resp.Header.Set("Ratelimit-Reset", strconv.FormatInt(now.Add(20*time.Second).Unix(), 10))
+				return resp, nil
 			}
 			return response(http.StatusOK, `{"data":[{"id":"u1","login":"alice","display_name":"Alice"}]}`), nil
 		}),
 	})
-	client.sleep = func(context.Context, time.Duration) error { return nil }
+	client.now = func() time.Time { return now }
+	client.sleep = func(_ context.Context, d time.Duration) error {
+		slept = d
+		return nil
+	}
 
 	id, login, display, err := client.FetchUser(t.Context(), "user-tok")
 	if err != nil {
@@ -599,6 +608,9 @@ func TestFetchUserRetriesOnTransient5xx(t *testing.T) {
 	}
 	if id != "u1" || login != "alice" || display != "Alice" || calls.Load() != 2 {
 		t.Fatalf("FetchUser() = (%q, %q, %q) calls=%d, want (u1, alice, Alice) calls=2", id, login, display, calls.Load())
+	}
+	if slept != fetchUserRetryMaxDelay {
+		t.Fatalf("FetchUser retry delay = %s, want capped %s", slept, fetchUserRetryMaxDelay)
 	}
 }
 

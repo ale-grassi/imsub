@@ -244,7 +244,9 @@ func (c *Controller) EventSubWebhook(w http.ResponseWriter, r *http.Request) {
 			}
 			result = eventStatusNotificationUnban
 		case core.EventTypeUserAuthorizationRevoke:
-			if c.userAuthRevoke != nil && (env.Event.ClientID == "" || c.cfg.TwitchClientID == "" || env.Event.ClientID == c.cfg.TwitchClientID) {
+			if c.cfg.TwitchClientID != "" && env.Event.ClientID != c.cfg.TwitchClientID {
+				logger.Debug("eventsub user.authorization.revoke ignored for mismatched client_id", "event_client_id", env.Event.ClientID)
+			} else if c.userAuthRevoke != nil {
 				if err := c.userAuthRevoke(ctx, env.Event.UserID); err != nil {
 					result = eventStatusNotificationAuthRevokeFailed
 					WriteHTTPError(w, BadGatewayError("processing failed", err))
