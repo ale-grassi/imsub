@@ -543,3 +543,19 @@ func TestEmitProjectsEfficiencyEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsExportsGoAndProcessCollectors(t *testing.T) {
+	t.Parallel()
+
+	m := New()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, req)
+
+	body := rec.Body.String()
+	for _, needle := range []string{"go_goroutines", "go_memstats_alloc_bytes", "process_start_time_seconds"} {
+		if !strings.Contains(body, needle) {
+			t.Errorf("metrics output missing runtime series %q", needle)
+		}
+	}
+}

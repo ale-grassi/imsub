@@ -141,6 +141,9 @@ func TestLoadDefaultsAndNormalization(t *testing.T) {
 	if cfg.MetricsPath != "/metrics" {
 		t.Errorf("Load().MetricsPath = %q, want %q", cfg.MetricsPath, "/metrics")
 	}
+	if cfg.MetricsListenAddr != "" {
+		t.Errorf("Load().MetricsListenAddr = %q, want empty", cfg.MetricsListenAddr)
+	}
 	if !cfg.MetricsEnabled {
 		t.Errorf("Load().MetricsEnabled = %v, want %v", cfg.MetricsEnabled, true)
 	}
@@ -288,6 +291,19 @@ func TestLoadBackupDefaultsAloneDoNotEnableValidation(t *testing.T) {
 	}
 	if cfg.FullBackupInterval != 168*time.Hour {
 		t.Fatalf("Load().FullBackupInterval = %s, want %s", cfg.FullBackupInterval, 168*time.Hour)
+	}
+}
+
+func TestLoadParsesMetricsListenAddr(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("IMSUB_METRICS_LISTEN_ADDR", " :9091 ")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v, want nil", err)
+	}
+	if cfg.MetricsListenAddr != ":9091" {
+		t.Fatalf("Load().MetricsListenAddr = %q, want %q", cfg.MetricsListenAddr, ":9091")
 	}
 }
 

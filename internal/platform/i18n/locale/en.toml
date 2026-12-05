@@ -97,12 +97,6 @@ other = "Viewer data"
 [btn_export_data]
 other = "Export my data"
 
-[btn_consent_agree]
-other = "I agree"
-
-[btn_privacy_policy]
-other = "Privacy policy"
-
 [btn_subscribe]
 other = "Subscribe on Twitch"
 
@@ -167,10 +161,6 @@ other = "Twitch connection: <b>Reconnect required</b>"
 [creator_groups_none]
 description = "Requirement/detail text indicating the creator has no managed groups"
 other = "No groups linked yet."
-
-[creator_last_sync_at]
-description = "Requirement/detail row showing the last creator sync timestamp"
-other = "• Last sync: %s"
 
 [creator_last_sync_disabled]
 description = "Requirement/detail row shown when creator sync status is unavailable or disabled"
@@ -450,48 +440,7 @@ other = "✅ <b>Member tag sync disabled</b>\n\nImSub is clearing the tags it pr
 description = "Footer copy explaining where subscribers can find the bot entry links"
 other = "Subscribers can now use the bot to connect to your group through <b>%s</b> or <b>%s</b>."
 
-# Legacy creator templates kept for compatibility / migration
-[creator_manage_groups_html]
-description = "Creator flow text for manage groups html."
-other = "🗂️ <b>Manage groups</b>\n\nSelect a group to review its settings, change how unverified members are handled, or unlink it."
-
-[creator_group_settings_html]
-description = "Creator flow text for group settings html."
-other = "⚙️ <b>Group settings</b>\n\n<b>Group:</b> %s\n<b>Current policy:</b> %s\n<b>Current language:</b> %s\n<b>Member tags:</b> %s"
-
-[creator_group_policy_picker_html]
-description = "Creator flow text for group policy picker html."
-other = "🛡️ <b>Change group policy</b>\n\nChoose what should happen when the bot sees an unverified member in this group.\n\n<b>Group:</b> %s\n<b>Current policy:</b> %s"
-
-[creator_group_policy_confirm_html]
-description = "Creator flow text for group policy confirm html."
-other = "⚠️ <b>Change group policy?</b>\n\n<b>Group:</b> %s\n<b>Current policy:</b> %s\n<b>New policy:</b> %s"
-
-[creator_group_language_picker_html]
-description = "Creator flow text for group language picker html."
-other = "🌐 <b>Change group language</b>\n\nChoose the language for bot messages sent in this group.\n\n<b>Group:</b> %s\n<b>Current language:</b> %s"
-
-[creator_group_member_tags_confirm_html]
-description = "Creator flow text for group member tags confirm html."
-other = "🏷️ <b>Member tag sync</b>\n\n<b>Group:</b> %s\n<b>Current setting:</b> %s\n\nImSub will overwrite existing member tags in this group, set tracked members to their Twitch usernames, and mark untracked members as <code>Untracked</code>. If you disable this later, ImSub will clear only the tags it previously wrote."
-
-[creator_registered_html]
-description = "Legacy full-screen creator status message used when creator setup is complete; includes account, requirements/details summary, managed groups, and footer guidance"
-other = "✅ <b>Setup completed</b>\n🎙️ <b>Account:</b> %s\n\n%s\n\n<b>Managed groups</b>\n%s\n\n<i>Use the buttons below to manage your groups or change access settings.</i>"
-
-[creator_registered_no_group_html]
-description = "Legacy full-screen creator status message used when creator auth is connected but no Telegram group has been linked yet"
-other = "⚠️ <b>Creator setup not completed</b>\n🎙️ <b>Account:</b> %s\n\n%s\n\n➡️ <b>Step 2 of 4</b>\nAdd the bot to the group you want to protect."
-
-[creator_unregister_confirm_html]
-description = "Legacy full-screen confirmation prompt before unlinking a managed Telegram group from the creator account"
-other = "⚠️ <b>Unlink this group?</b>\n\nChoose what to do with current group members.\n\n<b>Group:</b> %s"
-
-[creator_grace_picker_html]
-description = "Legacy full-screen grace-period picker message explaining how long expired subscribers keep group access"
-other = "⏳ <b>Subscription grace period</b>\n\nChoose how long viewers can keep access to your subscribers-only groups after their Twitch subscription expires.\n\n<b>Current setting:</b> %s\n\n<i>During grace, users cannot get new invite links, but they stay in the group until the selected time expires.</i>"
-
-# Subscription grace reminders, shared errors, consent, and export
+# Subscription grace reminders, shared errors, and export
 [sub_grace_start]
 description = "Direct message sent to a viewer when a subscription expires but the creator has a grace period configured; includes creator name and remaining grace hours"
 other = "⚠️ <b>Subscription expired</b>\n\nYour subscription to <b>%s</b> has expired.\n\nRenew within <b>%d hours</b> to keep access to this creator's subscribers-only Telegram group(s)."
@@ -511,14 +460,6 @@ other = "👑 <b>Global access enabled</b>\n\nYou can join every managed group w
 
 [err_reset]
 other = "‼️⚠️ Something went wrong while updating your reset request. Use the buttons below to try again."
-
-[consent_prompt_html]
-description = "Consent screen shown before storing personal data; lists data categories and why consent is required"
-other = "🔐 <b>Consent required</b>\n\nBefore ImSub stores your personal data, you need to agree to the privacy notice.\n\n<b>Data collected</b>\n• Telegram user ID\n• Linked Twitch account details\n• Group membership state used to grant or revoke access\n• Creator OAuth data when you set up creator features\n\n<b>Why</b>\nTo connect your Twitch account, manage subscribers-only access, and process account deletion/export requests.\n\nTap <b>I agree</b> to continue."
-
-[consent_saved_html]
-description = "Short success message shown after the user accepts the privacy consent prompt"
-other = "✅ <b>Consent saved</b>\n\nYou can continue with the connection flow now."
 
 [export_sent_html]
 description = "Confirmation message shown after a personal-data export file has been sent to the user in chat"

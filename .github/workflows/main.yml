@@ -52,7 +52,7 @@ jobs:
       - uses: superfly/flyctl-actions/setup-flyctl@master
         if: needs.changes.outputs.fly == 'true'
         with:
-          version: v0.4.19
+          version: v0.4.123
 
       - name: Validate Fly config
         if: needs.changes.outputs.fly == 'true'
@@ -245,7 +245,7 @@ jobs:
 
       - uses: superfly/flyctl-actions/setup-flyctl@master
         with:
-          version: v0.4.19
+          version: v0.4.123
 
       - name: Deploy to Fly.io
         run: flyctl deploy

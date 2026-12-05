@@ -191,3 +191,42 @@ func TestNewHandlerMetricsRoute(t *testing.T) {
 		t.Errorf("newHandler(...).ServeHTTP(GET %s).BodyLen = %d, want > 0", deps.Config.MetricsPath, rec.Body.Len())
 	}
 }
+
+func TestDedicatedMetricsServerSeparatesPublicAndInternalHandlers(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(fakeHealthStore{})
+	deps.Config.ListenAddr = ":8080"
+	deps.Config.MetricsListenAddr = ":9091"
+	deps.Config.MetricsEnabled = true
+	deps.Metrics = observability.New()
+
+	publicHandler := newHandler(deps, nil)
+	pubReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, deps.Config.MetricsPath, nil)
+	pubRec := httptest.NewRecorder()
+	publicHandler.ServeHTTP(pubRec, pubReq)
+	if pubRec.Code != http.StatusFound {
+		t.Errorf("public handler GET %s status = %d, want %d", deps.Config.MetricsPath, pubRec.Code, http.StatusFound)
+	}
+	if got := pubRec.Header().Get("Location"); got != repoHomepageURL {
+		t.Errorf("public handler GET %s Location = %q, want %q", deps.Config.MetricsPath, got, repoHomepageURL)
+	}
+
+	metricsHandler := newMetricsHandler(deps, nil)
+	metReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, deps.Config.MetricsPath, nil)
+	metRec := httptest.NewRecorder()
+	metricsHandler.ServeHTTP(metRec, metReq)
+	if metRec.Code != http.StatusOK {
+		t.Errorf("metrics handler GET %s status = %d, want %d", deps.Config.MetricsPath, metRec.Code, http.StatusOK)
+	}
+	if metRec.Body.Len() == 0 {
+		t.Errorf("metrics handler GET %s body is empty, want metrics output", deps.Config.MetricsPath)
+	}
+
+	healthReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
+	healthRec := httptest.NewRecorder()
+	metricsHandler.ServeHTTP(healthRec, healthReq)
+	if healthRec.Code != http.StatusNotFound {
+		t.Errorf("metrics handler GET /healthz status = %d, want %d", healthRec.Code, http.StatusNotFound)
+	}
+}

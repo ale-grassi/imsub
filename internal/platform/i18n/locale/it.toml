@@ -97,12 +97,6 @@ other = "Dati viewer"
 [btn_export_data]
 other = "Esporta i miei dati"
 
-[btn_consent_agree]
-other = "Accetto"
-
-[btn_privacy_policy]
-other = "Privacy policy"
-
 [btn_subscribe]
 other = "Abbonati su Twitch"
 
@@ -167,10 +161,6 @@ other = "Connessione Twitch: <b>Ricollegamento richiesto</b>"
 [creator_groups_none]
 description = "Requirement/detail text indicating the creator has no managed groups"
 other = "Nessun gruppo collegato al momento."
-
-[creator_last_sync_at]
-description = "Requirement/detail row showing the last creator sync timestamp"
-other = "• Ultima sincronizzazione: %s"
 
 [creator_last_sync_disabled]
 description = "Requirement/detail row shown when creator sync status is unavailable or disabled"
@@ -449,47 +439,6 @@ other = "✅ <b>Sincronizzazione tag membri disattivata</b>\n\nImSub sta rimuove
 description = "Footer copy explaining where subscribers can find the bot entry links"
 other = "Gli abbonati possono ora usare il bot per collegarsi al tuo gruppo tramite <b>%s</b> oppure <b>%s</b>."
 
-# Template creator legacy mantenuti per compatibilita / migrazione
-[creator_manage_groups_html]
-description = "Creator flow text for manage groups html."
-other = "🗂️ <b>Gestisci gruppi</b>\n\nSeleziona un gruppo per vedere le sue impostazioni, modificare la gestione dei membri non verificati o scollegarlo."
-
-[creator_group_settings_html]
-description = "Creator flow text for group settings html."
-other = "⚙️ <b>Impostazioni gruppo</b>\n\n<b>Gruppo:</b> %s\n<b>Policy attuale:</b> %s\n<b>Lingua attuale:</b> %s\n<b>Tag membri:</b> %s"
-
-[creator_group_policy_picker_html]
-description = "Creator flow text for group policy picker html."
-other = "🛡️ <b>Cambia policy del gruppo</b>\n\nScegli cosa deve succedere quando il bot vede un membro non verificato in questo gruppo.\n\n<b>Gruppo:</b> %s\n<b>Policy attuale:</b> %s"
-
-[creator_group_policy_confirm_html]
-description = "Creator flow text for group policy confirm html."
-other = "⚠️ <b>Cambiare policy del gruppo?</b>\n\n<b>Gruppo:</b> %s\n<b>Policy attuale:</b> %s\n<b>Nuova policy:</b> %s"
-
-[creator_group_language_picker_html]
-description = "Creator flow text for group language picker html."
-other = "🌐 <b>Cambia lingua del gruppo</b>\n\nScegli la lingua dei messaggi del bot inviati in questo gruppo.\n\n<b>Gruppo:</b> %s\n<b>Lingua attuale:</b> %s"
-
-[creator_group_member_tags_confirm_html]
-description = "Creator flow text for group member tags confirm html."
-other = "🏷️ <b>Sincronizzazione tag membri</b>\n\n<b>Gruppo:</b> %s\n<b>Impostazione attuale:</b> %s\n\nSe attivi questa opzione, ImSub sovrascriverà i tag membri esistenti in questo gruppo, imposterà i membri verificati con il display name Twitch, marcherà i membri non verificati come <code>Untracked</code> ed eseguirà una sincronizzazione completa dei membri attuali.\n\nSe la disattivi in seguito, ImSub rimuoverà solo i tag che aveva scritto in precedenza."
-
-[creator_registered_html]
-description = "Legacy full-screen creator status message used when creator setup is complete; includes account, requirements/details summary, managed groups, and footer guidance"
-other = "✅ <b>Setup completato</b>\n🎙️ <b>Account:</b> %s\n\n%s\n\n<b>Gruppi gestiti</b>\n%s\n\n<i>Usa i pulsanti qui sotto per gestire i gruppi o cambiare le impostazioni di accesso.</i>"
-
-[creator_registered_no_group_html]
-description = "Legacy full-screen creator status message used when creator auth is connected but no Telegram group has been linked yet"
-other = "⚠️ <b>Setup creator non completato</b>\n🎙️ <b>Account:</b> %s\n\n%s\n\n➡️ <b>Step 2 di 4</b>\nAggiungi il bot al gruppo che vuoi proteggere."
-
-[creator_unregister_confirm_html]
-description = "Legacy full-screen confirmation prompt before unlinking a managed Telegram group from the creator account"
-other = "⚠️ <b>Scollegare questo gruppo?</b>\n\nScegli cosa fare con i membri attuali del gruppo.\n\n<b>Gruppo:</b> %s"
-
-[creator_grace_picker_html]
-description = "Legacy full-screen grace-period picker message explaining how long expired subscribers keep group access"
-other = "⏳ <b>Periodo di tolleranza</b>\n\nScegli per quanto tempo i viewer possono mantenere l'accesso ai tuoi gruppi riservati agli abbonati dopo la scadenza dell'abbonamento Twitch.\n\n<b>Impostazione attuale:</b> %s\n\n<i>Durante la tolleranza, gli utenti non possono ottenere nuovi link di invito, ma restano nel gruppo fino alla scadenza del tempo selezionato.</i>"
-
 # Pagine web OAuth
 [web_oauth_launch_viewer_title]
 description = "Web page title for the viewer OAuth launch screen before redirecting to Twitch"
@@ -639,14 +588,6 @@ other = "👑 <b>Accesso globale attivo</b>\n\nPuoi entrare in tutti i gruppi ge
 
 [err_reset]
 other = "‼️⚠️ Qualcosa è andato storto durante l'aggiornamento della richiesta di reset. Usa i pulsanti qui sotto per riprovare."
-
-[consent_prompt_html]
-description = "Consent screen shown before storing personal data; lists data categories and why consent is required"
-other = "🔐 <b>Consenso richiesto</b>\n\nPrima che ImSub memorizzi i tuoi dati personali, devi accettare l'informativa privacy.\n\n<b>Dati raccolti</b>\n• ID utente Telegram\n• Dati dell'account Twitch collegato\n• Stato di appartenenza ai gruppi usato per concedere o revocare l'accesso\n• Dati OAuth creator quando configuri le funzioni creator\n\n<b>Perché</b>\nPer collegare l'account Twitch, gestire l'accesso ai gruppi per abbonati ed evadere le richieste di eliminazione o esportazione dei dati.\n\nTocca <b>Accetto</b> per continuare."
-
-[consent_saved_html]
-description = "Short success message shown after the user accepts the privacy consent prompt"
-other = "✅ <b>Consenso salvato</b>\n\nOra puoi continuare con la procedura di collegamento."
 
 [export_sent_html]
 description = "Confirmation message shown after a personal-data export file has been sent to the user in chat"

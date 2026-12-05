@@ -1242,7 +1242,7 @@ func buildGroupUnregisterPromptView(lang string, replyToMessageID int, chatID in
 			Label:       i18n.Translate(lang, btnResetKickTrackedMembers),
 			Target:      groupUnregisterExecuteCallback(chatID, core.CreatorResetKickTrackedMembers),
 			IconEmojiID: "5258318620722733379",
-			Style:       "danger",
+			Style:       telegramui.StyleDanger,
 			Available:   true,
 		}}},
 	}, nil, false)

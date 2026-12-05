@@ -1005,7 +1005,7 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 			Label:       i18n.Translate(lang, "btn_reconnect_creator"),
 			Target:      reconnectURL,
 			IconEmojiID: "5257991477358763590",
-			Style:       "primary",
+			Style:       ui.StylePrimary,
 			Available:   true,
 		})
 	} else {
