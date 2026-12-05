@@ -19,29 +19,36 @@ func (s *Store) UpsertManagedMemberTag(ctx context.Context, item core.ManagedMem
 	if item.UpdatedAt.IsZero() {
 		item.UpdatedAt = time.Now().UTC()
 	}
+	item.UpdatedAt = item.UpdatedAt.UTC().Truncate(time.Second)
 	tgStr := strconv.FormatInt(item.TelegramUserID, 10)
+	writeCtx := skipReadCacheInvalidation(ctx)
 	pipe := s.rdb.Pipeline()
-	pipe.SAdd(ctx, keyManagedMemberTags(item.ChatID), tgStr)
-	pipe.HSet(ctx, keyManagedMemberTag(item.ChatID, item.TelegramUserID), map[string]string{
+	pipe.SAdd(writeCtx, keyManagedMemberTags(item.ChatID), tgStr)
+	pipe.HSet(writeCtx, keyManagedMemberTag(item.ChatID, item.TelegramUserID), map[string]string{
 		"chat_id":          strconv.FormatInt(item.ChatID, 10),
 		"telegram_user_id": tgStr,
 		"tag":              item.Tag,
-		"updated_at":       item.UpdatedAt.UTC().Format(time.RFC3339),
+		"updated_at":       item.UpdatedAt.Format(time.RFC3339),
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.invalidateMemberTags(item.ChatID)
 		return fmt.Errorf("redis exec upsert managed member tag: %w", err)
 	}
+	s.reads.upsertMemberTag(item)
 	return nil
 }
 
 // RemoveManagedMemberTag removes ImSub ownership metadata for a member tag.
 func (s *Store) RemoveManagedMemberTag(ctx context.Context, chatID, telegramUserID int64) error {
+	writeCtx := skipReadCacheInvalidation(ctx)
 	pipe := s.rdb.Pipeline()
-	pipe.SRem(ctx, keyManagedMemberTags(chatID), strconv.FormatInt(telegramUserID, 10))
-	pipe.Del(ctx, keyManagedMemberTag(chatID, telegramUserID))
-	if _, err := pipe.Exec(ctx); err != nil {
+	pipe.SRem(writeCtx, keyManagedMemberTags(chatID), strconv.FormatInt(telegramUserID, 10))
+	pipe.Del(writeCtx, keyManagedMemberTag(chatID, telegramUserID))
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.invalidateMemberTags(chatID)
 		return fmt.Errorf("redis exec remove managed member tag: %w", err)
 	}
+	s.reads.removeMemberTag(chatID, telegramUserID)
 	return nil
 }
 

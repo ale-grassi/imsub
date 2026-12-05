@@ -383,13 +383,28 @@ func TestManagedMemberTagsCachePerGroupInvalidation(t *testing.T) {
 		t.Fatalf("redis commands on cached ListManagedMemberTags = %d (%v), want 0", total, observer.counts)
 	}
 
-	// Mutating group -1001 must invalidate -1001 while keeping -1002 warm.
+	// Mutating group -1001 must write-through update -1001 while keeping both groups warm.
 	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -1001, TelegramUserID: 10, Tag: "Alice2"}); err != nil {
 		t.Fatalf("UpsertManagedMemberTag update failed: %v", err)
 	}
+	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -1001, TelegramUserID: 11, Tag: "Carol"}); err != nil {
+		t.Fatalf("UpsertManagedMemberTag add failed: %v", err)
+	}
+	observerAfterUpsert := &countingObserver{}
+	s.SetCommandObserver(observerAfterUpsert)
 	tags1, err := s.ListManagedMemberTags(ctx, -1001)
-	if err != nil || len(tags1) != 1 || tags1[0].Tag != "Alice2" {
-		t.Fatalf("ListManagedMemberTags(-1001) after update = (%+v, %v), want Alice2", tags1, err)
+	if err != nil || len(tags1) != 2 {
+		t.Fatalf("ListManagedMemberTags(-1001) after write-through upsert = (%+v, %v), want 2 entries", tags1, err)
+	}
+	if total := observerAfterUpsert.total(); total != 0 {
+		t.Fatalf("redis commands on ListManagedMemberTags(-1001) after write-through upsert = %d (%v), want 0", total, observerAfterUpsert.counts)
+	}
+	gotByUser := make(map[int64]string, len(tags1))
+	for _, tag := range tags1 {
+		gotByUser[tag.TelegramUserID] = tag.Tag
+	}
+	if gotByUser[10] != "Alice2" || gotByUser[11] != "Carol" {
+		t.Fatalf("ListManagedMemberTags(-1001) tags = %+v, want {10:Alice2 11:Carol}", gotByUser)
 	}
 
 	observer2 := &countingObserver{}
@@ -403,11 +418,42 @@ func TestManagedMemberTagsCachePerGroupInvalidation(t *testing.T) {
 	}
 
 	if err := s.RemoveManagedMemberTag(ctx, -1001, 10); err != nil {
-		t.Fatalf("RemoveManagedMemberTag failed: %v", err)
+		t.Fatalf("RemoveManagedMemberTag(10) failed: %v", err)
 	}
+	observerAfterRemove := &countingObserver{}
+	s.SetCommandObserver(observerAfterRemove)
 	tagsAfterRemove, err := s.ListManagedMemberTags(ctx, -1001)
-	if err != nil || len(tagsAfterRemove) != 0 {
-		t.Fatalf("ListManagedMemberTags(-1001) after remove = (%+v, %v), want empty", tagsAfterRemove, err)
+	if err != nil || len(tagsAfterRemove) != 1 || tagsAfterRemove[0].TelegramUserID != 11 {
+		t.Fatalf("ListManagedMemberTags(-1001) after write-through remove = (%+v, %v), want only user 11", tagsAfterRemove, err)
+	}
+	if total := observerAfterRemove.total(); total != 0 {
+		t.Fatalf("redis commands on ListManagedMemberTags(-1001) after write-through remove = %d (%v), want 0", total, observerAfterRemove.counts)
+	}
+}
+
+func TestMemberTagsWriteThroughRejectsStaleConcurrentLoader(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	s.reads.now = func() time.Time { return now }
+
+	_, gen1, ok1 := s.reads.cachedMemberTags(-1001)
+	_, gen2, ok2 := s.reads.cachedMemberTags(-1001)
+	if ok1 || ok2 || gen1 != gen2 {
+		t.Fatalf("initial cold member tags = (ok1=%t ok2=%t gen1=%d gen2=%d), want false/false equal gens", ok1, ok2, gen1, gen2)
+	}
+
+	stale := []core.ManagedMemberTag{{ChatID: -1001, TelegramUserID: 10, Tag: "Old"}}
+	s.reads.storeMemberTags(gen2, -1001, stale)
+	s.reads.upsertMemberTag(core.ManagedMemberTag{ChatID: -1001, TelegramUserID: 10, Tag: "New"})
+
+	// Stale loader holding gen1 finishes late; storeMemberTags must reject it.
+	s.reads.storeMemberTags(gen1, -1001, stale)
+
+	got, _, ok := s.reads.cachedMemberTags(-1001)
+	if !ok || len(got) != 1 || got[0].Tag != "New" {
+		t.Fatalf("cached member tags after stale concurrent store = (%+v, %t), want New", got, ok)
 	}
 }
 
