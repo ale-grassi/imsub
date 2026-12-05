@@ -34,7 +34,7 @@ primary_region = "fra"
     path = "/healthz"
 
   [[http_service.machine_checks]]
-    image = "curlimages/curl:8.5.0"
+    image = "curlimages/curl:8.23.0"
     entrypoint = ["/bin/sh", "-c"]
     command = ["curl -fsS http://[$FLY_TEST_MACHINE_IP]:8080/healthz | grep -q ok"]
 
