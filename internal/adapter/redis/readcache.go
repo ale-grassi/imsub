@@ -293,6 +293,86 @@ func (c *readCache) invalidateMemberTags(chatID int64) {
 	}
 }
 
+// upsertMemberTag applies a copy-on-write single-member update to a warm group
+// tag cache entry while bumping memberTagsGen so concurrent cold loaders
+// cannot overwrite the newer mutation.
+func (c *readCache) upsertMemberTag(item core.ManagedMemberTag) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.memberTagsGen++
+	if c.memberTags == nil {
+		return
+	}
+	entry, exists := c.memberTags[item.ChatID]
+	if !exists {
+		return
+	}
+	if c.clock().Sub(entry.at) >= memberTagsCacheTTL {
+		c.memberTagsCount -= len(entry.items)
+		delete(c.memberTags, item.ChatID)
+		return
+	}
+	updated := slices.Clone(entry.items)
+	idx := -1
+	for i := range updated {
+		if updated[i].TelegramUserID == item.TelegramUserID {
+			idx = i
+			break
+		}
+	}
+	if idx >= 0 {
+		updated[idx] = item
+	} else {
+		if c.memberTagsCount+1 > maxCachedMemberTagEntries {
+			c.memberTagsCount -= len(entry.items)
+			delete(c.memberTags, item.ChatID)
+			return
+		}
+		updated = append(updated, item)
+		c.memberTagsCount++
+	}
+	c.memberTags[item.ChatID] = cachedMemberTagList{
+		items: updated,
+		at:    entry.at,
+	}
+}
+
+// removeMemberTag removes one member from a warm group tag cache entry while
+// bumping memberTagsGen so concurrent cold loaders cannot reintroduce it.
+func (c *readCache) removeMemberTag(chatID, telegramUserID int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.memberTagsGen++
+	if c.memberTags == nil {
+		return
+	}
+	entry, exists := c.memberTags[chatID]
+	if !exists {
+		return
+	}
+	if c.clock().Sub(entry.at) >= memberTagsCacheTTL {
+		c.memberTagsCount -= len(entry.items)
+		delete(c.memberTags, chatID)
+		return
+	}
+	idx := -1
+	for i := range entry.items {
+		if entry.items[i].TelegramUserID == telegramUserID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	updated := slices.Delete(slices.Clone(entry.items), idx, idx+1)
+	c.memberTagsCount--
+	c.memberTags[chatID] = cachedMemberTagList{
+		items: updated,
+		at:    entry.at,
+	}
+}
+
 // invalidateReadCacheKeys drops cached entries whose source keys were mutated.
 // Called from the command hook for every successful write, including ones
 // with backup tracking skipped (e.g. RESTORE during a backup load).
