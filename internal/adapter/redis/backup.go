@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	backupScanCount = 100
+	backupScanCount = 1000
 
 	// BackupKindFull exports every application Redis key.
 	BackupKindFull = "full"
@@ -178,7 +178,7 @@ func (s *Store) writeBackup(ctx context.Context, w io.Writer, kind, objectKey st
 				return count, fmt.Errorf("scan imsub keys: %w", err)
 			}
 			keys = slices.DeleteFunc(keys, func(key string) bool { return !isBackupExportedKey(key) })
-			if err := s.writeBackupBatch(ctx, enc, keys, &count); err != nil {
+			if err := s.writeBackupBatch(ctx, enc, keys, nil, &count); err != nil {
 				_ = gz.Close()
 				return count, err
 			}
@@ -196,9 +196,13 @@ func (s *Store) writeBackup(ctx context.Context, w io.Writer, kind, objectKey st
 		slices.Sort(keys)
 		keys = slices.Compact(keys)
 		keys = slices.DeleteFunc(keys, func(key string) bool { return !isBackupExportedKey(key) })
-		if err := s.writeBackupBatch(ctx, enc, keys, &count); err != nil {
-			_ = gz.Close()
-			return count, err
+		dumped := make(map[string]struct{}, len(keys))
+		for start := 0; start < len(keys); start += backupScanCount {
+			end := min(start+backupScanCount, len(keys))
+			if err := s.writeBackupBatch(ctx, enc, keys[start:end], dumped, &count); err != nil {
+				_ = gz.Close()
+				return count, err
+			}
 		}
 		deleted, err := s.rdb.SMembers(skipBackupTracking(ctx), attempt.deletedKey).Result()
 		if err != nil && !errors.Is(err, redis.Nil) {
@@ -208,6 +212,9 @@ func (s *Store) writeBackup(ctx context.Context, w io.Writer, kind, objectKey st
 		slices.Sort(deleted)
 		for _, key := range slices.Compact(deleted) {
 			if !isBackupExportedKey(key) {
+				continue
+			}
+			if _, ok := dumped[key]; ok {
 				continue
 			}
 			exists, err := s.rdb.Exists(skipBackupTracking(ctx), key).Result()
@@ -259,7 +266,7 @@ func (s *Store) applyBackupEntry(ctx context.Context, entry BackupEntry) (bool, 
 	}
 }
 
-func (s *Store) writeBackupBatch(ctx context.Context, enc *json.Encoder, keys []string, count *int) error {
+func (s *Store) writeBackupBatch(ctx context.Context, enc *json.Encoder, keys []string, dumped map[string]struct{}, count *int) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -268,7 +275,9 @@ func (s *Store) writeBackupBatch(ctx context.Context, enc *json.Encoder, keys []
 	ttls := make([]*redis.DurationCmd, len(keys))
 	for i, key := range keys {
 		dumps[i] = pipe.Dump(skipBackupTracking(ctx), key)
-		ttls[i] = pipe.PTTL(skipBackupTracking(ctx), key)
+		if keyMayHaveTTL(key) {
+			ttls[i] = pipe.PTTL(skipBackupTracking(ctx), key)
+		}
 	}
 	if _, err := pipe.Exec(skipBackupTracking(ctx)); err != nil && !errors.Is(err, redis.Nil) {
 		return fmt.Errorf("dump backup batch: %w", err)
@@ -281,13 +290,17 @@ func (s *Store) writeBackupBatch(ctx context.Context, enc *json.Encoder, keys []
 		if err != nil {
 			return fmt.Errorf("dump key %q: %w", key, err)
 		}
-		ttl, err := ttls[i].Result()
-		if err != nil {
-			return fmt.Errorf("pttl key %q: %w", key, err)
-		}
-		ttlMS, ok := backupTTLMillis(ttl)
-		if !ok {
-			continue
+		ttlMS := int64(-1)
+		if ttls[i] != nil {
+			ttl, err := ttls[i].Result()
+			if err != nil {
+				return fmt.Errorf("pttl key %q: %w", key, err)
+			}
+			var ok bool
+			ttlMS, ok = backupTTLMillis(ttl)
+			if !ok {
+				continue
+			}
 		}
 		if err := enc.Encode(BackupEntry{
 			Type:  "key",
@@ -296,6 +309,9 @@ func (s *Store) writeBackupBatch(ctx context.Context, enc *json.Encoder, keys []
 			TTLMS: ttlMS,
 		}); err != nil {
 			return fmt.Errorf("encode backup entry for %q: %w", key, err)
+		}
+		if dumped != nil {
+			dumped[key] = struct{}{}
 		}
 		(*count)++
 	}
@@ -387,11 +403,46 @@ func isBackupExportedKey(key string) bool {
 		// wrongly block job processing after a restore.
 		!strings.HasPrefix(key, "imsub:cleanup_job_lock:") &&
 		!strings.HasPrefix(key, "imsub:sub_end_grace_lock:") &&
-		// OAuth states are short-lived login secrets; exporting them to
-		// object storage widens their exposure, and restoring one would make
-		// a stale login flow briefly valid again.
+		// OAuth states and their per-user index hold short-lived login secrets;
+		// exporting them widens their exposure and restoring them is useless.
 		!strings.HasPrefix(key, "imsub:oauth:") &&
+		!strings.HasPrefix(key, "imsub:privacy:oauth_states:") &&
+		// EventSub message deduplication markers are short-lived and not worth
+		// persisting in backups.
+		!strings.HasPrefix(key, "imsub:eventmsg:") &&
 		!isTemporaryDumpKey(key)
+}
+
+var persistentBackupKeyPrefixes = []string{
+	"imsub:user:",
+	"imsub:twitch_to_tg:",
+	"imsub:creator:",
+	"imsub:groups:by_creator:",
+	"imsub:group:",
+	"imsub:sub_end_grace:",
+	"imsub:privacy:consent:",
+}
+
+// keyMayHaveTTL reports whether key might carry a Redis expiration and thus
+// requires a PTTL lookup during backup export. Unknown keys default to true so
+// newly added expiring key prefixes fail safe.
+func keyMayHaveTTL(key string) bool {
+	switch key {
+	case keySchemaVersion(),
+		keyUsersSet(),
+		keyCreatorsSet(),
+		keyManagedGroupsSet(),
+		keyTelegramActiveUsers(),
+		keyPendingMemberCleanupJobs(),
+		keyMemberCleanupJobSeq():
+		return false
+	}
+	for _, prefix := range persistentBackupKeyPrefixes {
+		if strings.HasPrefix(key, prefix) {
+			return false
+		}
+	}
+	return true
 }
 
 func backupTTLMillis(ttl time.Duration) (int64, bool) {

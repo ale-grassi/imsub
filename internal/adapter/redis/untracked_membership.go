@@ -58,6 +58,28 @@ func (s *Store) CountUntrackedGroupMembers(ctx context.Context, chatID int64) (i
 	return int(count), nil
 }
 
+// ListUntrackedGroupMemberIDs returns untracked Telegram user IDs for chatID
+// without fetching per-member metadata hashes.
+func (s *Store) ListUntrackedGroupMemberIDs(ctx context.Context, chatID int64) ([]int64, error) {
+	rawIDs, err := s.rdb.SMembers(ctx, keyUntrackedGroupMembers(chatID)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redis smembers untracked group member ids: %w", err)
+	}
+	if len(rawIDs) == 0 {
+		return nil, nil
+	}
+	out := make([]int64, 0, len(rawIDs))
+	for _, rawID := range rawIDs {
+		telegramUserID, parseErr := strconv.ParseInt(rawID, 10, 64)
+		if parseErr != nil {
+			s.log().Warn("ListUntrackedGroupMemberIDs invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", rawID, "error", parseErr)
+			continue
+		}
+		out = append(out, telegramUserID)
+	}
+	return out, nil
+}
+
 // ListUntrackedGroupMembers returns the observed-but-untracked users for chatID.
 func (s *Store) ListUntrackedGroupMembers(ctx context.Context, chatID int64) ([]core.UntrackedGroupMember, error) {
 	rawIDs, err := s.rdb.SMembers(ctx, keyUntrackedGroupMembers(chatID)).Result()

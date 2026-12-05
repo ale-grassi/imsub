@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"imsub/internal/core"
@@ -12,11 +13,12 @@ import (
 )
 
 const (
-	taskResultFailed         = "failed"
-	taskResultPartialFailure = "partial_failure"
-	taskResultPanic          = "panic"
-	taskResultTimeout        = "timeout"
-	taskNameReconcileSubs    = "reconcile_subscribers"
+	taskResultFailed            = "failed"
+	taskResultPartialFailure    = "partial_failure"
+	taskResultPanic             = "panic"
+	taskResultTimeout           = "timeout"
+	taskNameReconcileSubs       = "reconcile_subscribers"
+	taskNameReconcileBlocklists = "reconcile_blocklists"
 )
 
 type subscriberReconciler interface {
@@ -31,6 +33,7 @@ type gracePolicyStore interface {
 	core.PromoteExistingMemberStore
 	ListManagedGroups(ctx context.Context) ([]core.ManagedGroup, error)
 	ListUntrackedGroupMembers(ctx context.Context, chatID int64) ([]core.UntrackedGroupMember, error)
+	RemoveUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 }
 
 type groupKicker interface {
@@ -85,22 +88,28 @@ type productMetricsSink interface {
 }
 
 type subscriberTask struct {
+	name       string
 	reconciler subscriberReconciler
 }
 
 // NewSubscriberTask builds the subscriber-cache reconciliation task.
 func NewSubscriberTask(r subscriberReconciler) Task {
-	return subscriberTask{reconciler: r}
+	return subscriberTask{name: taskNameReconcileSubs, reconciler: r}
 }
 
-func (t subscriberTask) Name() string { return taskNameReconcileSubs }
+// NewBlocklistTask builds the creator blocklist reconciliation task.
+func NewBlocklistTask(r subscriberReconciler) Task {
+	return subscriberTask{name: taskNameReconcileBlocklists, reconciler: r}
+}
+
+func (t subscriberTask) Name() string { return t.name }
 
 func (t subscriberTask) Run(ctx context.Context) error {
 	if t.reconciler == nil {
 		return nil
 	}
 	if err := t.reconciler.ReconcileSubscribersOnce(ctx); err != nil {
-		return fmt.Errorf("reconcile subscribers once: %w", err)
+		return fmt.Errorf("%s once: %w", t.name, err)
 	}
 	return nil
 }
@@ -164,11 +173,38 @@ type subscriptionGraceTask struct {
 	counts   *runCounts
 }
 
+const productMetricsPruneInterval = 6 * time.Hour
+
+type pruneThrottle struct {
+	mu           sync.Mutex
+	lastPrunedAt time.Time
+}
+
+func (p *pruneThrottle) shouldPrune(now time.Time, interval time.Duration) bool {
+	if p == nil || interval <= 0 {
+		return true
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lastPrunedAt.IsZero() || now.Sub(p.lastPrunedAt) >= interval
+}
+
+func (p *pruneThrottle) markPruned(now time.Time) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lastPrunedAt = now
+}
+
 type productMetricsSnapshotTask struct {
-	store  productMetricsSnapshotStore
-	sink   productMetricsSink
-	now    func() time.Time
-	window time.Duration
+	store         productMetricsSnapshotStore
+	sink          productMetricsSink
+	now           func() time.Time
+	window        time.Duration
+	pruneInterval time.Duration
+	pruneState    *pruneThrottle
 }
 
 type privacyRetentionTask struct {
@@ -268,10 +304,12 @@ func NewSubscriptionGraceTask(store subscriptionGraceStore, kicker groupKicker, 
 // NewProductMetricsSnapshotTask builds the periodic sync for product snapshot gauges.
 func NewProductMetricsSnapshotTask(store productMetricsSnapshotStore, sink productMetricsSink) Task {
 	return productMetricsSnapshotTask{
-		store:  store,
-		sink:   sink,
-		now:    func() time.Time { return time.Now().UTC() },
-		window: 24 * time.Hour,
+		store:         store,
+		sink:          sink,
+		now:           func() time.Time { return time.Now().UTC() },
+		window:        24 * time.Hour,
+		pruneInterval: productMetricsPruneInterval,
+		pruneState:    &pruneThrottle{},
 	}
 }
 
@@ -473,12 +511,6 @@ func (s memberPolicySweep) run(ctx context.Context) error {
 					partialErrs = append(partialErrs, fmt.Errorf("track god member %d from %d: %w", member.TelegramUserID, group.ChatID, err))
 					s.counts.inc("errors")
 					s.logger.Warn(s.logPrefix+" track god member failed", "chat_id", group.ChatID, "telegram_user_id", member.TelegramUserID, "error", err)
-					continue
-				}
-				if err := s.store.RemoveUntrackedGroupMember(ctx, group.ChatID, member.TelegramUserID); err != nil {
-					partialErrs = append(partialErrs, fmt.Errorf("remove god untracked group member %d from %d: %w", member.TelegramUserID, group.ChatID, err))
-					s.counts.inc("errors")
-					s.logger.Warn(s.logPrefix+" remove god untracked member failed", "chat_id", group.ChatID, "telegram_user_id", member.TelegramUserID, "error", err)
 				}
 				continue
 			}
@@ -508,14 +540,8 @@ func (s memberPolicySweep) run(ctx context.Context) error {
 			promoted, err := core.PromoteExistingMemberIfEligibleWithCreator(ctx, s.store, s.god, group, creator, member.TelegramUserID, s.sourceRescue, s.now())
 			if promoted {
 				s.counts.inc("rescued")
+				s.counts.inc("removed")
 				s.logger.Info(s.logPrefix+" rescued eligible member", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", member.TelegramUserID)
-				if err != nil {
-					partialErrs = append(partialErrs, fmt.Errorf("rescue cleanup %d from %d: %w", member.TelegramUserID, group.ChatID, err))
-					s.counts.inc("errors")
-					s.logger.Warn(s.logPrefix+" rescue cleanup failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", member.TelegramUserID, "error", err)
-				} else {
-					s.counts.inc("removed")
-				}
 				continue
 			}
 			if err != nil {
@@ -619,8 +645,11 @@ func (t productMetricsSnapshotTask) Run(ctx context.Context) error {
 	}
 	now := t.now()
 	cutoff := now.Add(-t.window)
-	if err := t.store.PruneTelegramActiveUsersBefore(ctx, cutoff); err != nil {
-		return fmt.Errorf("prune telegram active users: %w", err)
+	if t.pruneState.shouldPrune(now, t.pruneInterval) {
+		if err := t.store.PruneTelegramActiveUsersBefore(ctx, cutoff); err != nil {
+			return fmt.Errorf("prune telegram active users: %w", err)
+		}
+		t.pruneState.markPruned(now)
 	}
 	dau, err := t.store.CountTelegramActiveUsersSince(ctx, cutoff)
 	if err != nil {

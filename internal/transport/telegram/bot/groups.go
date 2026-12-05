@@ -21,7 +21,32 @@ import (
 	"github.com/mymmrac/telego/telegoutil"
 )
 
-const groupBootstrapTimeout = 30 * time.Second
+const (
+	groupBootstrapTimeout        = 30 * time.Second
+	groupObserveSourceChatMember = "chat_member"
+	groupObserveSourceMessage    = "message"
+
+	groupMsgDebounceTrackedTTL   = 15 * time.Minute
+	groupMsgDebounceUntrackedTTL = 30 * time.Minute
+	groupMsgKickFailBackoff      = 2 * time.Minute
+	maxGroupMsgDebounceEntries   = 50_000
+	botCacheSweepMinInterval     = 1 * time.Minute
+)
+
+type groupMemberKey struct {
+	chatID int64
+	userID int64
+}
+
+type groupObserveOutcome uint8
+
+const (
+	observeOutcomeFailed groupObserveOutcome = iota
+	observeOutcomeTracked
+	observeOutcomeUntracked
+	observeOutcomeKicked
+	observeOutcomeKickFailed
+)
 
 type botGroupCapabilities struct {
 	isAdmin            bool
@@ -511,10 +536,12 @@ func (c *Bot) onChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMemb
 		return nil
 	}
 
+	c.clearGroupMessageDebounce(group.ChatID, memberUser.ID)
+
 	status := update.NewChatMember.MemberStatus()
 	switch status {
 	case telego.MemberStatusMember, telego.MemberStatusRestricted:
-		c.observeGroupMember(ctx, group, memberUser.ID, "chat_member", status, telegramUserDisplayName(memberUser))
+		c.observeGroupMember(ctx, group, memberUser.ID, groupObserveSourceChatMember, status, telegramUserDisplayName(memberUser))
 	case telego.MemberStatusLeft, telego.MemberStatusBanned:
 		c.removeObservedGroupMember(ctx, group.ChatID, memberUser.ID)
 	}
@@ -533,8 +560,86 @@ func (c *Bot) onGroupMessage(ctx *tghandler.Context, msg telego.Message) error {
 	if !ok {
 		return nil
 	}
-	c.observeGroupMember(ctx, group, msg.From.ID, "message", telego.MemberStatusMember, telegramUserDisplayName(*msg.From))
+	// Successful observations are never recorded in msgDebounce for kick-policy
+	// groups (only short failed-kick backoffs are), so checking the map here
+	// still ensures tracked/untracked users in kick groups are never debounced
+	// while avoiding repeated Telegram kick calls against unkickable users.
+	if c.shouldDebounceGroupMessage(group.ChatID, msg.From.ID) {
+		return nil
+	}
+	outcome := c.observeGroupMember(ctx, group, msg.From.ID, groupObserveSourceMessage, telego.MemberStatusMember, telegramUserDisplayName(*msg.From))
+	switch outcome {
+	case observeOutcomeKickFailed:
+		c.recordGroupMessageDebounce(group.ChatID, msg.From.ID, groupMsgKickFailBackoff)
+	case observeOutcomeTracked:
+		if group.Policy != core.GroupPolicyKick {
+			c.recordGroupMessageDebounce(group.ChatID, msg.From.ID, groupMsgDebounceTrackedTTL)
+		}
+	case observeOutcomeUntracked:
+		if group.Policy != core.GroupPolicyKick {
+			c.recordGroupMessageDebounce(group.ChatID, msg.From.ID, groupMsgDebounceUntrackedTTL)
+		}
+	case observeOutcomeFailed, observeOutcomeKicked:
+	}
 	return nil
+}
+
+func (c *Bot) shouldDebounceGroupMessage(chatID, userID int64) bool {
+	if c == nil {
+		return false
+	}
+	now := c.clock()
+	key := groupMemberKey{chatID: chatID, userID: userID}
+	c.msgDebounceMu.Lock()
+	defer c.msgDebounceMu.Unlock()
+	if c.msgDebounce == nil {
+		return false
+	}
+	expiresAt, ok := c.msgDebounce[key]
+	if !ok {
+		return false
+	}
+	if now.Before(expiresAt) {
+		return true
+	}
+	delete(c.msgDebounce, key)
+	return false
+}
+
+func (c *Bot) recordGroupMessageDebounce(chatID, userID int64, ttl time.Duration) {
+	if c == nil || ttl <= 0 {
+		return
+	}
+	now := c.clock()
+	key := groupMemberKey{chatID: chatID, userID: userID}
+	c.msgDebounceMu.Lock()
+	defer c.msgDebounceMu.Unlock()
+	if c.msgDebounce == nil {
+		c.msgDebounce = make(map[groupMemberKey]time.Time)
+	}
+	if _, exists := c.msgDebounce[key]; !exists && len(c.msgDebounce) >= maxGroupMsgDebounceEntries {
+		if c.msgDebounceSweptAt.IsZero() || now.Sub(c.msgDebounceSweptAt) >= botCacheSweepMinInterval {
+			for k, exp := range c.msgDebounce {
+				if !now.Before(exp) {
+					delete(c.msgDebounce, k)
+				}
+			}
+			c.msgDebounceSweptAt = now
+		}
+		if len(c.msgDebounce) >= maxGroupMsgDebounceEntries {
+			clear(c.msgDebounce)
+		}
+	}
+	c.msgDebounce[key] = now.Add(ttl)
+}
+
+func (c *Bot) clearGroupMessageDebounce(chatID, userID int64) {
+	if c == nil {
+		return
+	}
+	c.msgDebounceMu.Lock()
+	defer c.msgDebounceMu.Unlock()
+	delete(c.msgDebounce, groupMemberKey{chatID: chatID, userID: userID})
 }
 
 func (c *Bot) groupMessageLanguage(ctx context.Context, msg telego.Message, fallback string) string {
@@ -881,68 +986,116 @@ func (c *Bot) estimateExistingNonAdminMembers(ctx context.Context, chatID int64)
 	return untracked
 }
 
-func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, telegramUserID int64, source, status, memberLabel string) {
+func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, telegramUserID int64, source, status, memberLabel string) groupObserveOutcome {
 	if c.godAccess != nil && c.godAccess.IsGodTelegramUser(telegramUserID) {
-		now := time.Now().UTC()
+		if source == groupObserveSourceMessage {
+			tracked, err := c.store.IsTrackedGroupMember(ctx, group.ChatID, telegramUserID)
+			if err != nil {
+				c.log().Warn("IsTrackedGroupMember god access failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
+				return observeOutcomeFailed
+			}
+			if tracked {
+				return observeOutcomeTracked
+			}
+		}
+		now := c.clock()
 		if err := c.store.AddTrackedGroupMember(ctx, group.ChatID, telegramUserID, core.SourceGodList, now); err != nil {
 			c.log().Warn("AddTrackedGroupMember god access failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
-			return
+			return observeOutcomeFailed
 		}
-		if err := c.store.RemoveUntrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
-			c.log().Warn("RemoveUntrackedGroupMember god access failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
-		}
-		return
+		return observeOutcomeTracked
 	}
 	tracked, err := c.store.IsTrackedGroupMember(ctx, group.ChatID, telegramUserID)
 	if err != nil {
 		c.log().Warn("IsTrackedGroupMember failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
-		return
+		return observeOutcomeFailed
 	}
-	now := time.Now().UTC()
+	now := c.clock()
 	if tracked {
+		if source == groupObserveSourceMessage {
+			return observeOutcomeTracked
+		}
 		if err := c.store.AddTrackedGroupMember(ctx, group.ChatID, telegramUserID, source, now); err != nil {
 			c.log().Warn("AddTrackedGroupMember refresh failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
-		}
-		if err := c.store.RemoveUntrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
-			c.log().Warn("RemoveUntrackedGroupMember refresh failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
+			return observeOutcomeFailed
 		}
 		c.applyTrackedMemberTag(ctx, group, telegramUserID)
-		return
+		return observeOutcomeTracked
 	}
-	promoted, err := core.PromoteExistingMemberIfEligible(ctx, c.store, c.godAccess, group, telegramUserID, core.SourceObservedExistingMember, now)
-	if promoted {
-		if err != nil {
-			c.log().Warn("promote observed group member cleanup failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
-		}
-		c.applyTrackedMemberTag(ctx, group, telegramUserID)
-		return
-	}
-	if err != nil {
-		if !errors.Is(err, core.ErrCreatorMissing) {
-			c.log().Warn("promote observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
-			return
-		}
-		c.log().Warn("creator missing for observed group member", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID)
+	if outcome, handled := c.handleObservedUntrackedIdentity(ctx, group, telegramUserID, source, now); handled {
+		return outcome
 	}
 	if err := c.store.UpsertUntrackedGroupMember(ctx, group.ChatID, telegramUserID, source, status, now); err != nil {
 		c.log().Warn("UpsertUntrackedGroupMember failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "source", source, "error", err)
-		return
+		return observeOutcomeFailed
 	}
 	c.applyUntrackedMemberTag(ctx, group, telegramUserID)
-	if group.Policy == core.GroupPolicyObserveWarn && source == "chat_member" {
+	if group.Policy == core.GroupPolicyObserveWarn && source == groupObserveSourceChatMember {
 		c.sendGroupUntrackedJoinWarning(ctx, group, telegramUserID, memberLabel)
-		return
+		return observeOutcomeUntracked
 	}
 	if group.Policy != core.GroupPolicyKick {
-		return
+		return observeOutcomeUntracked
 	}
 	if err := c.KickFromGroup(ctx, group.ChatID, telegramUserID, core.KickReasonGroupPolicy); err != nil {
 		c.log().Warn("kick unverified group member failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "source", source, "error", err)
-		return
+		return observeOutcomeKickFailed
 	}
 	if err := c.store.RemoveUntrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
 		c.log().Warn("RemoveUntrackedGroupMember after kick failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
 	}
+	return observeOutcomeKicked
+}
+
+func (c *Bot) handleObservedUntrackedIdentity(ctx context.Context, group core.ManagedGroup, telegramUserID int64, source string, now time.Time) (groupObserveOutcome, bool) {
+	creator, found, err := c.store.Creator(ctx, group.CreatorID)
+	if err != nil {
+		c.log().Warn("load creator for observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
+		return observeOutcomeFailed, true
+	}
+	if !found {
+		c.log().Warn("creator missing for observed group member", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID)
+		return observeOutcomeFailed, false
+	}
+	identity, hasIdentity, err := c.store.UserIdentity(ctx, telegramUserID)
+	if err != nil {
+		c.log().Warn("load user identity for observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
+		return observeOutcomeFailed, true
+	}
+	if !hasIdentity || identity.TwitchUserID == "" {
+		return observeOutcomeFailed, false
+	}
+	if creator.BlocklistSyncEnabled {
+		blocked, err := c.store.IsCreatorBlocked(ctx, creator.ID, identity.TwitchUserID)
+		if err != nil {
+			c.log().Warn("check creator blocked for observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
+			return observeOutcomeFailed, true
+		}
+		if blocked {
+			if err := c.KickFromGroup(ctx, group.ChatID, telegramUserID, core.KickReasonBlocklist); err != nil {
+				c.log().Warn("kick blocked observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "source", source, "error", err)
+				return observeOutcomeKickFailed, true
+			}
+			if err := c.store.RemoveUntrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
+				c.log().Warn("RemoveUntrackedGroupMember after blocklist kick failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
+			}
+			return observeOutcomeKicked, true
+		}
+	}
+	subscribed, err := c.store.IsCreatorSubscriber(ctx, creator.ID, identity.TwitchUserID)
+	if err != nil {
+		c.log().Warn("check creator subscriber for observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
+		return observeOutcomeFailed, true
+	}
+	if !subscribed {
+		return observeOutcomeFailed, false
+	}
+	if err := c.store.AddTrackedGroupMember(ctx, group.ChatID, telegramUserID, core.SourceObservedExistingMember, now); err != nil {
+		c.log().Warn("track observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
+		return observeOutcomeFailed, true
+	}
+	c.applyTrackedMemberTag(ctx, group, telegramUserID)
+	return observeOutcomeTracked, true
 }
 
 func (c *Bot) sendGroupUntrackedJoinWarning(ctx context.Context, group core.ManagedGroup, telegramUserID int64, memberLabel string) {

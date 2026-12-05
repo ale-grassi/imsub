@@ -30,7 +30,16 @@ func isDifferentTwitchLinkError(err error) bool {
 // --- User identity ---
 
 // UserIdentity returns the linked Twitch identity for a Telegram user, or false if unlinked.
+// Positive hits are served from the bounded in-process read cache; negative
+// lookups always consult Redis so newly linked users are observed immediately.
 func (s *Store) UserIdentity(ctx context.Context, telegramUserID int64) (core.UserIdentity, bool, error) {
+	cached, gen, ok := s.reads.cachedUserIdentity(telegramUserID)
+	if ok {
+		s.emitReadCache(ctx, "user_identity", "hit")
+		return cached, true, nil
+	}
+	s.emitReadCache(ctx, "user_identity", "miss")
+
 	vals, err := s.rdb.HGetAll(ctx, keyUserIdentity(telegramUserID)).Result()
 	if err != nil {
 		return core.UserIdentity{}, false, fmt.Errorf("redis hgetall user identity: %w", err)
@@ -47,14 +56,16 @@ func (s *Store) UserIdentity(ctx context.Context, telegramUserID int64) (core.Us
 		)
 		verifiedAt = time.Now().UTC()
 	}
-	return core.UserIdentity{
+	identity := core.UserIdentity{
 		TelegramUserID:    telegramUserID,
 		TwitchUserID:      vals["twitch_user_id"],
 		TwitchLogin:       vals["twitch_login"],
 		TwitchDisplayName: vals["twitch_display_name"],
 		Language:          vals["language"],
 		VerifiedAt:        verifiedAt,
-	}, true, nil
+	}
+	s.reads.storeUserIdentity(gen, identity)
+	return identity, true, nil
 }
 
 func (s *Store) prepareTwitchLink(ctx context.Context, telegramUserID int64, twitchUserID string) (displacedUserID int64, err error) {
@@ -117,6 +128,7 @@ func (s *Store) SaveUserIdentityOnly(ctx context.Context, telegramUserID int64, 
 		}
 		return displacedUserID, fmt.Errorf("eval link viewer identity script: %w", err)
 	}
+	s.reads.invalidateUserIdentity(telegramUserID)
 	return displacedUserID, nil
 }
 
@@ -145,7 +157,10 @@ func (s *Store) RemoveUserCreatorByTwitch(ctx context.Context, twitchUserID, cre
 	return tgID, true, nil
 }
 
-// DeleteAllUserData removes all stored data for a Telegram user.
+// DeleteAllUserData removes all stored data for a Telegram user, defensively
+// sweeping every managed group's tracked, untracked, and managed-tag indices
+// as well as any pending subscription-end grace jobs so reverse-index drift
+// cannot leave residual PII behind.
 func (s *Store) DeleteAllUserData(ctx context.Context, telegramUserID int64) error {
 	identity, ok, err := s.UserIdentity(ctx, telegramUserID)
 	if err != nil {
@@ -155,29 +170,60 @@ func (s *Store) DeleteAllUserData(ctx context.Context, telegramUserID int64) err
 		return fmt.Errorf("delete all untracked memberships for user: %w", err)
 	}
 
-	pipe := s.rdb.TxPipeline()
-	tgStr := strconv.FormatInt(telegramUserID, 10)
 	trackedGroups, err := s.rdb.SMembers(ctx, keyUserTrackedGroups(telegramUserID)).Result()
 	if err != nil {
 		return fmt.Errorf("redis smembers user tracked groups: %w", err)
 	}
+	managedGroups, err := s.ListManagedGroups(ctx)
+	if err != nil {
+		return fmt.Errorf("list managed groups for user delete: %w", err)
+	}
+
+	chatIDSet := make(map[int64]struct{}, len(trackedGroups)+len(managedGroups))
 	for _, rawChatID := range trackedGroups {
 		chatID, parseErr := strconv.ParseInt(rawChatID, 10, 64)
 		if parseErr != nil {
 			s.log().Warn("DeleteAllUserData invalid tracked group id, skipping cleanup", "telegram_user_id", telegramUserID, "group_chat_id_raw", rawChatID, "error", parseErr)
 			continue
 		}
+		chatIDSet[chatID] = struct{}{}
+	}
+	for _, group := range managedGroups {
+		chatIDSet[group.ChatID] = struct{}{}
+	}
+
+	var creators []core.Creator
+	if ok && identity.TwitchUserID != "" {
+		creators, err = s.ListCreators(ctx)
+		if err != nil {
+			return fmt.Errorf("list creators for user delete: %w", err)
+		}
+	}
+
+	pipe := s.rdb.TxPipeline()
+	tgStr := strconv.FormatInt(telegramUserID, 10)
+	for chatID := range chatIDSet {
 		pipe.SRem(ctx, keyTrackedGroupMembers(chatID), tgStr)
+		pipe.SRem(ctx, keyUntrackedGroupMembers(chatID), tgStr)
 		pipe.Del(ctx, keyTrackedGroupMemberMeta(chatID, telegramUserID))
+		pipe.SRem(ctx, keyManagedMemberTags(chatID), tgStr)
+		pipe.Del(ctx, keyManagedMemberTag(chatID, telegramUserID))
 	}
 	pipe.Del(ctx, keyUserTrackedGroups(telegramUserID))
 	pipe.Del(ctx, keyUserIdentity(telegramUserID))
 	pipe.SRem(ctx, keyUsersSet(), tgStr)
 	if ok && identity.TwitchUserID != "" {
 		pipe.Del(ctx, keyTwitchToTelegram(identity.TwitchUserID))
+		for _, creator := range creators {
+			jobID := s.SubscriptionEndGraceJobID(creator.ID, identity.TwitchUserID)
+			pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
+			pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
+		}
 	}
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("redis exec delete all user data: %w", err)
 	}
+	// Drop any cached identity PII from memory immediately upon erasure.
+	s.reads.invalidateUserIdentity(telegramUserID)
 	return nil
 }

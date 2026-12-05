@@ -263,7 +263,8 @@ func (s *Store) UpdateManagedGroupMemberTagSyncEnabled(ctx context.Context, chat
 	return nil
 }
 
-// DeleteManagedGroup removes a managed group and its tracked/untracked indices.
+// DeleteManagedGroup removes a managed group, its tracked/untracked indices,
+// and all per-member metadata and managed tag hashes belonging to the group.
 func (s *Store) DeleteManagedGroup(ctx context.Context, chatID int64) error {
 	group, ok, err := s.ManagedGroupByChatID(ctx, chatID)
 	if err != nil {
@@ -273,26 +274,71 @@ func (s *Store) DeleteManagedGroup(ctx context.Context, chatID int64) error {
 		return nil
 	}
 
-	tracked, err := s.rdb.SMembers(ctx, keyTrackedGroupMembers(chatID)).Result()
+	readPipe := s.rdb.Pipeline()
+	trackedCmd := readPipe.SMembers(ctx, keyTrackedGroupMembers(chatID))
+	untrackedCmd := readPipe.SMembers(ctx, keyUntrackedGroupMembers(chatID))
+	taggedCmd := readPipe.SMembers(ctx, keyManagedMemberTags(chatID))
+	if _, err := readPipe.Exec(ctx); err != nil {
+		return fmt.Errorf("redis exec list members for group delete: %w", err)
+	}
+	tracked, err := trackedCmd.Result()
 	if err != nil {
 		return fmt.Errorf("redis smembers tracked group members: %w", err)
 	}
+	untracked, err := untrackedCmd.Result()
+	if err != nil {
+		return fmt.Errorf("redis smembers untracked group members: %w", err)
+	}
+	tagged, err := taggedCmd.Result()
+	if err != nil {
+		return fmt.Errorf("redis smembers managed member tags: %w", err)
+	}
 
+	chatStr := strconv.FormatInt(chatID, 10)
 	pipe := s.rdb.TxPipeline()
+	metaKeysSet := make(map[string]struct{}, len(tracked)+len(untracked))
 	for _, raw := range tracked {
 		tgID, parseErr := strconv.ParseInt(raw, 10, 64)
 		if parseErr != nil {
 			s.log().Warn("DeleteManagedGroup invalid tracked user id, skipping reverse-index cleanup", "chat_id", chatID, "telegram_user_id_raw", raw, "error", parseErr)
 			continue
 		}
-		pipe.SRem(ctx, keyUserTrackedGroups(tgID), strconv.FormatInt(chatID, 10))
+		pipe.SRem(ctx, keyUserTrackedGroups(tgID), chatStr)
+		metaKeysSet[keyTrackedGroupMemberMeta(chatID, tgID)] = struct{}{}
 	}
-	pipe.Del(ctx, keyManagedGroup(chatID))
-	pipe.SRem(ctx, keyManagedGroupsSet(), strconv.FormatInt(chatID, 10))
-	pipe.SRem(ctx, keyManagedGroupsByCreator(group.CreatorID), strconv.FormatInt(chatID, 10))
-	pipe.Del(ctx, keyTrackedGroupMembers(chatID))
-	pipe.Del(ctx, keyUntrackedGroupMembers(chatID))
-	pipe.Del(ctx, keyManagedMemberTags(chatID))
+	for _, raw := range untracked {
+		tgID, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil {
+			s.log().Warn("DeleteManagedGroup invalid untracked user id, skipping meta cleanup", "chat_id", chatID, "telegram_user_id_raw", raw, "error", parseErr)
+			continue
+		}
+		metaKeysSet[keyTrackedGroupMemberMeta(chatID, tgID)] = struct{}{}
+	}
+
+	keysToDel := make([]string, 0, len(metaKeysSet)+len(tagged)+4)
+	for key := range metaKeysSet {
+		keysToDel = append(keysToDel, key)
+	}
+	for _, raw := range tagged {
+		tgID, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil {
+			s.log().Warn("DeleteManagedGroup invalid tagged user id, skipping tag cleanup", "chat_id", chatID, "telegram_user_id_raw", raw, "error", parseErr)
+			continue
+		}
+		keysToDel = append(keysToDel, keyManagedMemberTag(chatID, tgID))
+	}
+	keysToDel = append(keysToDel,
+		keyManagedGroup(chatID),
+		keyTrackedGroupMembers(chatID),
+		keyUntrackedGroupMembers(chatID),
+		keyManagedMemberTags(chatID),
+	)
+	for start := 0; start < len(keysToDel); start += blocklistBatchSize {
+		end := min(start+blocklistBatchSize, len(keysToDel))
+		pipe.Del(ctx, keysToDel[start:end]...)
+	}
+	pipe.SRem(ctx, keyManagedGroupsSet(), chatStr)
+	pipe.SRem(ctx, keyManagedGroupsByCreator(group.CreatorID), chatStr)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("redis exec delete managed group: %w", err)
 	}

@@ -5,7 +5,11 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,17 +198,30 @@ func TestTemporaryDumpWritesDoNotEnterBackupTracking(t *testing.T) {
 		t.Fatalf("blocklist temp deleted member = (%t, %v), want false nil", ok, err)
 	}
 
+	if err := s.rdb.SAdd(skipBackupTracking(ctx), keyCreatorSubscribers("creator-empty"), "stale-sub").Err(); err != nil {
+		t.Fatalf("seed creator-empty subscribers: %v", err)
+	}
 	if err := s.FinalizeSubscriberDump(ctx, "creator-empty", "", false); err != nil {
 		t.Fatalf("FinalizeSubscriberDump(empty) error = %v", err)
 	}
 	if ok, err := s.rdb.SIsMember(skipBackupTracking(ctx), keyBackupDeleted(), keyCreatorSubscribers("creator-empty")).Result(); err != nil || !ok {
 		t.Fatalf("empty subscriber dest deleted member = (%t, %v), want true nil", ok, err)
 	}
+	if err := s.rdb.SAdd(skipBackupTracking(ctx), keyCreatorBlockedUsers("creator-empty"), "stale-blocked").Err(); err != nil {
+		t.Fatalf("seed creator-empty blocklist: %v", err)
+	}
 	if err := s.FinalizeCreatorBlocklistDump(ctx, "creator-empty", "", false); err != nil {
 		t.Fatalf("FinalizeCreatorBlocklistDump(empty) error = %v", err)
 	}
 	if ok, err := s.rdb.SIsMember(skipBackupTracking(ctx), keyBackupDeleted(), keyCreatorBlockedUsers("creator-empty")).Result(); err != nil || !ok {
 		t.Fatalf("empty blocklist dest deleted member = (%t, %v), want true nil", ok, err)
+	}
+	// Deleting an already-absent destination is a no-op and must not clutter backup:deleted.
+	if err := s.FinalizeSubscriberDump(ctx, "creator-never-existed", "", false); err != nil {
+		t.Fatalf("FinalizeSubscriberDump(never-existed) error = %v", err)
+	}
+	if ok, err := s.rdb.SIsMember(skipBackupTracking(ctx), keyBackupDeleted(), keyCreatorSubscribers("creator-never-existed")).Result(); err != nil || ok {
+		t.Fatalf("never-existed subscriber dest deleted member = (%t, %v), want false nil", ok, err)
 	}
 }
 
@@ -617,6 +634,238 @@ func TestBackupTTLMillis(t *testing.T) {
 				t.Fatalf("backupTTLMillis(%v) = (%d, %t), want (%d, %t)", tt.ttl, gotMS, gotOK, tt.wantMS, tt.wantOK)
 			}
 		})
+	}
+}
+
+func TestCreateIncrementalBackupSkipsExistsForDumpedKey(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	k := keyTwitchToTelegram("tw-7")
+	if err := s.rdb.Set(ctx, k, "7", 0).Err(); err != nil {
+		t.Fatalf("seed key: %v", err)
+	}
+	var full bytes.Buffer
+	fullAt := time.Now().UTC()
+	_, fullToken, err := s.CreateBackup(ctx, &full, BackupKindFull, "backups/full/base.jsonl.gz", fullAt)
+	if err != nil {
+		t.Fatalf("CreateBackup(full) error = %v", err)
+	}
+	if err := s.FinishBackup(ctx, fullToken, true, BackupKindFull, "backups/full/base.jsonl.gz", fullAt); err != nil {
+		t.Fatalf("FinishBackup(full) error = %v", err)
+	}
+
+	// Delete then recreate so k appears in both dirty and deleted tracking sets.
+	if err := s.rdb.Del(ctx, k).Err(); err != nil {
+		t.Fatalf("delete key: %v", err)
+	}
+	if err := s.rdb.Set(ctx, k, "77", 0).Err(); err != nil {
+		t.Fatalf("recreate key: %v", err)
+	}
+
+	observer := &redisCommandObserverStub{}
+	s.SetCommandObserver(observer)
+
+	var inc bytes.Buffer
+	count, _, err := s.CreateBackup(ctx, &inc, BackupKindIncremental, "backups/incremental/next.jsonl.gz", time.Now().UTC())
+	if err != nil {
+		t.Fatalf("CreateBackup(incremental) error = %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("CreateBackup(incremental) count = %d, want 1", count)
+	}
+
+	// Only the two EXISTS from rotateBackupTracking (dirty + deleted rename checks)
+	// should run; the key already dumped from dirty must skip EXISTS.
+	existsCount := 0
+	pttlCount := 0
+	for _, obs := range observer.observed {
+		if obs.command == "exists" {
+			existsCount += obs.count
+		}
+		if obs.command == "pttl" {
+			pttlCount += obs.count
+		}
+	}
+	if existsCount != 2 {
+		t.Fatalf("observed EXISTS count = %d, want 2 (rotate checks only)", existsCount)
+	}
+	if pttlCount != 0 {
+		t.Fatalf("observed PTTL count = %d, want 0 for persistent twitch_to_tg key", pttlCount)
+	}
+}
+
+func TestBackupExportSkipsPTTLForPersistentAndKeepsPTTLForExpiringKeys(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	persistentKey := keyTwitchToTelegram("tw-7")
+	expiringKey := keyPrivacyReceipt(7, "rcpt-1")
+	if err := s.rdb.Set(ctx, persistentKey, "7", 0).Err(); err != nil {
+		t.Fatalf("seed persistent key: %v", err)
+	}
+	if err := s.rdb.Set(ctx, expiringKey, `{"id":"rcpt-1"}`, 2*time.Minute).Err(); err != nil {
+		t.Fatalf("seed expiring key: %v", err)
+	}
+
+	observer := &redisCommandObserverStub{}
+	s.SetCommandObserver(observer)
+
+	var buf bytes.Buffer
+	if _, err := s.ExportBackup(ctx, &buf); err != nil {
+		t.Fatalf("ExportBackup() error = %v", err)
+	}
+
+	pttlCount := 0
+	for _, obs := range observer.observed {
+		if obs.command == "pttl" {
+			pttlCount += obs.count
+		}
+	}
+	if pttlCount != 1 {
+		t.Fatalf("observed PTTL count = %d, want 1 (privacy receipt only)", pttlCount)
+	}
+
+	entries := decodeBackupEntries(t, &buf)
+	byKey := make(map[string]BackupEntry, len(entries))
+	for _, entry := range entries {
+		byKey[entry.Key] = entry
+	}
+	if got := byKey[persistentKey].TTLMS; got != -1 {
+		t.Fatalf("persistent key ttl_ms = %d, want -1", got)
+	}
+	if got := byKey[expiringKey].TTLMS; got <= 0 {
+		t.Fatalf("privacy receipt ttl_ms = %d, want > 0", got)
+	}
+}
+
+func TestBackupKeyClassificationCoversAllKeyHelpers(t *testing.T) {
+	t.Parallel()
+
+	type keySpec struct {
+		sample     string
+		exported   bool
+		mayHaveTTL bool
+	}
+
+	specs := map[string]keySpec{
+		"keyOAuthState":               {sample: keyOAuthState("s1"), exported: false, mayHaveTTL: true},
+		"keyEventMessage":             {sample: keyEventMessage("m1"), exported: false, mayHaveTTL: true},
+		"keyUserIdentity":             {sample: keyUserIdentity(7), exported: true, mayHaveTTL: false},
+		"keyUserTrackedGroups":        {sample: keyUserTrackedGroups(7), exported: true, mayHaveTTL: false},
+		"keyUsersSet":                 {sample: keyUsersSet(), exported: true, mayHaveTTL: false},
+		"keyCreatorSubscribers":       {sample: keyCreatorSubscribers("c1"), exported: true, mayHaveTTL: false},
+		"keyCreatorBlockedUsers":      {sample: keyCreatorBlockedUsers("c1"), exported: true, mayHaveTTL: false},
+		"keyTwitchToTelegram":         {sample: keyTwitchToTelegram("tw1"), exported: true, mayHaveTTL: false},
+		"keyCreator":                  {sample: keyCreator("c1"), exported: true, mayHaveTTL: false},
+		"keyCreatorsSet":              {sample: keyCreatorsSet(), exported: true, mayHaveTTL: false},
+		"keyCreatorByOwner":           {sample: keyCreatorByOwner(7), exported: true, mayHaveTTL: false},
+		"keySchemaVersion":            {sample: keySchemaVersion(), exported: true, mayHaveTTL: false},
+		"keyManagedGroup":             {sample: keyManagedGroup(-1001), exported: true, mayHaveTTL: false},
+		"keyManagedGroupsSet":         {sample: keyManagedGroupsSet(), exported: true, mayHaveTTL: false},
+		"keyManagedGroupsByCreator":   {sample: keyManagedGroupsByCreator("c1"), exported: true, mayHaveTTL: false},
+		"keyTelegramActiveUsers":      {sample: keyTelegramActiveUsers(), exported: true, mayHaveTTL: false},
+		"keyTrackedGroupMembers":      {sample: keyTrackedGroupMembers(-1001), exported: true, mayHaveTTL: false},
+		"keyUntrackedGroupMembers":    {sample: keyUntrackedGroupMembers(-1001), exported: true, mayHaveTTL: false},
+		"keyTrackedGroupMemberMeta":   {sample: keyTrackedGroupMemberMeta(-1001, 7), exported: true, mayHaveTTL: false},
+		"keyManagedMemberTags":        {sample: keyManagedMemberTags(-1001), exported: true, mayHaveTTL: false},
+		"keyManagedMemberTag":         {sample: keyManagedMemberTag(-1001, 7), exported: true, mayHaveTTL: false},
+		"keyMemberCleanupJob":         {sample: keyMemberCleanupJob("1"), exported: true, mayHaveTTL: true},
+		"keyPendingMemberCleanupJobs": {sample: keyPendingMemberCleanupJobs(), exported: true, mayHaveTTL: false},
+		"keyMemberCleanupJobSeq":      {sample: keyMemberCleanupJobSeq(), exported: true, mayHaveTTL: false},
+		"keyMemberCleanupJobLock":     {sample: keyMemberCleanupJobLock("1"), exported: false, mayHaveTTL: true},
+		"keySubscriptionEndGraceJob":  {sample: keySubscriptionEndGraceJob("c1:tw1"), exported: true, mayHaveTTL: false},
+		"keySubscriptionEndGraceDue":  {sample: keySubscriptionEndGraceDue(), exported: true, mayHaveTTL: false},
+		"keySubscriptionEndGraceLock": {sample: keySubscriptionEndGraceLock("c1:tw1"), exported: false, mayHaveTTL: true},
+		"keyConsentRecord":            {sample: keyConsentRecord(7), exported: true, mayHaveTTL: false},
+		"keyPrivacyOAuthStates":       {sample: keyPrivacyOAuthStates(7), exported: false, mayHaveTTL: true},
+		"keyPrivacyReceipts":          {sample: keyPrivacyReceipts(7), exported: true, mayHaveTTL: true},
+		"keyPrivacyReceipt":           {sample: keyPrivacyReceipt(7, "r1"), exported: true, mayHaveTTL: true},
+		"keyBackupDirty":              {sample: keyBackupDirty(), exported: false, mayHaveTTL: true},
+		"keyBackupDeleted":            {sample: keyBackupDeleted(), exported: false, mayHaveTTL: true},
+		"keyBackupBaseFullKey":        {sample: keyBackupBaseFullKey(), exported: false, mayHaveTTL: true},
+		"keyBackupBaseFullAt":         {sample: keyBackupBaseFullAt(), exported: false, mayHaveTTL: true},
+	}
+
+	fset := gotoken.NewFileSet()
+	file, err := parser.ParseFile(fset, "redis.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse redis.go: %v", err)
+	}
+	seen := make(map[string]bool, len(specs))
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "key") {
+			continue
+		}
+		name := fn.Name.Name
+		spec, exists := specs[name]
+		if !exists {
+			t.Fatalf("redis.go key helper %q is missing from backup key classification table", name)
+		}
+		seen[name] = true
+		if got := isBackupExportedKey(spec.sample); got != spec.exported {
+			t.Errorf("%s (%q): isBackupExportedKey = %t, want %t", name, spec.sample, got, spec.exported)
+		}
+		if got := keyMayHaveTTL(spec.sample); got != spec.mayHaveTTL {
+			t.Errorf("%s (%q): keyMayHaveTTL = %t, want %t", name, spec.sample, got, spec.mayHaveTTL)
+		}
+	}
+	for name := range specs {
+		if !seen[name] {
+			t.Errorf("classification table contains unknown key helper %q", name)
+		}
+	}
+}
+
+func TestIncrementalBackupTombstonesEmptiedSetAfterSRem(t *testing.T) {
+	t.Parallel()
+
+	source := newTestStore(t)
+	ctx := t.Context()
+
+	// Seed a tracked group member set with one member and rotate tracking as if
+	// a full baseline already captured it.
+	trackedKey := keyTrackedGroupMembers(-10055)
+	if err := source.rdb.SAdd(skipBackupTracking(ctx), trackedKey, "42").Err(); err != nil {
+		t.Fatalf("seed tracked set: %v", err)
+	}
+	if err := source.rdb.Set(skipBackupTracking(ctx), keyBackupBaseFullKey(), "backups/full/base.jsonl.gz", 0).Err(); err != nil {
+		t.Fatalf("seed base full key: %v", err)
+	}
+
+	// Removing the last member deletes the set key in Redis; backup tracking
+	// must record a tombstone so restoring the incremental removes it on target.
+	if err := source.rdb.SRem(ctx, trackedKey, "42").Err(); err != nil {
+		t.Fatalf("SRem last member: %v", err)
+	}
+	var inc bytes.Buffer
+	count, _, err := source.CreateBackup(ctx, &inc, BackupKindIncremental, "backups/incremental/next.jsonl.gz", time.Now().UTC())
+	if err != nil {
+		t.Fatalf("CreateBackup(incremental) error = %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("CreateBackup(incremental) count = %d, want 1 delete tombstone", count)
+	}
+	entries := decodeBackupEntries(t, bytes.NewReader(inc.Bytes()))
+	if len(entries) != 1 || entries[0].Key != trackedKey || entries[0].Type != "delete" {
+		t.Fatalf("entries = %+v, want one delete tombstone for %q", entries, trackedKey)
+	}
+
+	// Simulate target holding the full baseline state, then apply the incremental.
+	target := newTestStore(t)
+	if err := target.rdb.SAdd(skipBackupTracking(ctx), trackedKey, "42").Err(); err != nil {
+		t.Fatalf("seed target tracked set: %v", err)
+	}
+	if _, err := target.RestoreBackup(ctx, bytes.NewReader(inc.Bytes())); err != nil {
+		t.Fatalf("RestoreBackup(incremental) error = %v", err)
+	}
+	if exists, err := target.rdb.Exists(ctx, trackedKey).Result(); err != nil || exists != 0 {
+		t.Fatalf("target tracked set exists after incremental restore = (%d, %v), want 0 nil", exists, err)
 	}
 }
 

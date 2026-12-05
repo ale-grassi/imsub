@@ -26,7 +26,6 @@ type PromoteExistingMemberStore interface {
 	MemberEligibilityStore
 	Creator(ctx context.Context, creatorID string) (Creator, bool, error)
 	AddTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64, source string, at time.Time) error
-	RemoveUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 }
 
 // IsEligibleTrackedMember reports whether telegramUserID currently qualifies
@@ -104,9 +103,9 @@ func PromoteExistingMemberIfEligible(
 // creator (e.g., when iterating many untracked members under the same group).
 // It skips the per-call Creator lookup and uses the provided creator verbatim.
 //
-// The store surface is still PromoteExistingMemberStore because Add/Remove
-// tracked+untracked membership are required for the promotion write path; the
-// Creator method on that interface is simply not exercised here.
+// The store surface is still PromoteExistingMemberStore because AddTrackedGroupMember
+// is required for the promotion write path; the Creator method on that interface
+// is simply not exercised here.
 func PromoteExistingMemberIfEligibleWithCreator(
 	ctx context.Context,
 	store PromoteExistingMemberStore,
@@ -129,9 +128,6 @@ func PromoteExistingMemberIfEligibleWithCreator(
 	}
 	if err := store.AddTrackedGroupMember(ctx, group.ChatID, telegramUserID, source, now); err != nil {
 		return false, fmt.Errorf("track existing member: %w", err)
-	}
-	if err := store.RemoveUntrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
-		return true, fmt.Errorf("remove untracked existing member: %w", err)
 	}
 	return true, nil
 }

@@ -285,6 +285,7 @@ func (r *viewerEligibilityResolver) resolveActiveCreators(ctx context.Context, a
 }
 
 type viewerTrackedMembershipStore interface {
+	IsTrackedGroupMembers(ctx context.Context, chatIDs []int64, telegramUserID int64) (map[int64]bool, error)
 	AddTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64, source string, at time.Time) error
 	RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 }
@@ -306,7 +307,24 @@ func newViewerMembershipCache(store viewerTrackedMembershipStore, logger *slog.L
 func (c *viewerMembershipCache) sync(ctx context.Context, telegramUserID int64, plan resolvedJoinPlan) {
 	now := time.Now().UTC()
 
-	for _, groupChatID := range plan.untrackedGroups {
+	groupsToRemove := plan.untrackedGroups
+	if len(plan.untrackedGroups) > 0 {
+		tracked, err := c.store.IsTrackedGroupMembers(ctx, plan.untrackedGroups, telegramUserID)
+		if err != nil {
+			// Fail safe on transient read error: remove from all ineligible groups
+			// rather than risk leaving an ineligible member tracked.
+			c.log.Warn("check tracked group members failed; falling back to full removal", "telegram_user_id", telegramUserID, "error", err)
+		} else {
+			groupsToRemove = make([]int64, 0, len(tracked))
+			for _, groupChatID := range plan.untrackedGroups {
+				if tracked[groupChatID] {
+					groupsToRemove = append(groupsToRemove, groupChatID)
+				}
+			}
+		}
+	}
+
+	for _, groupChatID := range groupsToRemove {
 		if err := c.store.RemoveTrackedGroupMember(ctx, groupChatID, telegramUserID); err != nil {
 			c.log.Warn("remove tracked group member failed", "telegram_user_id", telegramUserID, "chat_id", groupChatID, "error", err)
 		}
@@ -324,7 +342,7 @@ func (c *viewerMembershipCache) sync(ctx context.Context, telegramUserID int64, 
 
 	// cache_adds now covers both newly joined groups (invite_groups) and groups
 	// the viewer is already in but wasn't tracked for yet (eligible_existing_groups).
-	recordViewerJoinTargets(ctx, c.obs, "cache_removes", len(plan.untrackedGroups))
+	recordViewerJoinTargets(ctx, c.obs, "cache_removes", len(groupsToRemove))
 	recordViewerJoinTargets(ctx, c.obs, "cache_adds", len(plan.eligibleExisting)+len(plan.inviteGroups))
 }
 

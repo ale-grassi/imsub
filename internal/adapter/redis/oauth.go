@@ -3,10 +3,13 @@ package redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"imsub/internal/core"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // --- OAuth state ---
@@ -27,6 +30,28 @@ func (s *Store) SaveOAuthState(ctx context.Context, state string, payload core.O
 	}
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("redis set oauth state: %w", err)
+	}
+	return nil
+}
+
+// UpdateOAuthState overwrites an existing OAuth state payload (for example to
+// attach a PromptMessageID) with a single SET XX, avoiding redundant updates
+// to the privacy OAuth-state index and preventing resurrection of an already
+// consumed state token.
+func (s *Store) UpdateOAuthState(ctx context.Context, state string, payload core.OAuthStatePayload, ttl time.Duration) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("json marshal oauth state update: %w", err)
+	}
+	err = s.rdb.SetArgs(ctx, keyOAuthState(state), string(raw), redis.SetArgs{
+		Mode: "XX",
+		TTL:  ttl,
+	}).Err()
+	if errors.Is(err, redis.Nil) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("redis set oauth state update: %w", err)
 	}
 	return nil
 }

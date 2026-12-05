@@ -69,11 +69,19 @@ func (s *Store) RemoveManagedMemberTagsForGroup(ctx context.Context, chatID int6
 
 // ListManagedMemberTags returns all member tags currently managed by ImSub for a group.
 func (s *Store) ListManagedMemberTags(ctx context.Context, chatID int64) ([]core.ManagedMemberTag, error) {
+	cached, gen, ok := s.reads.cachedMemberTags(chatID)
+	if ok {
+		s.emitReadCache(ctx, "member_tags", "hit")
+		return cached, nil
+	}
+	s.emitReadCache(ctx, "member_tags", "miss")
+
 	rawIDs, err := s.rdb.SMembers(ctx, keyManagedMemberTags(chatID)).Result()
 	if err != nil {
 		return nil, fmt.Errorf("redis smembers managed member tags: %w", err)
 	}
 	if len(rawIDs) == 0 {
+		s.reads.storeMemberTags(gen, chatID, nil)
 		return nil, nil
 	}
 
@@ -87,6 +95,7 @@ func (s *Store) ListManagedMemberTags(ctx context.Context, chatID int64) ([]core
 		telegramUserIDs = append(telegramUserIDs, telegramUserID)
 	}
 	if len(telegramUserIDs) == 0 {
+		s.reads.storeMemberTags(gen, chatID, nil)
 		return nil, nil
 	}
 
@@ -115,5 +124,6 @@ func (s *Store) ListManagedMemberTags(ctx context.Context, chatID int64) ([]core
 			UpdatedAt:      parseGroupTime(vals["updated_at"]),
 		})
 	}
+	s.reads.storeMemberTags(gen, chatID, out)
 	return out, nil
 }

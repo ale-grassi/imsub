@@ -283,3 +283,40 @@ func TestCreatorMetricsTaskContinuesOnCreatorError(t *testing.T) {
 		t.Fatalf("good settings snapshot = %+v", got)
 	}
 }
+
+func TestCreatorMetricsTaskSkipsBlockedUserCountWhenSyncDisabled(t *testing.T) {
+	t.Parallel()
+
+	var blockedCountCreators []string
+	sink := &creatorMetricsSinkStub{}
+	task := creatorMetricsTask{
+		store: creatorMetricsStoreStub{
+			listCreatorsFn: func(context.Context) ([]core.Creator, error) {
+				return []core.Creator{
+					{ID: "c-on", BlocklistSyncEnabled: true},
+					{ID: "c-off", BlocklistSyncEnabled: false},
+				}, nil
+			},
+			listManagedGroupsFn: func(context.Context, string) ([]core.ManagedGroup, error) { return nil, nil },
+			subscriberCountFn:   func(context.Context, string) (int64, error) { return 3, nil },
+			blockedUserCountFn: func(_ context.Context, creatorID string) (int64, error) {
+				blockedCountCreators = append(blockedCountCreators, creatorID)
+				return 5, nil
+			},
+			trackedGroupCountFn:   func(context.Context, int64) (int, error) { return 0, nil },
+			untrackedGroupCountFn: func(context.Context, int64) (int, error) { return 0, nil },
+		},
+		sink:   sink,
+		logger: slog.New(slog.DiscardHandler),
+	}
+
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(blockedCountCreators) != 1 || blockedCountCreators[0] != "c-on" {
+		t.Fatalf("CreatorBlockedUserCount called for %v, want [c-on] only", blockedCountCreators)
+	}
+	if sink.snapshots["c-on"].blocked != 5 || sink.snapshots["c-off"].blocked != 0 {
+		t.Fatalf("blocked counts = (on=%d, off=%d), want (5, 0)", sink.snapshots["c-on"].blocked, sink.snapshots["c-off"].blocked)
+	}
+}

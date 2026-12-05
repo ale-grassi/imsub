@@ -115,6 +115,7 @@ type Dependencies struct {
 type controllerStore interface {
 	UserIdentity(ctx context.Context, telegramUserID int64) (core.UserIdentity, bool, error)
 	SaveOAuthState(ctx context.Context, state string, payload core.OAuthStatePayload, ttl time.Duration) error
+	UpdateOAuthState(ctx context.Context, state string, payload core.OAuthStatePayload, ttl time.Duration) error
 	DeleteOAuthState(ctx context.Context, state string) (core.OAuthStatePayload, error)
 	Creator(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	OwnedCreatorForUser(ctx context.Context, ownerTelegramID int64) (core.Creator, bool, error)
@@ -173,6 +174,16 @@ type Bot struct {
 
 	botUsernameMu     sync.Mutex
 	botUsernameCached string
+
+	msgDebounceMu      sync.Mutex
+	msgDebounce        map[groupMemberKey]time.Time
+	msgDebounceSweptAt time.Time
+
+	dauThrottleMu      sync.Mutex
+	dauLastTracked     map[int64]time.Time
+	dauThrottleSweptAt time.Time
+
+	now func() time.Time
 }
 
 // New creates a Telegram bot from dependencies.
@@ -217,6 +228,13 @@ func (c *Bot) log() *slog.Logger {
 		return slog.Default()
 	}
 	return c.logger
+}
+
+func (c *Bot) clock() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now().UTC()
 }
 
 // SetViewerAccessUseCase wires the Telegram viewer access use case after controller construction.

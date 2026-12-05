@@ -34,6 +34,10 @@ const (
 	eventStatusNotificationUnban                = "notification_unban"
 	eventStatusNotificationOther                = "notification_other"
 	eventStatusIgnoredMessageType               = "ignored_message_type"
+
+	// EventSub deduplication TTL exceeds Twitch's 10-minute signature replay
+	// window with comfortable margin while avoiding 24h key retention in Redis.
+	eventSubDedupTTL = 1 * time.Hour
 )
 
 // EventSubWebhook verifies and processes Twitch EventSub webhook deliveries.
@@ -111,6 +115,14 @@ func (c *Controller) EventSubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Temporary channel timeouts are no-ops for blocklist sync; short-circuit
+	// them before touching Redis deduplication keys.
+	if messageType == "notification" && env.Subscription.Type == core.EventTypeChannelBan && !env.Event.IsPermanent {
+		result = eventStatusNotificationBan
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	alreadyProcessed, err := c.store.EventProcessed(ctx, messageID)
 	if err != nil {
 		result = eventStatusRedisError
@@ -127,7 +139,7 @@ func (c *Controller) EventSubWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	markProcessed := func() bool {
-		alreadyProcessed, err := c.store.MarkEventProcessed(ctx, messageID, 24*time.Hour)
+		alreadyProcessed, err := c.store.MarkEventProcessed(ctx, messageID, eventSubDedupTTL)
 		if err != nil {
 			result = eventStatusRedisError
 			WriteHTTPError(w, BadGatewayError("redis error", err))

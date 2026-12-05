@@ -138,19 +138,7 @@ func Run() error {
 	}
 
 	eventSubSvc := core.NewEventSubService(s, twitchAPI, logger)
-	var blocklistSvc *core.CreatorBlocklistService
-	reconcileSvc := core.NewReconcilerService(s, func(ctx context.Context, creator core.Creator) (int, error) {
-		count, err := eventSubSvc.DumpCurrentSubscribers(ctx, creator)
-		if err != nil {
-			return count, fmt.Errorf("dump current subscribers: %w", err)
-		}
-		if blocklistSvc != nil {
-			if _, err := blocklistSvc.SyncCreatorBlocklist(ctx, creator); err != nil {
-				return count, fmt.Errorf("sync creator blocklist: %w", err)
-			}
-		}
-		return count, nil
-	}, logger)
+	reconcileSvc := core.NewReconcilerService(s, eventSubSvc.DumpCurrentSubscribers, logger)
 	oauthSvc := core.NewOAuthService(s, twitchAPI)
 	creatorSvc := core.NewCreatorService(s, eventSubSvc, logger)
 	creatorStatusUC := usecase.NewCreatorStatusUseCase(creatorSvc, eventSink)
@@ -170,7 +158,9 @@ func Run() error {
 	tgGroups := telegramgroups.New(tgBot, tgLimiter, logger, s, eventSink)
 	var godAccess = core.NewGodAccessChecker(cfg.GodTelegramUserIDs...)
 	integrityTask := jobs.NewIntegrityAuditTask(s, logger, eventSink)
-	blocklistSvc = core.NewCreatorBlocklistService(s, twitchAPI, tgGroups, logger)
+	blocklistSvc := core.NewCreatorBlocklistService(s, twitchAPI, tgGroups, logger)
+	blocklistReconcileSvc := core.NewReconcilerService(s, blocklistSvc.SyncCreatorBlocklist, logger)
+	blocklistTask := jobs.NewBlocklistTask(blocklistReconcileSvc)
 	var groupBootstrapSvc *core.GroupBootstrapService
 	var mtprotoClient *telegrammtproto.Client
 	if cfg.MTProtoEnabled() {
@@ -382,9 +372,17 @@ func Run() error {
 	})
 	g.Go(func() error {
 		return jobRunner.RunScheduled(gctx, jobs.Schedule{
+			Task:         blocklistTask,
+			InitialDelay: jitteredDelay(90 * time.Second),
+			Interval:     1 * time.Hour,
+			Timeout:      10 * time.Minute,
+		})
+	})
+	g.Go(func() error {
+		return jobRunner.RunScheduled(gctx, jobs.Schedule{
 			Task:         integrityTask,
 			InitialDelay: jitteredDelay(120 * time.Second),
-			Interval:     2 * time.Hour,
+			Interval:     24 * time.Hour,
 			Timeout:      15 * time.Minute,
 		})
 	})
@@ -392,7 +390,7 @@ func Run() error {
 		return jobRunner.RunScheduled(gctx, jobs.Schedule{
 			Task:         gracePolicyTask,
 			InitialDelay: jitteredDelay(120 * time.Second),
-			Interval:     1 * time.Hour,
+			Interval:     3 * time.Hour,
 			Timeout:      15 * time.Minute,
 		})
 	})
@@ -408,7 +406,7 @@ func Run() error {
 		return jobRunner.RunScheduled(gctx, jobs.Schedule{
 			Task:         memberTagSyncTask,
 			InitialDelay: jitteredDelay(90 * time.Second),
-			Interval:     15 * time.Minute,
+			Interval:     1 * time.Hour,
 			Timeout:      10 * time.Minute,
 		})
 	})
@@ -430,7 +428,7 @@ func Run() error {
 		return jobRunner.RunScheduled(gctx, jobs.Schedule{
 			Task:         productMetricsTask,
 			InitialDelay: jitteredDelay(60 * time.Second),
-			Interval:     5 * time.Minute,
+			Interval:     30 * time.Minute,
 			Timeout:      2 * time.Minute,
 		})
 	})
@@ -438,7 +436,7 @@ func Run() error {
 		return jobRunner.RunScheduled(gctx, jobs.Schedule{
 			Task:         creatorMetricsTask,
 			InitialDelay: jitteredDelay(60 * time.Second),
-			Interval:     15 * time.Minute,
+			Interval:     1 * time.Hour,
 			Timeout:      4 * time.Minute,
 		})
 	})

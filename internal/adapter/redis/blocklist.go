@@ -93,18 +93,33 @@ func (s *Store) CleanupCreatorBlocklistDump(ctx context.Context, tmpKey string) 
 	}
 }
 
+const blocklistBatchSize = 500
+
 // ForEachCreatorBlockedUser scans the creator's synced blocklist without loading
 // the complete set into memory.
 func (s *Store) ForEachCreatorBlockedUser(ctx context.Context, creatorID string, fn func(twitchUserID string) error) error {
+	return s.ForEachCreatorBlockedUserBatch(ctx, creatorID, func(userIDs []string) error {
+		for _, userID := range userIDs {
+			if err := fn(userID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// ForEachCreatorBlockedUserBatch scans the creator's synced blocklist in pages
+// so callers can batch downstream lookups per page.
+func (s *Store) ForEachCreatorBlockedUserBatch(ctx context.Context, creatorID string, fn func(twitchUserIDs []string) error) error {
 	key := keyCreatorBlockedUsers(creatorID)
 	var cursor uint64
 	for {
-		userIDs, nextCursor, err := s.rdb.SScan(ctx, key, cursor, "*", 500).Result()
+		userIDs, nextCursor, err := s.rdb.SScan(ctx, key, cursor, "*", blocklistBatchSize).Result()
 		if err != nil {
 			return fmt.Errorf("redis sscan creator blocked users: %w", err)
 		}
-		for _, userID := range userIDs {
-			if err := fn(userID); err != nil {
+		if len(userIDs) > 0 {
+			if err := fn(userIDs); err != nil {
 				return err
 			}
 		}
@@ -129,4 +144,40 @@ func (s *Store) ResolveTelegramUserIDByTwitch(ctx context.Context, twitchUserID 
 		return 0, false, fmt.Errorf("parse telegram user id %q: %w", raw, parseErr)
 	}
 	return id, true, nil
+}
+
+// ResolveTelegramUserIDsByTwitch resolves a batch of Twitch user IDs to linked
+// Telegram user IDs using chunked MGET calls.
+func (s *Store) ResolveTelegramUserIDsByTwitch(ctx context.Context, twitchUserIDs []string) (map[string]int64, error) {
+	if len(twitchUserIDs) == 0 {
+		return map[string]int64{}, nil
+	}
+	resolved := make(map[string]int64)
+	for start := 0; start < len(twitchUserIDs); start += blocklistBatchSize {
+		end := min(start+blocklistBatchSize, len(twitchUserIDs))
+		chunk := twitchUserIDs[start:end]
+		keys := make([]string, len(chunk))
+		for i, id := range chunk {
+			keys[i] = keyTwitchToTelegram(id)
+		}
+		vals, err := s.rdb.MGet(ctx, keys...).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis mget twitch mappings: %w", err)
+		}
+		for i, val := range vals {
+			if val == nil {
+				continue
+			}
+			raw, ok := val.(string)
+			if !ok {
+				raw = fmt.Sprint(val)
+			}
+			id, parseErr := strconv.ParseInt(raw, 10, 64)
+			if parseErr != nil {
+				return nil, fmt.Errorf("parse telegram user id %q: %w", raw, parseErr)
+			}
+			resolved[chunk[i]] = id
+		}
+	}
+	return resolved, nil
 }

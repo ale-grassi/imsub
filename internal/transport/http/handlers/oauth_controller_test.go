@@ -170,6 +170,38 @@ func TestTwitchCallbackViewerSaveFailedRendersStartGuidance(t *testing.T) {
 	}
 }
 
+func TestTwitchCallbackHappyPathSkipsPreviewOAuthStateGet(t *testing.T) {
+	t.Parallel()
+	if err := i18n.Ensure(); err != nil {
+		t.Fatalf("i18n.Ensure() error = %v", err)
+	}
+
+	previewCalls := 0
+	c := testController(&oauthFakeStore{
+		getOAuthStateFn: func(context.Context, string) (core.OAuthStatePayload, error) {
+			previewCalls++
+			return core.OAuthStatePayload{}, nil
+		},
+		deleteOAuthStateFn: func(_ context.Context, _ string) (core.OAuthStatePayload, error) {
+			return core.OAuthStatePayload{Mode: core.OAuthModeViewer, Language: "en"}, nil
+		},
+	}, &oauthFakeObserver{}, nil)
+	c.viewer = func(context.Context, string, core.OAuthStatePayload, string) (string, string, error) {
+		return "ok", "Alice", nil
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/callback?state=good&code=code-1", nil)
+	rec := httptest.NewRecorder()
+	c.TwitchCallback(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("TwitchCallback(ok).StatusCode = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if previewCalls != 0 {
+		t.Fatalf("OAuthState preview GET calls = %d, want 0 on happy path", previewCalls)
+	}
+}
+
 func TestOAuthStartCreatorScope(t *testing.T) {
 	t.Parallel()
 	if err := i18n.Ensure(); err != nil {

@@ -5,30 +5,22 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-// AddTrackedGroupMember records telegramUserID as a tracked member of chatID.
-func (s *Store) AddTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64, source string, at time.Time) error {
-	if at.IsZero() {
-		at = time.Now().UTC()
-	}
+// AddTrackedGroupMember records telegramUserID as a tracked member of chatID,
+// clearing any untracked membership and untracked metadata hash in the same
+// pipeline.
+func (s *Store) AddTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64, _ string, _ time.Time) error {
 	tgStr := strconv.FormatInt(telegramUserID, 10)
 	chatStr := strconv.FormatInt(chatID, 10)
-	metaKey := keyTrackedGroupMemberMeta(chatID, telegramUserID)
 
 	pipe := s.rdb.Pipeline()
 	pipe.SAdd(ctx, keyTrackedGroupMembers(chatID), tgStr)
 	pipe.SRem(ctx, keyUntrackedGroupMembers(chatID), tgStr)
 	pipe.SAdd(ctx, keyUserTrackedGroups(telegramUserID), chatStr)
-	pipe.HSet(ctx, metaKey, map[string]string{
-		"state":         "tracked",
-		"source":        source,
-		"first_seen_at": at.UTC().Format(time.RFC3339),
-		"last_seen_at":  at.UTC().Format(time.RFC3339),
-		"last_status":   "member",
-		"telegram_user": tgStr,
-		"group_chat_id": chatStr,
-	})
+	pipe.Del(ctx, keyTrackedGroupMemberMeta(chatID, telegramUserID))
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("redis exec add tracked group member: %w", err)
 	}
@@ -55,6 +47,63 @@ func (s *Store) IsTrackedGroupMember(ctx context.Context, chatID, telegramUserID
 		return false, fmt.Errorf("redis sismember tracked group member: %w", err)
 	}
 	return res, nil
+}
+
+// AreTrackedGroupMembers reports which of telegramUserIDs are currently in the
+// tracked set for chatID using chunked SMISMEMBER calls.
+func (s *Store) AreTrackedGroupMembers(ctx context.Context, chatID int64, telegramUserIDs []int64) (map[int64]bool, error) {
+	if len(telegramUserIDs) == 0 {
+		return map[int64]bool{}, nil
+	}
+	tracked := make(map[int64]bool, len(telegramUserIDs))
+	key := keyTrackedGroupMembers(chatID)
+	for start := 0; start < len(telegramUserIDs); start += blocklistBatchSize {
+		end := min(start+blocklistBatchSize, len(telegramUserIDs))
+		chunk := telegramUserIDs[start:end]
+		members := make([]any, len(chunk))
+		for i, uid := range chunk {
+			members[i] = strconv.FormatInt(uid, 10)
+		}
+		flags, err := s.rdb.SMIsMember(ctx, key, members...).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smismember tracked group members: %w", err)
+		}
+		for i, ok := range flags {
+			if ok {
+				tracked[chunk[i]] = true
+			}
+		}
+	}
+	return tracked, nil
+}
+
+// IsTrackedGroupMembers reports which of chatIDs currently have telegramUserID
+// in their authoritative tracked member set, using a single pipelined batch of
+// SISMEMBER checks.
+func (s *Store) IsTrackedGroupMembers(ctx context.Context, chatIDs []int64, telegramUserID int64) (map[int64]bool, error) {
+	if len(chatIDs) == 0 {
+		return map[int64]bool{}, nil
+	}
+	tgStr := strconv.FormatInt(telegramUserID, 10)
+	pipe := s.rdb.Pipeline()
+	cmds := make([]*redis.BoolCmd, len(chatIDs))
+	for i, chatID := range chatIDs {
+		cmds[i] = pipe.SIsMember(ctx, keyTrackedGroupMembers(chatID), tgStr)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return nil, fmt.Errorf("redis exec sismember tracked group members: %w", err)
+	}
+	tracked := make(map[int64]bool, len(chatIDs))
+	for i, chatID := range chatIDs {
+		ok, err := cmds[i].Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis sismember tracked group %d: %w", chatID, err)
+		}
+		if ok {
+			tracked[chatID] = true
+		}
+	}
+	return tracked, nil
 }
 
 // CountTrackedGroupMembers returns the number of tracked members in chatID.
