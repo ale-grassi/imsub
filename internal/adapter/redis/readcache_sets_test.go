@@ -467,8 +467,17 @@ func TestConcurrentMembershipAndSubscriberWritesMatchRedis(t *testing.T) {
 	}
 
 	// Assert cached membership matches Redis truth for every user and subscriber.
+	untrackedIDs, err := s.ListUntrackedGroupMemberIDs(ctx, -2001)
+	if err != nil {
+		t.Fatalf("cached untracked list: %v", err)
+	}
+	cachedUntrackedSet := make(map[int64]bool, len(untrackedIDs))
+	for _, uid := range untrackedIDs {
+		cachedUntrackedSet[uid] = true
+	}
 	for _, uid := range []int64{1, 2, 3} {
-		redisTracked, err := s.rdb.SIsMember(ctx, keyTrackedGroupMembers(-2001), string(rune('0'+uid))).Result()
+		uidStr := string(rune('0' + uid))
+		redisTracked, err := s.rdb.SIsMember(ctx, keyTrackedGroupMembers(-2001), uidStr).Result()
 		if err != nil {
 			t.Fatalf("redis tracked sismember: %v", err)
 		}
@@ -478,6 +487,39 @@ func TestConcurrentMembershipAndSubscriberWritesMatchRedis(t *testing.T) {
 		}
 		if cachedTracked != redisTracked {
 			t.Fatalf("user %d tracked mismatch: cache=%t redis=%t", uid, cachedTracked, redisTracked)
+		}
+		redisUntrackedMember, err := s.rdb.SIsMember(ctx, keyUntrackedGroupMembers(-2001), uidStr).Result()
+		if err != nil {
+			t.Fatalf("redis untracked sismember: %v", err)
+		}
+		if cachedUntrackedSet[uid] != redisUntrackedMember {
+			t.Fatalf("user %d untracked mismatch: cache=%t redis=%t", uid, cachedUntrackedSet[uid], redisUntrackedMember)
+		}
+	}
+	// Promoting each user via AddTrackedGroupMember must enforce tracked/untracked
+	// mutual exclusion in both Redis and the in-process cache.
+	var promoteWG sync.WaitGroup
+	for _, uid := range []int64{1, 2, 3} {
+		promoteWG.Go(func() {
+			_ = s.AddTrackedGroupMember(ctx, -2001, uid, "promote", time.Now().UTC())
+		})
+	}
+	promoteWG.Wait()
+	untrackedAfterPromote, err := s.ListUntrackedGroupMemberIDs(ctx, -2001)
+	if err != nil {
+		t.Fatalf("untracked list after promote: %v", err)
+	}
+	for _, uid := range []int64{1, 2, 3} {
+		tracked, err := s.IsTrackedGroupMember(ctx, -2001, uid)
+		if err != nil || !tracked {
+			t.Fatalf("user %d after promote tracked = (%t, %v), want true", uid, tracked, err)
+		}
+		if slices.Contains(untrackedAfterPromote, uid) {
+			t.Fatalf("user %d is both tracked and untracked in cache after promote", uid)
+		}
+		redisUntrackedMember, err := s.rdb.SIsMember(ctx, keyUntrackedGroupMembers(-2001), string(rune('0'+uid))).Result()
+		if err != nil || redisUntrackedMember {
+			t.Fatalf("user %d is both tracked and untracked in redis after promote (%t, %v)", uid, redisUntrackedMember, err)
 		}
 	}
 	redisUntracked, err := s.rdb.SCard(ctx, keyUntrackedGroupMembers(-2001)).Result()

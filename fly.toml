@@ -27,7 +27,7 @@ primary_region = "fra"
     hard_limit = 50
 
   [[http_service.checks]]
-    grace_period = "10s"
+    grace_period = "30s"
     interval = "60s"
     method = "GET"
     timeout = "5s"
