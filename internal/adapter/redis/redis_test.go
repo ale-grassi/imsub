@@ -197,6 +197,9 @@ func TestDeleteAllUserDataRemovesTrackedGroupLinks(t *testing.T) {
 	if err := s.UpsertManagedGroup(ctx, core.ManagedGroup{ChatID: 501, CreatorID: "creator-42", GroupName: "Group 501"}); err != nil {
 		t.Fatalf("seed managed group failed: %v", err)
 	}
+	if err := s.UpsertUntrackedGroupMember(ctx, 500, 42, "test", "member", time.Now().UTC()); err != nil {
+		t.Fatalf("seed untracked before promote failed: %v", err)
+	}
 	if err := s.AddTrackedGroupMember(ctx, 500, 42, "test", time.Now().UTC()); err != nil {
 		t.Fatalf("seed tracked group failed: %v", err)
 	}
@@ -205,8 +208,11 @@ func TestDeleteAllUserDataRemovesTrackedGroupLinks(t *testing.T) {
 	}
 	metaKey := keyTrackedGroupMemberMeta(500, 42)
 	untrackedMetaKey := keyTrackedGroupMemberMeta(501, 42)
-	if exists, err := s.rdb.Exists(ctx, metaKey).Result(); err != nil || exists != 1 {
-		t.Fatalf("tracked member meta key should exist before delete, exists=%d err=%v", exists, err)
+	if exists, err := s.rdb.Exists(ctx, metaKey).Result(); err != nil || exists != 0 {
+		t.Fatalf("tracked member meta key should be deleted on AddTrackedGroupMember, exists=%d err=%v", exists, err)
+	}
+	if isUntracked, err := s.rdb.SIsMember(ctx, keyUntrackedGroupMembers(500), "42").Result(); err != nil || isUntracked {
+		t.Fatalf("promoted user should be cleared from untracked set, member=%t err=%v", isUntracked, err)
 	}
 	if exists, err := s.rdb.Exists(ctx, untrackedMetaKey).Result(); err != nil || exists != 1 {
 		t.Fatalf("untracked member meta key should exist before delete, exists=%d err=%v", exists, err)
@@ -836,5 +842,228 @@ func TestIsDifferentTwitchLinkError(t *testing.T) {
 				t.Fatalf("unexpected result: got=%v want=%v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestBatchBlocklistAndMembershipHelpers(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if _, err := s.SaveUserIdentityOnly(ctx, 101, "tw-1", "u1", "U1", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly(101) error = %v", err)
+	}
+	if _, err := s.SaveUserIdentityOnly(ctx, 102, "tw-2", "u2", "U2", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly(102) error = %v", err)
+	}
+
+	resolved, err := s.ResolveTelegramUserIDsByTwitch(ctx, []string{"tw-1", "tw-missing", "tw-2"})
+	if err != nil {
+		t.Fatalf("ResolveTelegramUserIDsByTwitch() error = %v", err)
+	}
+	if len(resolved) != 2 || resolved["tw-1"] != 101 || resolved["tw-2"] != 102 {
+		t.Fatalf("resolved = %v, want {tw-1:101, tw-2:102}", resolved)
+	}
+
+	if err := s.AddTrackedGroupMember(ctx, -1001, 101, "test", time.Now().UTC()); err != nil {
+		t.Fatalf("AddTrackedGroupMember() error = %v", err)
+	}
+	tracked, err := s.AreTrackedGroupMembers(ctx, -1001, []int64{101, 102, 103})
+	if err != nil {
+		t.Fatalf("AreTrackedGroupMembers() error = %v", err)
+	}
+	if len(tracked) != 1 || !tracked[101] || tracked[102] {
+		t.Fatalf("tracked = %v, want {101:true}", tracked)
+	}
+
+	if err := s.UpsertUntrackedGroupMember(ctx, -1001, 201, "message", "member", time.Now().UTC()); err != nil {
+		t.Fatalf("UpsertUntrackedGroupMember(201) error = %v", err)
+	}
+	if err := s.UpsertUntrackedGroupMember(ctx, -1001, 202, "message", "member", time.Now().UTC()); err != nil {
+		t.Fatalf("UpsertUntrackedGroupMember(202) error = %v", err)
+	}
+	untrackedIDs, err := s.ListUntrackedGroupMemberIDs(ctx, -1001)
+	if err != nil {
+		t.Fatalf("ListUntrackedGroupMemberIDs() error = %v", err)
+	}
+	slices.Sort(untrackedIDs)
+	if !slices.Equal(untrackedIDs, []int64{201, 202}) {
+		t.Fatalf("untrackedIDs = %v, want [201 202]", untrackedIDs)
+	}
+
+	if err := s.AddCreatorBlockedUser(ctx, "creator-1", "tw-1"); err != nil {
+		t.Fatalf("AddCreatorBlockedUser(tw-1) error = %v", err)
+	}
+	if err := s.AddCreatorBlockedUser(ctx, "creator-1", "tw-2"); err != nil {
+		t.Fatalf("AddCreatorBlockedUser(tw-2) error = %v", err)
+	}
+	var scanned []string
+	if err := s.ForEachCreatorBlockedUserBatch(ctx, "creator-1", func(ids []string) error {
+		scanned = append(scanned, ids...)
+		return nil
+	}); err != nil {
+		t.Fatalf("ForEachCreatorBlockedUserBatch() error = %v", err)
+	}
+	slices.Sort(scanned)
+	if !slices.Equal(scanned, []string{"tw-1", "tw-2"}) {
+		t.Fatalf("scanned blocked = %v, want [tw-1 tw-2]", scanned)
+	}
+}
+
+func TestDeleteManagedGroupDeletesMemberMetaAndTagHashes(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if err := s.UpsertManagedGroup(ctx, core.ManagedGroup{ChatID: -10099, CreatorID: "c1", GroupName: "Temp"}); err != nil {
+		t.Fatalf("UpsertManagedGroup failed: %v", err)
+	}
+	if err := s.AddTrackedGroupMember(ctx, -10099, 10, "test", time.Now().UTC()); err != nil {
+		t.Fatalf("AddTrackedGroupMember failed: %v", err)
+	}
+	if err := s.UpsertUntrackedGroupMember(ctx, -10099, 20, "message", "member", time.Now().UTC()); err != nil {
+		t.Fatalf("UpsertUntrackedGroupMember failed: %v", err)
+	}
+	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -10099, TelegramUserID: 10, Tag: "ViewerTen"}); err != nil {
+		t.Fatalf("UpsertManagedMemberTag failed: %v", err)
+	}
+
+	if err := s.DeleteManagedGroup(ctx, -10099); err != nil {
+		t.Fatalf("DeleteManagedGroup failed: %v", err)
+	}
+
+	for _, key := range []string{
+		keyManagedGroup(-10099),
+		keyTrackedGroupMembers(-10099),
+		keyUntrackedGroupMembers(-10099),
+		keyTrackedGroupMemberMeta(-10099, 20),
+		keyManagedMemberTags(-10099),
+		keyManagedMemberTag(-10099, 10),
+	} {
+		if exists, err := s.rdb.Exists(ctx, key).Result(); err != nil || exists != 0 {
+			t.Fatalf("key %q exists after DeleteManagedGroup = (%d, %v), want 0 nil", key, exists, err)
+		}
+	}
+}
+
+func TestDeleteAllUserDataSweepsDriftedTrackedTagsAndGraceJobs(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if err := s.UpsertCreator(ctx, core.Creator{ID: "c1", TwitchLogin: "streamer", OwnerTelegramID: 99}); err != nil {
+		t.Fatalf("UpsertCreator failed: %v", err)
+	}
+	if err := s.UpsertManagedGroup(ctx, core.ManagedGroup{ChatID: -10077, CreatorID: "c1", GroupName: "VIP"}); err != nil {
+		t.Fatalf("UpsertManagedGroup failed: %v", err)
+	}
+	if _, err := s.SaveUserIdentityOnly(ctx, 42, "tw-42", "alice", "Alice", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly failed: %v", err)
+	}
+	if err := s.AddTrackedGroupMember(ctx, -10077, 42, "test", time.Now().UTC()); err != nil {
+		t.Fatalf("AddTrackedGroupMember failed: %v", err)
+	}
+	// Simulate reverse-index drift: remove the reverse index entry while the
+	// user remains in imsub:group:tracked:-10077.
+	if err := s.rdb.Del(ctx, keyUserTrackedGroups(42)).Err(); err != nil {
+		t.Fatalf("simulate reverse-index drift: %v", err)
+	}
+	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -10077, TelegramUserID: 42, Tag: "Alice"}); err != nil {
+		t.Fatalf("UpsertManagedMemberTag failed: %v", err)
+	}
+	if _, err := s.UpsertSubscriptionEndGrace(ctx, core.PendingSubscriptionEndGrace{
+		CreatorID:      "c1",
+		TwitchUserID:   "tw-42",
+		TelegramUserID: 42,
+		ViewerLogin:    "alice",
+		DueAt:          time.Now().UTC().Add(time.Hour),
+	}); err != nil {
+		t.Fatalf("UpsertSubscriptionEndGrace failed: %v", err)
+	}
+
+	if err := s.DeleteAllUserData(ctx, 42); err != nil {
+		t.Fatalf("DeleteAllUserData failed: %v", err)
+	}
+
+	if tracked, err := s.IsTrackedGroupMember(ctx, -10077, 42); err != nil || tracked {
+		t.Fatalf("drifted tracked membership after erasure = (%t, %v), want false nil", tracked, err)
+	}
+	if exists, err := s.rdb.Exists(ctx, keyManagedMemberTag(-10077, 42)).Result(); err != nil || exists != 0 {
+		t.Fatalf("managed member tag after erasure = (%d, %v), want 0 nil", exists, err)
+	}
+	if tags, err := s.ListManagedMemberTags(ctx, -10077); err != nil || len(tags) != 0 {
+		t.Fatalf("managed member tags after erasure = (%+v, %v), want empty", tags, err)
+	}
+	jobID := s.SubscriptionEndGraceJobID("c1", "tw-42")
+	if exists, err := s.rdb.Exists(ctx, keySubscriptionEndGraceJob(jobID)).Result(); err != nil || exists != 0 {
+		t.Fatalf("grace job after erasure = (%d, %v), want 0 nil", exists, err)
+	}
+	if due, err := s.rdb.ZScore(ctx, keySubscriptionEndGraceDue(), jobID).Result(); err == nil {
+		t.Fatalf("grace due entry still present after erasure: score=%v", due)
+	}
+}
+
+func TestUpdateOAuthStateUsesXXAndDoesNotResurrectConsumedState(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	initial := core.OAuthStatePayload{Mode: core.OAuthModeViewer, TelegramUserID: 7, Language: "en"}
+	if err := s.SaveOAuthState(ctx, "st-xx", initial, 5*time.Minute); err != nil {
+		t.Fatalf("SaveOAuthState failed: %v", err)
+	}
+	updated := initial
+	updated.PromptMessageID = 99
+	if err := s.UpdateOAuthState(ctx, "st-xx", updated, 5*time.Minute); err != nil {
+		t.Fatalf("UpdateOAuthState(existing) failed: %v", err)
+	}
+	got, err := s.OAuthState(ctx, "st-xx")
+	if err != nil || got.PromptMessageID != 99 {
+		t.Fatalf("OAuthState after UpdateOAuthState = (%+v, %v), want PromptMessageID=99", got, err)
+	}
+
+	// Consume state via DeleteOAuthState, then simulate a late prompt-ID update.
+	if _, err := s.DeleteOAuthState(ctx, "st-xx"); err != nil {
+		t.Fatalf("DeleteOAuthState failed: %v", err)
+	}
+	if err := s.UpdateOAuthState(ctx, "st-xx", updated, 5*time.Minute); err != nil {
+		t.Fatalf("UpdateOAuthState(consumed) error = %v, want nil", err)
+	}
+	if exists, err := s.rdb.Exists(ctx, keyOAuthState("st-xx")).Result(); err != nil || exists != 0 {
+		t.Fatalf("consumed OAuth state resurrected: exists=%d err=%v", exists, err)
+	}
+}
+
+func TestDeleteManagedGroupChunksMoreThan500Keys(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	const chatID int64 = -100555
+	if err := s.UpsertManagedGroup(ctx, core.ManagedGroup{ChatID: chatID, CreatorID: "c1", GroupName: "Large"}); err != nil {
+		t.Fatalf("UpsertManagedGroup failed: %v", err)
+	}
+	now := time.Now().UTC()
+	const total = 520
+	for i := int64(1); i <= total; i++ {
+		if err := s.UpsertUntrackedGroupMember(ctx, chatID, i, "message", "member", now); err != nil {
+			t.Fatalf("UpsertUntrackedGroupMember(%d) failed: %v", i, err)
+		}
+	}
+
+	if err := s.DeleteManagedGroup(ctx, chatID); err != nil {
+		t.Fatalf("DeleteManagedGroup failed: %v", err)
+	}
+
+	for _, uid := range []int64{1, 250, 500, 501, total} {
+		key := keyTrackedGroupMemberMeta(chatID, uid)
+		if exists, err := s.rdb.Exists(ctx, key).Result(); err != nil || exists != 0 {
+			t.Fatalf("meta key %q exists after chunked DeleteManagedGroup = (%d, %v), want 0 nil", key, exists, err)
+		}
 	}
 }

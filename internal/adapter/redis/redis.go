@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"imsub/internal/events"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/redis/go-redis/v9/maintnotifications"
 )
 
 const schemaVersionCurrent = 4
@@ -57,6 +59,8 @@ func NewStore(redisURL string, logger *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("redis parse url: %w", err)
 	}
+	opts.DisableIdentity = true
+	opts.MaintNotificationsConfig = &maintnotifications.Config{Mode: maintnotifications.ModeDisabled}
 	client := redis.NewClient(opts)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -226,6 +230,7 @@ func isTemporaryDumpKey(key string) bool {
 }
 
 type backupSkipTrackingKey struct{}
+type readCacheSkipInvalidationKey struct{}
 
 func skipBackupTracking(ctx context.Context) context.Context {
 	return context.WithValue(ctx, backupSkipTrackingKey{}, true)
@@ -233,6 +238,15 @@ func skipBackupTracking(ctx context.Context) context.Context {
 
 func backupTrackingSkipped(ctx context.Context) bool {
 	v, _ := ctx.Value(backupSkipTrackingKey{}).(bool)
+	return v
+}
+
+func skipReadCacheInvalidation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readCacheSkipInvalidationKey{}, true)
+}
+
+func readCacheInvalidationSkipped(ctx context.Context) bool {
+	v, _ := ctx.Value(readCacheSkipInvalidationKey{}).(bool)
 	return v
 }
 
@@ -331,13 +345,16 @@ func (h backupTrackingHook) trackCommand(ctx context.Context, cmd redis.Cmder) {
 	if h.store == nil || h.store.rdb == nil {
 		return
 	}
-	dirty, deleted := backupTouchedKeys(cmd)
+	dirty, deleted := touchedKeys(cmd)
 	// Read-cache invalidation applies to every write, even ones excluded from
-	// backup tracking (e.g. RESTORE while loading a backup).
-	h.store.invalidateReadCacheKeys(dirty)
-	h.store.invalidateReadCacheKeys(deleted)
+	// backup tracking (e.g. RESTORE while loading a backup or excluded prefixes),
+	// unless the caller performs a write-through cache update explicitly.
+	if !readCacheInvalidationSkipped(ctx) {
+		h.store.invalidateReadCacheKeys(dirty)
+		h.store.invalidateReadCacheKeys(deleted)
+	}
 	if !backupTrackingSkipped(ctx) {
-		h.store.recordBackupTracking(ctx, dirty, deleted)
+		h.store.recordBackupTracking(ctx, filterBackupExportedKeys(dirty), filterBackupExportedKeys(deleted))
 	}
 }
 
@@ -351,7 +368,7 @@ func (h backupTrackingHook) trackCommands(ctx context.Context, cmds []redis.Cmde
 		if cmd.Err() != nil {
 			continue
 		}
-		dirty, deleted := backupTouchedKeys(cmd)
+		dirty, deleted := touchedKeys(cmd)
 		for _, key := range dirty {
 			dirtySet[key] = struct{}{}
 		}
@@ -361,10 +378,12 @@ func (h backupTrackingHook) trackCommands(ctx context.Context, cmds []redis.Cmde
 	}
 	dirty := mapKeys(dirtySet)
 	deleted := mapKeys(deletedSet)
-	h.store.invalidateReadCacheKeys(dirty)
-	h.store.invalidateReadCacheKeys(deleted)
+	if !readCacheInvalidationSkipped(ctx) {
+		h.store.invalidateReadCacheKeys(dirty)
+		h.store.invalidateReadCacheKeys(deleted)
+	}
 	if !backupTrackingSkipped(ctx) {
-		h.store.recordBackupTracking(ctx, dirty, deleted)
+		h.store.recordBackupTracking(ctx, filterBackupExportedKeys(dirty), filterBackupExportedKeys(deleted))
 	}
 }
 
@@ -459,19 +478,26 @@ func (s *Store) ensureTrackingStateLocked() {
 	}
 }
 
-func backupTouchedKeys(cmd redis.Cmder) (dirty []string, deleted []string) {
+// touchedKeys returns all Redis keys mutated or deleted by cmd, regardless of
+// backup export filtering. Commands whose reply confirms a no-op (e.g. DEL or
+// SREM returning 0) return nil so callers skip unnecessary cache invalidation
+// and backup tracking writes.
+func touchedKeys(cmd redis.Cmder) (dirty []string, deleted []string) {
 	args := cmd.Args()
 	if len(args) < 2 {
 		return nil, nil
 	}
 	name, _ := args[0].(string)
 	name = strings.ToLower(name)
+	if cmdWasNoOp(name, cmd) {
+		return nil, nil
+	}
 	keyAt := func(i int) (string, bool) {
 		if i >= len(args) {
 			return "", false
 		}
 		key, ok := args[i].(string)
-		if !ok || !isBackupExportedKey(key) {
+		if !ok || key == "" {
 			return "", false
 		}
 		return key, true
@@ -492,15 +518,82 @@ func backupTouchedKeys(cmd redis.Cmder) (dirty []string, deleted []string) {
 	case "rename", "renamenx":
 		deleted = appendKey(deleted, 1)
 		dirty = appendKey(dirty, 2)
+	case "eval", "evalsha":
+		if len(args) >= 3 {
+			if numKeys, ok := parseEvalNumKeys(args[2]); ok && numKeys > 0 {
+				for i := range numKeys {
+					idx := 3 + i
+					if idx >= len(args) {
+						break
+					}
+					// Lua scripts may both write and delete any key in KEYS;
+					// marking both lets incremental backups dump existing keys
+					// and tombstone any deleted ones.
+					dirty = appendKey(dirty, idx)
+					deleted = appendKey(deleted, idx)
+				}
+			}
+		}
+	case "hdel", "srem", "spop", "zrem", "zremrangebyscore", "zremrangebyrank":
+		// Removing the last element from a collection deletes the key in Redis;
+		// mark both dirty and deleted so incremental backups dump the key when
+		// elements remain and emit a delete tombstone when it becomes empty.
+		dirty = appendKey(dirty, 1)
+		deleted = appendKey(deleted, 1)
 	case redisCommandSet, "setex", "psetex", "setnx", "getset", "append", "setrange",
 		"incr", "incrby", "incrbyfloat", "decr", "decrby",
-		"hset", "hsetnx", "hdel", "hmset", "hincrby", "hincrbyfloat",
-		redisCommandSAdd, "srem", "spop",
-		"zadd", "zrem", "zincrby", "zremrangebyscore", "zremrangebyrank",
+		"hset", "hsetnx", "hmset", "hincrby", "hincrbyfloat",
+		redisCommandSAdd, "zadd", "zincrby",
 		"expire", "pexpire", "expireat", "pexpireat", "persist", "restore", "restore-asking":
 		dirty = appendKey(dirty, 1)
 	}
 	return dirty, deleted
+}
+
+func cmdWasNoOp(name string, cmd redis.Cmder) bool {
+	switch name {
+	case "del", "unlink", redisCommandSAdd, "srem", "zrem", "hdel", "zremrangebyscore", "zremrangebyrank":
+		if intCmd, ok := cmd.(*redis.IntCmd); ok {
+			return intCmd.Val() == 0
+		}
+	case "hsetnx", "setnx":
+		if boolCmd, ok := cmd.(*redis.BoolCmd); ok {
+			return !boolCmd.Val()
+		}
+	}
+	return false
+}
+
+func parseEvalNumKeys(arg any) (int, bool) {
+	switch v := arg.(type) {
+	case int:
+		return v, v >= 0
+	case int64:
+		return int(v), v >= 0 && v <= math.MaxInt
+	case uint64:
+		if v > math.MaxInt {
+			return 0, false
+		}
+		return int(v), true
+	case string:
+		n, err := strconv.Atoi(v)
+		return n, err == nil && n >= 0
+	default:
+		return 0, false
+	}
+}
+
+func filterBackupExportedKeys(keys []string) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if isBackupExportedKey(key) {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 func stringSliceToAny(values []string) []any {

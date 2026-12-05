@@ -179,19 +179,56 @@ func (c *Bot) KickFromGroup(ctx context.Context, groupChatID int64, telegramUser
 	if c == nil || c.telegramGroups == nil {
 		return nil
 	}
+	c.clearGroupMessageDebounce(groupChatID, telegramUserID)
 	if err := c.telegramGroups.KickFromGroup(ctx, groupChatID, telegramUserID, reason); err != nil {
 		return fmt.Errorf("kick from group via group ops: %w", err)
 	}
 	return nil
 }
 
+const (
+	dauThrottleWindow     = 30 * time.Minute
+	maxDAUThrottleEntries = 20_000
+)
+
 func (c *Bot) trackTelegramActiveUser(ctx context.Context, telegramUserID int64) {
 	if c == nil || c.store == nil || telegramUserID == 0 {
 		return
 	}
-	if err := c.store.TrackTelegramActiveUser(ctx, telegramUserID, time.Now().UTC()); err != nil {
-		c.log().Warn("track telegram active user failed", "telegram_user_id", telegramUserID, "error", err)
+	now := c.clock()
+	c.dauThrottleMu.Lock()
+	if c.dauLastTracked != nil {
+		if last, ok := c.dauLastTracked[telegramUserID]; ok && now.Sub(last) < dauThrottleWindow {
+			c.dauThrottleMu.Unlock()
+			return
+		}
 	}
+	c.dauThrottleMu.Unlock()
+
+	if err := c.store.TrackTelegramActiveUser(ctx, telegramUserID, now); err != nil {
+		c.log().Warn("track telegram active user failed", "telegram_user_id", telegramUserID, "error", err)
+		return
+	}
+
+	c.dauThrottleMu.Lock()
+	if c.dauLastTracked == nil {
+		c.dauLastTracked = make(map[int64]time.Time)
+	}
+	if _, exists := c.dauLastTracked[telegramUserID]; !exists && len(c.dauLastTracked) >= maxDAUThrottleEntries {
+		if c.dauThrottleSweptAt.IsZero() || now.Sub(c.dauThrottleSweptAt) >= botCacheSweepMinInterval {
+			for uid, ts := range c.dauLastTracked {
+				if now.Sub(ts) >= dauThrottleWindow {
+					delete(c.dauLastTracked, uid)
+				}
+			}
+			c.dauThrottleSweptAt = now
+		}
+		if len(c.dauLastTracked) >= maxDAUThrottleEntries {
+			clear(c.dauLastTracked)
+		}
+	}
+	c.dauLastTracked[telegramUserID] = now
+	c.dauThrottleMu.Unlock()
 }
 
 func (c *Bot) recordTelegramCommand(ctx context.Context, telegramUserID int64, command, chatType string) {
@@ -563,6 +600,7 @@ func (c *Bot) onChatJoinRequest(ctx *tghandler.Context, req telego.ChatJoinReque
 		c.log().Warn("Approve join request failed", "user_id", req.From.ID, "chat_id", req.Chat.ID, "error", err)
 		return nil
 	}
+	c.clearGroupMessageDebounce(req.Chat.ID, req.From.ID)
 	if group, ok, loadErr := c.store.ManagedGroupByChatID(ctx, req.Chat.ID); loadErr != nil {
 		c.log().Warn("ManagedGroupByChatID after join approval failed", "chat_id", req.Chat.ID, "telegram_user_id", req.From.ID, "error", loadErr)
 	} else if ok {
@@ -650,11 +688,6 @@ func (c *Bot) HandleSubscriptionStart(ctx context.Context, broadcasterID, broadc
 	if c.viewerAccess == nil || c.store == nil {
 		return nil
 	}
-	if c.subscriptionEnd != nil {
-		if err := c.subscriptionEnd.CancelGrace(ctx, broadcasterID, twitchUserID); err != nil {
-			c.log().Warn("cancel subscription-end grace failed", "broadcaster_id", broadcasterID, "twitch_user_id", twitchUserID, "error", err)
-		}
-	}
 	telegramUserID, found, err := c.store.ResolveTelegramUserIDByTwitch(ctx, twitchUserID)
 	if err != nil {
 		return fmt.Errorf("resolve telegram user by twitch: %w", err)
@@ -662,6 +695,11 @@ func (c *Bot) HandleSubscriptionStart(ctx context.Context, broadcasterID, broadc
 	if !found {
 		c.log().Debug("skip subscription start dm for unlinked twitch user", "broadcaster_id", broadcasterID, "twitch_user_id", twitchUserID)
 		return nil
+	}
+	if c.subscriptionEnd != nil {
+		if err := c.subscriptionEnd.CancelGrace(ctx, broadcasterID, twitchUserID); err != nil {
+			c.log().Warn("cancel subscription-end grace failed", "broadcaster_id", broadcasterID, "twitch_user_id", twitchUserID, "error", err)
+		}
 	}
 	if c.godAccess != nil && c.godAccess.IsGodTelegramUser(telegramUserID) {
 		return nil

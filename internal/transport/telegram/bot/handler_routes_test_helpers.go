@@ -500,6 +500,7 @@ type routeTestStore struct {
 	consentRecord           core.ConsentRecord
 	consentOK               bool
 	privacyReceipts         []core.PrivacyReceipt
+	trackedAddCalls         int
 }
 
 type routeTestUntrackedUpsert struct {
@@ -564,6 +565,12 @@ func (s *routeTestStore) lastUntrackedMemberUpsert() routeTestUntrackedUpsert {
 	return s.untrackedUpserts[len(s.untrackedUpserts)-1]
 }
 
+func (s *routeTestStore) untrackedUpsertCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.untrackedUpserts)
+}
+
 func (s *routeTestStore) saveOAuthStateCallCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -614,6 +621,10 @@ func (s *routeTestStore) SaveOAuthState(_ context.Context, _ string, payload cor
 	s.savedOAuthStateCalls = append(s.savedOAuthStateCalls, payload)
 	s.savedOAuthStateTTLs = append(s.savedOAuthStateTTLs, ttl)
 	return nil
+}
+
+func (s *routeTestStore) UpdateOAuthState(ctx context.Context, state string, payload core.OAuthStatePayload, ttl time.Duration) error {
+	return s.SaveOAuthState(ctx, state, payload, ttl)
 }
 
 func (s *routeTestStore) ConsentRecord(_ context.Context, telegramUserID int64) (core.ConsentRecord, bool, error) {
@@ -882,6 +893,7 @@ func (s *routeTestStore) IsTrackedGroupMember(_ context.Context, chatID, telegra
 func (s *routeTestStore) AddTrackedGroupMember(_ context.Context, chatID, telegramUserID int64, _ string, _ time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.trackedAddCalls++
 	if s.trackedMembersByGroup == nil {
 		s.trackedMembersByGroup = make(map[int64]map[int64]bool)
 	}
@@ -889,7 +901,19 @@ func (s *routeTestStore) AddTrackedGroupMember(_ context.Context, chatID, telegr
 		s.trackedMembersByGroup[chatID] = make(map[int64]bool)
 	}
 	s.trackedMembersByGroup[chatID][telegramUserID] = true
+	if s.untrackedMembersByGroup != nil && s.untrackedMembersByGroup[chatID] != nil {
+		delete(s.untrackedMembersByGroup[chatID], telegramUserID)
+		if s.untrackedCountByChatID != nil {
+			s.untrackedCountByChatID[chatID] = len(s.untrackedMembersByGroup[chatID])
+		}
+	}
 	return nil
+}
+
+func (s *routeTestStore) trackedAddCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.trackedAddCalls
 }
 
 func (s *routeTestStore) RemoveTrackedGroupMember(_ context.Context, chatID, telegramUserID int64) error {
@@ -959,6 +983,19 @@ func (s *routeTestStore) ListUntrackedGroupMembers(_ context.Context, chatID int
 	out := make([]core.UntrackedGroupMember, 0, len(s.untrackedMembersByGroup[chatID]))
 	for _, member := range s.untrackedMembersByGroup[chatID] {
 		out = append(out, member)
+	}
+	return out, nil
+}
+
+func (s *routeTestStore) ListUntrackedGroupMemberIDs(_ context.Context, chatID int64) ([]int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.untrackedMembersByGroup == nil || s.untrackedMembersByGroup[chatID] == nil {
+		return nil, nil
+	}
+	out := make([]int64, 0, len(s.untrackedMembersByGroup[chatID]))
+	for telegramUserID := range s.untrackedMembersByGroup[chatID] {
+		out = append(out, telegramUserID)
 	}
 	return out, nil
 }
@@ -1082,6 +1119,9 @@ func (routeTestStoreStub) ListTrackedGroupIDsForUser(context.Context, int64) ([]
 func (routeTestStoreStub) ListTrackedGroupMemberIDs(context.Context, int64) ([]int64, error) {
 	return nil, nil
 }
+func (routeTestStoreStub) IsTrackedGroupMembers(context.Context, []int64, int64) (map[int64]bool, error) {
+	return map[int64]bool{}, nil
+}
 func (routeTestStoreStub) CreateMemberCleanupJob(context.Context, core.MemberCleanupJob) (core.MemberCleanupJob, error) {
 	return core.MemberCleanupJob{}, nil
 }
@@ -1105,6 +1145,9 @@ func (routeTestStoreStub) CountUntrackedGroupMembers(context.Context, int64) (in
 	return 0, nil
 }
 func (routeTestStoreStub) ListUntrackedGroupMembers(context.Context, int64) ([]core.UntrackedGroupMember, error) {
+	return nil, nil
+}
+func (routeTestStoreStub) ListUntrackedGroupMemberIDs(context.Context, int64) ([]int64, error) {
 	return nil, nil
 }
 func (routeTestStoreStub) UpsertManagedMemberTag(context.Context, core.ManagedMemberTag) error {
@@ -1165,6 +1208,9 @@ func (routeTestStoreStub) CreatorAuthReconnectRequiredCount(context.Context) (in
 }
 func (routeTestStoreStub) OAuthState(context.Context, string) (core.OAuthStatePayload, error) {
 	return core.OAuthStatePayload{}, nil
+}
+func (routeTestStoreStub) UpdateOAuthState(context.Context, string, core.OAuthStatePayload, time.Duration) error {
+	return nil
 }
 func (routeTestStoreStub) DeleteOAuthState(context.Context, string) (core.OAuthStatePayload, error) {
 	return core.OAuthStatePayload{}, nil

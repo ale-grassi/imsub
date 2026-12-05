@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"imsub/internal/core"
 	"imsub/internal/events"
@@ -219,5 +220,248 @@ func TestDumpJournalReplayEmitsEvent(t *testing.T) {
 	evt := replays[0]
 	if evt.Outcome != "applied" || evt.Fields["set"] != "subscribers" || evt.Count != 1 {
 		t.Fatalf("replay event = outcome=%q set=%q count=%d, want applied/subscribers/1", evt.Outcome, evt.Fields["set"], evt.Count)
+	}
+}
+
+func TestLoadCreatorsByIDsWarmsCacheAndServesOwnerAndCounts(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if err := s.UpsertCreator(ctx, core.Creator{ID: "c2", TwitchLogin: "two", OwnerTelegramID: 10}); err != nil {
+		t.Fatalf("UpsertCreator(c2) failed: %v", err)
+	}
+	if err := s.UpsertCreator(ctx, core.Creator{ID: "c1", TwitchLogin: "one", OwnerTelegramID: 10}); err != nil {
+		t.Fatalf("UpsertCreator(c1) failed: %v", err)
+	}
+	if err := s.UpsertManagedGroup(ctx, core.ManagedGroup{ChatID: -1001, CreatorID: "c1", GroupName: "VIP"}); err != nil {
+		t.Fatalf("UpsertManagedGroup failed: %v", err)
+	}
+
+	// Cold LoadCreatorsByIDs + ListManagedGroups warm both caches.
+	got, err := s.LoadCreatorsByIDs(ctx, []string{"c2"}, nil)
+	if err != nil || len(got) != 1 || got[0].ID != "c2" {
+		t.Fatalf("LoadCreatorsByIDs = (%+v, %v), want [c2]", got, err)
+	}
+	if _, err := s.ListManagedGroups(ctx); err != nil {
+		t.Fatalf("ListManagedGroups failed: %v", err)
+	}
+
+	observer := &countingObserver{}
+	s.SetCommandObserver(observer)
+
+	owned, found, err := s.OwnedCreatorForUser(ctx, 10)
+	if err != nil || !found || owned.ID != "c1" {
+		t.Fatalf("OwnedCreatorForUser(10) = (%+v, %t, %v), want deterministic c1", owned, found, err)
+	}
+	if _, foundGhost, err := s.OwnedCreatorForUser(ctx, 999); err != nil || foundGhost {
+		t.Fatalf("OwnedCreatorForUser(999) = (found=%t, %v), want false nil", foundGhost, err)
+	}
+	if creatorsCount, err := s.CountLinkedCreatorAccounts(ctx); err != nil || creatorsCount != 2 {
+		t.Fatalf("CountLinkedCreatorAccounts = (%d, %v), want (2, nil)", creatorsCount, err)
+	}
+	if groupsCount, err := s.CountManagedGroups(ctx); err != nil || groupsCount != 1 {
+		t.Fatalf("CountManagedGroups = (%d, %v), want (1, nil)", groupsCount, err)
+	}
+	if total := observer.total(); total != 0 {
+		t.Fatalf("redis commands during warm cache reads = %d (%v), want 0", total, observer.counts)
+	}
+}
+
+func TestUpdateCreatorSyncTimestampsWriteThroughWithoutInvalidatingCache(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if err := s.UpsertCreator(ctx, core.Creator{ID: "c1", TwitchLogin: "one", OwnerTelegramID: 1}); err != nil {
+		t.Fatalf("UpsertCreator failed: %v", err)
+	}
+	if _, err := s.ListCreators(ctx); err != nil {
+		t.Fatalf("ListCreators warm-up failed: %v", err)
+	}
+
+	syncAt := time.Date(2026, 4, 1, 12, 30, 45, 0, time.UTC)
+	banAt := time.Date(2026, 4, 1, 13, 0, 0, 0, time.UTC)
+	if err := s.UpdateCreatorLastSync(ctx, "c1", syncAt); err != nil {
+		t.Fatalf("UpdateCreatorLastSync failed: %v", err)
+	}
+	if err := s.UpdateCreatorLastBanSync(ctx, "c1", banAt); err != nil {
+		t.Fatalf("UpdateCreatorLastBanSync failed: %v", err)
+	}
+
+	observer := &countingObserver{}
+	s.SetCommandObserver(observer)
+
+	got, found, err := s.Creator(ctx, "c1")
+	if err != nil || !found {
+		t.Fatalf("Creator(c1) = (%+v, %t, %v), want hit", got, found, err)
+	}
+	if !got.LastSyncAt.Equal(syncAt) || !got.LastBanSyncAt.Equal(banAt) {
+		t.Fatalf("timestamps = (sync=%v, ban=%v), want (%v, %v)", got.LastSyncAt, got.LastBanSyncAt, syncAt, banAt)
+	}
+	if total := observer.total(); total != 0 {
+		t.Fatalf("redis commands after write-through = %d (%v), want 0", total, observer.counts)
+	}
+}
+
+func TestUserIdentityCachePositiveOnlyAndInvalidatesOnLinkAndErasure(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	// Negative lookups must never be cached.
+	if _, ok, err := s.UserIdentity(ctx, 42); err != nil || ok {
+		t.Fatalf("UserIdentity(42) before link = (%t, %v), want false nil", ok, err)
+	}
+	if _, err := s.SaveUserIdentityOnly(ctx, 42, "tw-42", "alice", "Alice", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly failed: %v", err)
+	}
+
+	got, ok, err := s.UserIdentity(ctx, 42)
+	if err != nil || !ok || got.TwitchLogin != "alice" {
+		t.Fatalf("UserIdentity(42) after link = (%+v, %t, %v), want alice", got, ok, err)
+	}
+
+	observer := &countingObserver{}
+	s.SetCommandObserver(observer)
+	gotCached, ok, err := s.UserIdentity(ctx, 42)
+	if err != nil || !ok || gotCached.TwitchLogin != "alice" {
+		t.Fatalf("cached UserIdentity(42) = (%+v, %t, %v), want alice", gotCached, ok, err)
+	}
+	if total := observer.total(); total != 0 {
+		t.Fatalf("redis commands on cached UserIdentity = %d (%v), want 0", total, observer.counts)
+	}
+
+	// Updating display name via SaveUserIdentityOnly invalidates cached entry.
+	if _, err := s.SaveUserIdentityOnly(ctx, 42, "tw-42", "alice_new", "AliceNew", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly update failed: %v", err)
+	}
+	gotUpdated, ok, err := s.UserIdentity(ctx, 42)
+	if err != nil || !ok || gotUpdated.TwitchLogin != "alice_new" {
+		t.Fatalf("UserIdentity(42) after update = (%+v, %t, %v), want alice_new", gotUpdated, ok, err)
+	}
+
+	// Erasure must immediately drop PII from memory.
+	if err := s.DeleteAllUserData(ctx, 42); err != nil {
+		t.Fatalf("DeleteAllUserData failed: %v", err)
+	}
+	if _, ok, err := s.UserIdentity(ctx, 42); err != nil || ok {
+		t.Fatalf("UserIdentity(42) after erasure = (%t, %v), want false nil", ok, err)
+	}
+}
+
+func TestManagedMemberTagsCachePerGroupInvalidation(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -1001, TelegramUserID: 10, Tag: "Alice"}); err != nil {
+		t.Fatalf("UpsertManagedMemberTag(-1001) failed: %v", err)
+	}
+	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -1002, TelegramUserID: 20, Tag: "Bob"}); err != nil {
+		t.Fatalf("UpsertManagedMemberTag(-1002) failed: %v", err)
+	}
+
+	// Warm both groups.
+	if tags, err := s.ListManagedMemberTags(ctx, -1001); err != nil || len(tags) != 1 {
+		t.Fatalf("ListManagedMemberTags(-1001) = (%+v, %v), want 1", tags, err)
+	}
+	if tags, err := s.ListManagedMemberTags(ctx, -1002); err != nil || len(tags) != 1 {
+		t.Fatalf("ListManagedMemberTags(-1002) = (%+v, %v), want 1", tags, err)
+	}
+
+	observer := &countingObserver{}
+	s.SetCommandObserver(observer)
+	if tags, err := s.ListManagedMemberTags(ctx, -1001); err != nil || len(tags) != 1 || tags[0].Tag != "Alice" {
+		t.Fatalf("cached ListManagedMemberTags(-1001) = (%+v, %v), want Alice", tags, err)
+	}
+	if total := observer.total(); total != 0 {
+		t.Fatalf("redis commands on cached ListManagedMemberTags = %d (%v), want 0", total, observer.counts)
+	}
+
+	// Mutating group -1001 must invalidate -1001 while keeping -1002 warm.
+	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -1001, TelegramUserID: 10, Tag: "Alice2"}); err != nil {
+		t.Fatalf("UpsertManagedMemberTag update failed: %v", err)
+	}
+	tags1, err := s.ListManagedMemberTags(ctx, -1001)
+	if err != nil || len(tags1) != 1 || tags1[0].Tag != "Alice2" {
+		t.Fatalf("ListManagedMemberTags(-1001) after update = (%+v, %v), want Alice2", tags1, err)
+	}
+
+	observer2 := &countingObserver{}
+	s.SetCommandObserver(observer2)
+	tags2, err := s.ListManagedMemberTags(ctx, -1002)
+	if err != nil || len(tags2) != 1 || tags2[0].Tag != "Bob" {
+		t.Fatalf("ListManagedMemberTags(-1002) = (%+v, %v), want Bob", tags2, err)
+	}
+	if total := observer2.total(); total != 0 {
+		t.Fatalf("redis commands on unaffected group -1002 = %d (%v), want 0", total, observer2.counts)
+	}
+
+	if err := s.RemoveManagedMemberTag(ctx, -1001, 10); err != nil {
+		t.Fatalf("RemoveManagedMemberTag failed: %v", err)
+	}
+	tagsAfterRemove, err := s.ListManagedMemberTags(ctx, -1001)
+	if err != nil || len(tagsAfterRemove) != 0 {
+		t.Fatalf("ListManagedMemberTags(-1001) after remove = (%+v, %v), want empty", tagsAfterRemove, err)
+	}
+}
+
+func TestPatchCreatorBumpsGenerationRejectingStaleConcurrentLoader(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	s.reads.now = func() time.Time { return now }
+
+	// Two concurrent loaders start on a cold cache and observe the same gen.
+	_, gen1, ok1 := s.reads.cachedCreators()
+	_, gen2, ok2 := s.reads.cachedCreators()
+	if ok1 || ok2 || gen1 != gen2 {
+		t.Fatalf("initial cold cache = (ok1=%t ok2=%t gen1=%d gen2=%d), want false/false equal gens", ok1, ok2, gen1, gen2)
+	}
+
+	// Loader 2 completes and populates cache, then patchCreator updates LastSyncAt.
+	stale := []core.Creator{{ID: "c1", LastSyncAt: now.Add(-time.Hour)}}
+	s.reads.storeCreators(gen2, stale)
+	patchedAt := now.Truncate(time.Second)
+	s.reads.patchCreator("c1", func(c *core.Creator) {
+		c.LastSyncAt = patchedAt
+	})
+
+	// Loader 1 (holding pre-HSET data with gen1) finishes late; storeCreators must reject it.
+	s.reads.storeCreators(gen1, stale)
+
+	got, _, ok := s.reads.cachedCreators()
+	if !ok || len(got) != 1 || !got[0].LastSyncAt.Equal(patchedAt) {
+		t.Fatalf("cached creators after stale concurrent store = (%+v, %t), want LastSyncAt=%v", got, ok, patchedAt)
+	}
+}
+
+func TestUserIdentityCacheInvalidatesOnPlainHSet(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if _, err := s.SaveUserIdentityOnly(ctx, 55, "tw-55", "bob", "Bob", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly failed: %v", err)
+	}
+	got, ok, err := s.UserIdentity(ctx, 55)
+	if err != nil || !ok || got.Language != "en" {
+		t.Fatalf("initial UserIdentity(55) = (%+v, %t, %v), want en", got, ok, err)
+	}
+
+	// Direct HSET to the user hash (e.g. language update) must invalidate via hook.
+	if err := s.rdb.HSet(ctx, keyUserIdentity(55), "language", "it").Err(); err != nil {
+		t.Fatalf("HSet language failed: %v", err)
+	}
+	gotAfter, ok, err := s.UserIdentity(ctx, 55)
+	if err != nil || !ok || gotAfter.Language != "it" {
+		t.Fatalf("UserIdentity(55) after HSet = (%+v, %t, %v), want it", gotAfter, ok, err)
 	}
 }

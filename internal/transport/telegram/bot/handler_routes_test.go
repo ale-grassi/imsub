@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"imsub/internal/core"
 	"imsub/internal/events"
@@ -1379,6 +1380,320 @@ func TestRegisterTelegramHandlersGroupMessageTracksUntrackedUser(t *testing.T) {
 	if got := h.store.lastUntrackedMemberUpsert(); got.telegramUserID != 701 || got.source != "message" {
 		t.Fatalf("last untracked upsert = %+v, want telegram_user_id=701 source=message", got)
 	}
+}
+
+func TestRegisterTelegramHandlersGroupMessageShortCircuitsTrackedMember(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.controller.memberTagSync = core.NewMemberTagSyncService(h.store, h.controller.telegramGroups, nil, nil, nil)
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:               -10045,
+		CreatorID:            "creator-1",
+		GroupName:            "VIP",
+		MemberTagSyncEnabled: true,
+	})
+	if err := h.store.AddTrackedGroupMember(t.Context(), -10045, 710, "seed", time.Now().UTC()); err != nil {
+		t.Fatalf("seed tracked member: %v", err)
+	}
+	beforeAdds := h.store.trackedAddCount()
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 81,
+		Message: &telego.Message{
+			MessageID: 31,
+			Text:      "hi everyone",
+			Chat:      telego.Chat{ID: -10045, Type: telego.ChatTypeSupergroup},
+			From:      &telego.User{ID: 710, IsBot: false},
+		},
+	})
+
+	if got := h.store.trackedAddCount(); got != beforeAdds {
+		t.Fatalf("AddTrackedGroupMember calls = %d, want %d (no write on tracked message)", got, beforeAdds)
+	}
+	h.caller.assertExactMethods(t)
+}
+
+func TestRegisterTelegramHandlersGroupMessageShortCircuitsTrackedGodUser(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.controller.godAccess = core.NewGodAccessChecker(711)
+	h.store.setManagedGroup(core.ManagedGroup{ChatID: -10046, CreatorID: "creator-1", GroupName: "VIP"})
+	if err := h.store.AddTrackedGroupMember(t.Context(), -10046, 711, core.SourceGodList, time.Now().UTC()); err != nil {
+		t.Fatalf("seed tracked god member: %v", err)
+	}
+	beforeAdds := h.store.trackedAddCount()
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 82,
+		Message: &telego.Message{
+			MessageID: 32,
+			Text:      "god message",
+			Chat:      telego.Chat{ID: -10046, Type: telego.ChatTypeSupergroup},
+			From:      &telego.User{ID: 711, IsBot: false},
+		},
+	})
+
+	if got := h.store.trackedAddCount(); got != beforeAdds {
+		t.Fatalf("AddTrackedGroupMember calls = %d, want %d (no write on tracked god message)", got, beforeAdds)
+	}
+}
+
+func TestRegisterTelegramHandlersObserveKicksBlockedLinkedUserRegardlessOfPolicy(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.store.setOwnedCreator(core.Creator{
+		ID:                   "creator-1",
+		TwitchLogin:          "streamer",
+		OwnerTelegramID:      77,
+		BlocklistSyncEnabled: true,
+	})
+	h.store.setViewerIdentity(core.UserIdentity{
+		TelegramUserID: 712,
+		TwitchUserID:   "tw-blocked",
+		TwitchLogin:    "baduser",
+	})
+	h.store.setCreatorBlocked("creator-1", "tw-blocked")
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10047,
+		CreatorID: "creator-1",
+		GroupName: "VIP",
+		Policy:    core.GroupPolicyObserve,
+	})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 83,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10047, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 712, IsBot: false},
+			OldChatMember: &telego.ChatMemberLeft{
+				Status: telego.MemberStatusLeft,
+				User:   telego.User{ID: 712, IsBot: false},
+			},
+			NewChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 712, IsBot: false},
+			},
+		},
+	})
+
+	h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember")
+	if got := h.store.lastUntrackedMemberUpsert(); got.telegramUserID != 0 {
+		t.Fatalf("unexpected untracked upsert %+v for kicked blocked user", got)
+	}
+}
+
+func TestRegisterTelegramHandlersGroupMessageDebouncesNonKickAndClearsOnChatMember(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	h.controller.now = func() time.Time { return now }
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10048,
+		CreatorID: "creator-1",
+		GroupName: "VIP",
+		Policy:    core.GroupPolicyObserve,
+	})
+
+	sendMsg := func(id int) {
+		h.handleUpdate(t, telego.Update{
+			UpdateID: id,
+			Message: &telego.Message{
+				MessageID: id,
+				Text:      "hello",
+				Chat:      telego.Chat{ID: -10048, Type: telego.ChatTypeSupergroup},
+				From:      &telego.User{ID: 720, IsBot: false},
+			},
+		})
+	}
+
+	sendMsg(101)
+	sendMsg(102) // debounced
+	if got := h.store.untrackedUpsertCount(); got != 1 {
+		t.Fatalf("untracked upsert count after debounced message = %d, want 1", got)
+	}
+
+	// A chat_member update must clear the debounce so subsequent messages observe again.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 103,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10048, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 720, IsBot: false},
+			OldChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 720, IsBot: false},
+			},
+			NewChatMember: &telego.ChatMemberLeft{
+				Status: telego.MemberStatusLeft,
+				User:   telego.User{ID: 720, IsBot: false},
+			},
+		},
+	})
+
+	sendMsg(104)
+	if got := h.store.untrackedUpsertCount(); got != 2 {
+		t.Fatalf("untracked upsert count after chat_member cleared debounce = %d, want 2", got)
+	}
+}
+
+func TestRegisterTelegramHandlersGroupMessageNeverDebouncesKickPolicy(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	h.controller.now = func() time.Time { return now }
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10049,
+		CreatorID: "creator-1",
+		GroupName: "VIP",
+		Policy:    core.GroupPolicyKick,
+	})
+	// Seed user as tracked, send message, then untrack them (simulating viewer sync).
+	if err := h.store.AddTrackedGroupMember(t.Context(), -10049, 721, "seed", now); err != nil {
+		t.Fatalf("seed tracked member: %v", err)
+	}
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 201,
+		Message: &telego.Message{
+			MessageID: 201,
+			Text:      "still tracked",
+			Chat:      telego.Chat{ID: -10049, Type: telego.ChatTypeSupergroup},
+			From:      &telego.User{ID: 721, IsBot: false},
+		},
+	})
+	if err := h.store.RemoveTrackedGroupMember(t.Context(), -10049, 721); err != nil {
+		t.Fatalf("untrack member: %v", err)
+	}
+	// Next message immediately afterwards MUST NOT be debounced and must enforce kick.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 202,
+		Message: &telego.Message{
+			MessageID: 202,
+			Text:      "now untracked",
+			Chat:      telego.Chat{ID: -10049, Type: telego.ChatTypeSupergroup},
+			From:      &telego.User{ID: 721, IsBot: false},
+		},
+	})
+
+	h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember")
+}
+
+func TestRegisterTelegramHandlersObserveMessageBlocklistKickRespectsSyncFlag(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sync enabled kicks on message", func(t *testing.T) {
+		t.Parallel()
+
+		h := newRouteTestHarness(t)
+		h.store.setOwnedCreator(core.Creator{
+			ID:                   "creator-1",
+			TwitchLogin:          "streamer",
+			OwnerTelegramID:      77,
+			BlocklistSyncEnabled: true,
+		})
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID: 730,
+			TwitchUserID:   "tw-blocked",
+			TwitchLogin:    "baduser",
+		})
+		h.store.setCreatorBlocked("creator-1", "tw-blocked")
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -10051,
+			CreatorID: "creator-1",
+			GroupName: "VIP",
+			Policy:    core.GroupPolicyObserve,
+		})
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 301,
+			Message: &telego.Message{
+				MessageID: 301,
+				Text:      "hi",
+				Chat:      telego.Chat{ID: -10051, Type: telego.ChatTypeSupergroup},
+				From:      &telego.User{ID: 730, IsBot: false},
+			},
+		})
+		h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember")
+	})
+
+	t.Run("sync disabled does not kick on message", func(t *testing.T) {
+		t.Parallel()
+
+		h := newRouteTestHarness(t)
+		h.store.setOwnedCreator(core.Creator{
+			ID:                   "creator-2",
+			TwitchLogin:          "streamer",
+			OwnerTelegramID:      77,
+			BlocklistSyncEnabled: false,
+		})
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID: 731,
+			TwitchUserID:   "tw-blocked",
+			TwitchLogin:    "baduser",
+		})
+		h.store.setCreatorBlocked("creator-2", "tw-blocked")
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -10052,
+			CreatorID: "creator-2",
+			GroupName: "VIP",
+			Policy:    core.GroupPolicyObserve,
+		})
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 302,
+			Message: &telego.Message{
+				MessageID: 302,
+				Text:      "hi",
+				Chat:      telego.Chat{ID: -10052, Type: telego.ChatTypeSupergroup},
+				From:      &telego.User{ID: 731, IsBot: false},
+			},
+		})
+		h.caller.assertExactMethods(t)
+		if got := h.store.lastUntrackedMemberUpsert(); got.telegramUserID != 731 {
+			t.Fatalf("last untracked upsert = %+v, want user 731 observed as untracked", got)
+		}
+	})
+}
+
+func TestRegisterTelegramHandlersKickGroupBacksOffAfterFailedKick(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	h.controller.now = func() time.Time { return now }
+	h.caller.mu.Lock()
+	h.caller.errByMethod = map[string]error{"banChatMember": errors.New("user is chat administrator")}
+	h.caller.mu.Unlock()
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10053,
+		CreatorID: "creator-1",
+		GroupName: "VIP",
+		Policy:    core.GroupPolicyKick,
+	})
+
+	sendMsg := func(id int) {
+		h.handleUpdate(t, telego.Update{
+			UpdateID: id,
+			Message: &telego.Message{
+				MessageID: id,
+				Text:      "admin chat",
+				Chat:      telego.Chat{ID: -10053, Type: telego.ChatTypeSupergroup},
+				From:      &telego.User{ID: 740, IsBot: false},
+			},
+		})
+	}
+
+	sendMsg(401)
+	now = now.Add(30 * time.Second)
+	sendMsg(402) // backed off within 2m window
+	h.caller.assertExactMethods(t, "banChatMember")
+
+	now = now.Add(2 * time.Minute)
+	sendMsg(403) // backoff expired -> retries kick
+	h.caller.assertExactMethods(t, "banChatMember", "banChatMember")
 }
 
 func TestRegisterTelegramHandlersMyChatMemberRemovalAutoUnregistersManagedGroup(t *testing.T) {

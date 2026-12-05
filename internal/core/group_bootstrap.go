@@ -158,9 +158,6 @@ func (s *GroupBootstrapService) bootstrapAttempt(ctx context.Context, group Mana
 			if err := s.store.AddTrackedGroupMember(ctx, group.ChatID, member.TelegramUserID, SourceMTProtoBootstrap, now); err != nil {
 				return counts, fmt.Errorf("track member %d: %w", member.TelegramUserID, err)
 			}
-			if err := s.store.RemoveUntrackedGroupMember(ctx, group.ChatID, member.TelegramUserID); err != nil {
-				return counts, fmt.Errorf("clear untracked member %d: %w", member.TelegramUserID, err)
-			}
 			counts.tracked++
 			continue
 		}

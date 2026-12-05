@@ -30,19 +30,24 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 	code := r.URL.Query().Get("code")
 	role := oauthPageRoleUnknown
 	lang := i18n.DefaultLanguage
-	if state != "" {
+	loadPreview := func() {
+		if state == "" {
+			return
+		}
 		if previewPayload, err := c.store.OAuthState(ctx, state); err == nil {
 			role = oauthPageRoleFromPayload(previewPayload)
 			lang = oauthPageLanguage(previewPayload)
 		}
 	}
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
+		loadPreview()
 		resultLabel = "denied"
 		pages.RenderOAuthError(w, oauthAuthIncompletePage(lang, role))
 		return
 	}
 
 	if state == "" || code == "" {
+		loadPreview()
 		resultLabel = "missing_params"
 		pages.RenderOAuthError(w, oauthAuthIncompletePage(lang, role))
 		return

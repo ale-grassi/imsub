@@ -152,31 +152,33 @@ func (s *Store) loadCreatorsBySet(ctx context.Context, setKey string, filter fun
 	return s.loadCreatorsByIDsUncached(ctx, ids, filter)
 }
 
-// LoadCreatorsByIDs fetches creators by ID, served from the read cache when
-// fresh, otherwise in a single pipeline; an optional filter applies either way.
+// LoadCreatorsByIDs fetches creators by ID, warming and serving from the full
+// creator read cache so subsequent creator lookups hit memory; an optional
+// filter applies to the returned slice.
 func (s *Store) LoadCreatorsByIDs(ctx context.Context, ids []string, filter func(core.Creator) bool) ([]core.Creator, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	if creators, _, ok := s.cachedCreatorsObserved(ctx); ok {
-		byID := make(map[string]core.Creator, len(creators))
-		for _, c := range creators {
-			byID[c.ID] = c
-		}
-		out := make([]core.Creator, 0, len(ids))
-		for _, id := range ids {
-			c, found := byID[id]
-			if !found {
-				continue
-			}
-			if filter != nil && !filter(c) {
-				continue
-			}
-			out = append(out, c)
-		}
-		return out, nil
+	creators, err := s.ListCreators(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return s.loadCreatorsByIDsUncached(ctx, ids, filter)
+	byID := make(map[string]core.Creator, len(creators))
+	for _, c := range creators {
+		byID[c.ID] = c
+	}
+	out := make([]core.Creator, 0, len(ids))
+	for _, id := range ids {
+		c, found := byID[id]
+		if !found {
+			continue
+		}
+		if filter != nil && !filter(c) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 func (s *Store) loadCreatorsByIDsUncached(ctx context.Context, ids []string, filter func(core.Creator) bool) ([]core.Creator, error) {
@@ -275,6 +277,24 @@ func (s *Store) ListActiveCreatorGroups(ctx context.Context) ([]core.ActiveCreat
 
 // OwnedCreatorForUser returns the creator owned by the given Telegram user.
 func (s *Store) OwnedCreatorForUser(ctx context.Context, ownerTelegramID int64) (core.Creator, bool, error) {
+	if creators, _, ok := s.cachedCreatorsObserved(ctx); ok {
+		var matches []core.Creator
+		for _, c := range creators {
+			if c.OwnerTelegramID == ownerTelegramID {
+				matches = append(matches, c)
+			}
+		}
+		if len(matches) == 0 {
+			return core.Creator{}, false, nil
+		}
+		if len(matches) > 1 {
+			slices.SortFunc(matches, func(a, b core.Creator) int {
+				return strings.Compare(a.ID, b.ID)
+			})
+			s.log().Warn("multiple creators found for owner, selecting first valid deterministically", "owner_telegram_id", ownerTelegramID, "count", len(matches))
+		}
+		return matches[0], true, nil
+	}
 	ids, err := s.rdb.SMembers(ctx, keyCreatorByOwner(ownerTelegramID)).Result()
 	if err != nil {
 		return core.Creator{}, false, fmt.Errorf("redis smembers creator by owner: %w", err)
@@ -456,17 +476,27 @@ func (s *Store) MarkCreatorAuthHealthy(ctx context.Context, creatorID string, at
 
 // UpdateCreatorLastSync stores the timestamp of the last successful subscriber sync.
 func (s *Store) UpdateCreatorLastSync(ctx context.Context, creatorID string, at time.Time) error {
-	if err := s.rdb.HSet(ctx, keyCreator(creatorID), "last_subscriber_sync_at", at.UTC().Format(time.RFC3339)).Err(); err != nil {
+	ts := at.UTC().Truncate(time.Second)
+	if err := s.rdb.HSet(skipReadCacheInvalidation(ctx), keyCreator(creatorID), "last_subscriber_sync_at", ts.Format(time.RFC3339)).Err(); err != nil {
+		s.reads.invalidateCreators()
 		return fmt.Errorf("redis hset creator last sync: %w", err)
 	}
+	s.reads.patchCreator(creatorID, func(c *core.Creator) {
+		c.LastSyncAt = ts
+	})
 	return nil
 }
 
 // UpdateCreatorLastBanSync stores the timestamp of the last successful blocklist sync.
 func (s *Store) UpdateCreatorLastBanSync(ctx context.Context, creatorID string, at time.Time) error {
-	if err := s.rdb.HSet(ctx, keyCreator(creatorID), "last_ban_sync_at", at.UTC().Format(time.RFC3339)).Err(); err != nil {
+	ts := at.UTC().Truncate(time.Second)
+	if err := s.rdb.HSet(skipReadCacheInvalidation(ctx), keyCreator(creatorID), "last_ban_sync_at", ts.Format(time.RFC3339)).Err(); err != nil {
+		s.reads.invalidateCreators()
 		return fmt.Errorf("redis hset creator last ban sync: %w", err)
 	}
+	s.reads.patchCreator(creatorID, func(c *core.Creator) {
+		c.LastBanSyncAt = ts
+	})
 	return nil
 }
 

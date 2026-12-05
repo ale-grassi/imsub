@@ -342,7 +342,7 @@ For the common local flow, use:
 make seed CONFIRM=seed
 ```
 
-Periodic backups write weekly full baselines under `backups/full/` and incremental backups under `backups/incremental/`. Loading an incremental directly from object storage automatically applies its full baseline first, then later incrementals in timestamp order. The backup-load flow uses `RESTORE REPLACE` for key records and deletes tombstoned keys, so it keeps the explicit confirmation requirement. The backup-download flow is read-only and does not require confirmation.
+Periodic backups write weekly full baselines under `backups/full/` and incremental backups under `backups/incremental/`. Loading an incremental directly from object storage automatically applies its full baseline first, then later incrementals in timestamp order. The backup-load flow uses `RESTORE REPLACE` for key records and deletes tombstoned keys, so it keeps the explicit confirmation requirement. The backup-download flow is read-only and does not require confirmation. When loading a backup into the Redis instance of a live deployment, restart the app afterwards so its in-process read caches drop immediately.
 
 ### Pre-commit Hooks
 
@@ -389,7 +389,7 @@ The canonical committed dashboard is:
 ### Implemented Protections
 
 - **EventSub HMAC verification** — validates Twitch webhook signatures
-- **Replay protection** — timestamp tolerance + Redis-based deduplication (24h TTL)
+- **Replay protection** — timestamp tolerance + Redis-based deduplication (1h TTL)
 - **Telegram webhook secret** — validates webhook requests when using webhook mode
 - **HTTP rate limiting** — fixed-window rate limiter on sensitive endpoints
 - **Security headers** — baseline security headers middleware
@@ -560,7 +560,7 @@ If valid, bot stores a managed-group record keyed by `chat_id` and initializes:
 **Webhook processing:**
 - Verifies Twitch HMAC signature
 - Enforces message freshness (±10 minutes)
-- Deduplicates by message ID in Redis (24h TTL)
+- Deduplicates by message ID in Redis (1h TTL)
 - `channel.subscribe` → adds to subscription cache and can proactively DM fresh invites to linked viewers
 - `channel.subscription.end` → removes from cache, kicks from group, notifies user
 

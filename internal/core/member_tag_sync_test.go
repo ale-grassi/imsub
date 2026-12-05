@@ -42,8 +42,13 @@ func (s *memberTagSyncStoreStub) ListTrackedGroupMemberIDs(_ context.Context, ch
 	return append([]int64(nil), s.trackedByGroup[chatID]...), nil
 }
 
-func (s *memberTagSyncStoreStub) ListUntrackedGroupMembers(_ context.Context, chatID int64) ([]UntrackedGroupMember, error) {
-	return append([]UntrackedGroupMember(nil), s.untrackedByGroup[chatID]...), nil
+func (s *memberTagSyncStoreStub) ListUntrackedGroupMemberIDs(_ context.Context, chatID int64) ([]int64, error) {
+	items := s.untrackedByGroup[chatID]
+	out := make([]int64, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.TelegramUserID)
+	}
+	return out, nil
 }
 
 func (s *memberTagSyncStoreStub) ListManagedMemberTags(_ context.Context, chatID int64) ([]ManagedMemberTag, error) {
@@ -555,5 +560,42 @@ func TestMemberTagSyncServiceSyncEnabledGroupsContinuesAfterPermissionDisable(t 
 	}
 	if setter.calls[1].ChatID != 200 || setter.calls[1].TelegramUserID != 20 {
 		t.Fatalf("second setter call = %+v, want group 200 user 20", setter.calls[1])
+	}
+}
+
+func TestMemberTagSyncTrackedPrecedenceOverUntracked(t *testing.T) {
+	t.Parallel()
+
+	store := &memberTagSyncStoreStub{
+		group:   ManagedGroup{ChatID: 100, CreatorID: "c1", MemberTagSyncEnabled: true},
+		groupOK: true,
+		identities: map[int64]UserIdentity{
+			10: {TelegramUserID: 10, TwitchDisplayName: "Viewer One"},
+		},
+		trackedByGroup: map[int64][]int64{100: {10}},
+		untrackedByGroup: map[int64][]UntrackedGroupMember{
+			100: {{ChatID: 100, TelegramUserID: 10}, {ChatID: 100, TelegramUserID: 20}},
+		},
+	}
+	setter := &memberTagSetterStub{}
+	svc := NewMemberTagSyncService(store, setter, nil, nil, nil)
+	svc.now = func() time.Time { return time.Unix(100, 0).UTC() }
+
+	counts, err := svc.SyncGroup(t.Context(), 100, false)
+	if err != nil {
+		t.Fatalf("SyncGroup() error = %v", err)
+	}
+	if counts.DesiredTracked != 1 || counts.DesiredUntracked != 1 {
+		t.Fatalf("counts = %+v, want desiredTracked=1 desiredUntracked=1", counts)
+	}
+	gotByUser := make(map[int64]string, len(setter.calls))
+	for _, call := range setter.calls {
+		gotByUser[call.TelegramUserID] = call.Tag
+	}
+	if gotByUser[10] != "Viewer One" {
+		t.Fatalf("user 10 tag = %q, want %q (tracked precedence)", gotByUser[10], "Viewer One")
+	}
+	if gotByUser[20] != untrackedMemberTag {
+		t.Fatalf("user 20 tag = %q, want %q", gotByUser[20], untrackedMemberTag)
 	}
 }

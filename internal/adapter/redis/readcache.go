@@ -1,6 +1,8 @@
 package redis
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -8,17 +10,43 @@ import (
 	"imsub/internal/core"
 )
 
-// readCacheTTL bounds staleness from writers outside this process (e.g.
-// imsub-admin restoring a backup into a live instance). In-process writes
-// invalidate immediately via the command hook, so the TTL is a backstop, not
-// the consistency mechanism.
-const readCacheTTL = 5 * time.Minute
+const (
+	// Cache TTL bounding staleness from writers outside this process (e.g.
+	// imsub-admin restoring a backup into a live instance). In-process writes
+	// invalidate immediately via the command hook, so the TTL is a backstop, not
+	// the consistency mechanism. Operators restoring a backup into a live
+	// instance should restart the app so in-process caches drop immediately.
+	readCacheTTL = 1 * time.Hour
 
-// readCache holds in-process copies of the managed-group and creator lists.
-// Periodic jobs re-read both every few minutes; serving them from memory
-// avoids one SMEMBERS plus one HGETALL per entity on every read. Correct only
-// while a single instance owns all writes (same assumption as backup
-// dirty-tracking dedup).
+	// Positive UserIdentity cache TTL. Only found identities are cached;
+	// unlinked lookups always hit Redis so a freshly linked user is never
+	// misclassified as unlinked.
+	userIdentityCacheTTL    = 6 * time.Hour
+	maxCachedUserIdentities = 10_000
+
+	// Per-group ManagedMemberTag cache TTL. Writes to
+	// imsub:group:member_tags:<chatID> or imsub:group:member_tag:<chatID>:*
+	// invalidate the affected group immediately.
+	memberTagsCacheTTL        = 6 * time.Hour
+	maxCachedMemberTagEntries = 20_000
+	cacheSweepMinInterval     = 1 * time.Minute
+)
+
+type cachedUserIdentityEntry struct {
+	identity core.UserIdentity
+	at       time.Time
+}
+
+type cachedMemberTagList struct {
+	items []core.ManagedMemberTag
+	at    time.Time
+}
+
+// readCache holds in-process copies of managed groups, creators, positive
+// user identities, and per-group managed member tags. Serving them from memory
+// eliminates repetitive SMEMBERS/HGETALL loops across periodic jobs and message
+// paths. Correct while a single instance owns all writes (same assumption as
+// backup dirty-tracking dedup).
 type readCache struct {
 	mu sync.Mutex
 
@@ -30,6 +58,15 @@ type readCache struct {
 	creators   []core.Creator
 	creatorsAt time.Time
 	creatorSet bool
+
+	userGen      uint64
+	users        map[int64]cachedUserIdentityEntry
+	usersSweptAt time.Time
+
+	memberTagsGen     uint64
+	memberTags        map[int64]cachedMemberTagList
+	memberTagsCount   int
+	memberTagsSweptAt time.Time
 
 	now func() time.Time
 }
@@ -101,7 +138,162 @@ func (c *readCache) invalidateCreators() {
 	c.creatorSet = false
 }
 
-// invalidateReadCacheKeys drops cached lists whose source keys were mutated.
+// patchCreator applies a copy-on-write field update to a cached creator when
+// the creator cache is populated and fresh. If the cache is cold, expired, or
+// does not contain creatorID, it invalidates and bumps creatorGen so no
+// concurrent loader can overwrite the newer write with a stale snapshot.
+func (c *readCache) patchCreator(creatorID string, patch func(*core.Creator)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.creatorSet || c.clock().Sub(c.creatorsAt) >= readCacheTTL {
+		c.creatorGen++
+		c.creators = nil
+		c.creatorSet = false
+		return
+	}
+	idx := -1
+	for i := range c.creators {
+		if c.creators[i].ID == creatorID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		c.creatorGen++
+		c.creators = nil
+		c.creatorSet = false
+		return
+	}
+	// Bump creatorGen on successful patch as well so any concurrent loader
+	// that read pre-HSET data from Redis cannot overwrite the patched snapshot.
+	updated := slices.Clone(c.creators)
+	patch(&updated[idx])
+	c.creators = updated
+	c.creatorGen++
+}
+
+func (c *readCache) cachedUserIdentity(telegramUserID int64) (identity core.UserIdentity, gen uint64, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.users != nil {
+		if entry, exists := c.users[telegramUserID]; exists {
+			if c.clock().Sub(entry.at) < userIdentityCacheTTL {
+				return entry.identity, c.userGen, true
+			}
+			delete(c.users, telegramUserID)
+		}
+	}
+	return core.UserIdentity{}, c.userGen, false
+}
+
+func (c *readCache) storeUserIdentity(gen uint64, identity core.UserIdentity) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.userGen != gen {
+		return
+	}
+	now := c.clock()
+	if c.users == nil {
+		c.users = make(map[int64]cachedUserIdentityEntry)
+	}
+	if _, exists := c.users[identity.TelegramUserID]; !exists && len(c.users) >= maxCachedUserIdentities {
+		// Evict expired entries at most once per minute to avoid repeated full
+		// scans under the lock; if still at cap, clear the map to stay bounded.
+		if c.usersSweptAt.IsZero() || now.Sub(c.usersSweptAt) >= cacheSweepMinInterval {
+			for uid, entry := range c.users {
+				if now.Sub(entry.at) >= userIdentityCacheTTL {
+					delete(c.users, uid)
+				}
+			}
+			c.usersSweptAt = now
+		}
+		if len(c.users) >= maxCachedUserIdentities {
+			clear(c.users)
+		}
+	}
+	c.users[identity.TelegramUserID] = cachedUserIdentityEntry{
+		identity: identity,
+		at:       now,
+	}
+}
+
+func (c *readCache) invalidateUserIdentity(telegramUserID int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.userGen++
+	if c.users != nil {
+		delete(c.users, telegramUserID)
+	}
+}
+
+func (c *readCache) cachedMemberTags(chatID int64) (items []core.ManagedMemberTag, gen uint64, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.memberTags != nil {
+		if entry, exists := c.memberTags[chatID]; exists {
+			if c.clock().Sub(entry.at) < memberTagsCacheTTL {
+				return slices.Clone(entry.items), c.memberTagsGen, true
+			}
+			c.memberTagsCount -= len(entry.items)
+			delete(c.memberTags, chatID)
+		}
+	}
+	return nil, c.memberTagsGen, false
+}
+
+func (c *readCache) storeMemberTags(gen uint64, chatID int64, items []core.ManagedMemberTag) {
+	if len(items) > maxCachedMemberTagEntries {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.memberTagsGen != gen {
+		return
+	}
+	now := c.clock()
+	if c.memberTags == nil {
+		c.memberTags = make(map[int64]cachedMemberTagList)
+	}
+	if prev, exists := c.memberTags[chatID]; exists {
+		c.memberTagsCount -= len(prev.items)
+		delete(c.memberTags, chatID)
+	}
+	if c.memberTagsCount+len(items) > maxCachedMemberTagEntries {
+		if c.memberTagsSweptAt.IsZero() || now.Sub(c.memberTagsSweptAt) >= cacheSweepMinInterval {
+			for id, entry := range c.memberTags {
+				if now.Sub(entry.at) >= memberTagsCacheTTL {
+					c.memberTagsCount -= len(entry.items)
+					delete(c.memberTags, id)
+				}
+			}
+			c.memberTagsSweptAt = now
+		}
+		if c.memberTagsCount+len(items) > maxCachedMemberTagEntries {
+			clear(c.memberTags)
+			c.memberTagsCount = 0
+		}
+	}
+	cloned := slices.Clone(items)
+	c.memberTags[chatID] = cachedMemberTagList{
+		items: cloned,
+		at:    now,
+	}
+	c.memberTagsCount += len(cloned)
+}
+
+func (c *readCache) invalidateMemberTags(chatID int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.memberTagsGen++
+	if c.memberTags != nil {
+		if prev, exists := c.memberTags[chatID]; exists {
+			c.memberTagsCount -= len(prev.items)
+			delete(c.memberTags, chatID)
+		}
+	}
+}
+
+// invalidateReadCacheKeys drops cached entries whose source keys were mutated.
 // Called from the command hook for every successful write, including ones
 // with backup tracking skipped (e.g. RESTORE during a backup load).
 func (s *Store) invalidateReadCacheKeys(keys []string) {
@@ -111,6 +303,12 @@ func (s *Store) invalidateReadCacheKeys(keys []string) {
 		}
 		if key == keyCreatorsSet() || isCreatorHashKey(key) {
 			s.reads.invalidateCreators()
+		}
+		if telegramUserID, ok := parseUserIdentityHashKey(key); ok {
+			s.reads.invalidateUserIdentity(telegramUserID)
+		}
+		if chatID, ok := parseManagedMemberTagChatID(key); ok {
+			s.reads.invalidateMemberTags(chatID)
 		}
 	}
 }
@@ -129,4 +327,38 @@ func isManagedGroupHashKey(key string) bool {
 func isCreatorHashKey(key string) bool {
 	rest, ok := strings.CutPrefix(key, "imsub:creator:")
 	return ok && rest != "" && !strings.Contains(rest, ":")
+}
+
+// parseUserIdentityHashKey parses the Telegram user ID from a user identity
+// hash key ("imsub:user:<tgID>"), excluding sibling namespaces such as
+// "imsub:user:groups:tracked:<tgID>".
+func parseUserIdentityHashKey(key string) (int64, bool) {
+	rest, ok := strings.CutPrefix(key, "imsub:user:")
+	if !ok || rest == "" || strings.Contains(rest, ":") {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
+
+// parseManagedMemberTagChatID extracts the chat ID from either a group tag set
+// key ("imsub:group:member_tags:<chatID>") or an individual tag hash key
+// ("imsub:group:member_tag:<chatID>:<tgID>").
+func parseManagedMemberTagChatID(key string) (int64, bool) {
+	if rest, ok := strings.CutPrefix(key, "imsub:group:member_tags:"); ok {
+		id, err := strconv.ParseInt(rest, 10, 64)
+		return id, err == nil
+	}
+	if rest, ok := strings.CutPrefix(key, "imsub:group:member_tag:"); ok {
+		chatStr, _, found := strings.Cut(rest, ":")
+		if !found {
+			return 0, false
+		}
+		id, err := strconv.ParseInt(chatStr, 10, 64)
+		return id, err == nil
+	}
+	return 0, false
 }

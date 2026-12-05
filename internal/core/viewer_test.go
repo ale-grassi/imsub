@@ -17,6 +17,7 @@ type viewerFakeStore struct {
 	listGroupsFn            func(ctx context.Context, creatorID string) ([]ManagedGroup, error)
 	isSubscriberFn          func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	isBlockedFn             func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+	isTrackedMembersFn      func(ctx context.Context, chatIDs []int64, telegramUserID int64) (map[int64]bool, error)
 	removeMembershipFn      func(ctx context.Context, chatID, telegramUserID int64) error
 	addMembershipFn         func(ctx context.Context, chatID, telegramUserID int64) error
 }
@@ -77,6 +78,17 @@ func (f *viewerFakeStore) ListManagedGroupsByCreator(ctx context.Context, creato
 		return f.listGroupsFn(ctx, creatorID)
 	}
 	return nil, nil
+}
+
+func (f *viewerFakeStore) IsTrackedGroupMembers(ctx context.Context, chatIDs []int64, telegramUserID int64) (map[int64]bool, error) {
+	if f.isTrackedMembersFn != nil {
+		return f.isTrackedMembersFn(ctx, chatIDs, telegramUserID)
+	}
+	out := make(map[int64]bool, len(chatIDs))
+	for _, chatID := range chatIDs {
+		out[chatID] = true
+	}
+	return out, nil
 }
 
 func (f *viewerFakeStore) RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error {
@@ -575,6 +587,80 @@ func TestResolveJoinPlanUsesActiveCreatorGroupsStoreRead(t *testing.T) {
 	}
 	if len(got.inviteGroups) != 1 || got.inviteGroups[0].group.ChatID != 101 {
 		t.Fatalf("inviteGroups = %+v, want one invite group for 101", got.inviteGroups)
+	}
+}
+
+func TestBuildJoinTargetsSkipsRemoveForUntrackedIneligibleGroups(t *testing.T) {
+	t.Parallel()
+
+	var removed []int64
+	svc := NewViewerService(
+		&viewerFakeStore{
+			listActiveCreatorGroups: func(_ context.Context) ([]ActiveCreatorGroups, error) {
+				return []ActiveCreatorGroups{
+					{Creator: Creator{ID: "c1", TwitchLogin: "a"}, Groups: []ManagedGroup{{ChatID: 101, CreatorID: "c1"}}},
+					{Creator: Creator{ID: "c2", TwitchLogin: "b"}, Groups: []ManagedGroup{{ChatID: 102, CreatorID: "c2"}}},
+				}, nil
+			},
+			isSubscriberFn: func(context.Context, string, string) (bool, error) {
+				return false, nil
+			},
+			isTrackedMembersFn: func(_ context.Context, _ []int64, _ int64) (map[int64]bool, error) {
+				return map[int64]bool{101: true}, nil
+			},
+			removeMembershipFn: func(_ context.Context, chatID, _ int64) error {
+				removed = append(removed, chatID)
+				return nil
+			},
+		},
+		&fakeGroupOps{},
+		nil,
+		nil,
+		nil,
+	)
+
+	if _, err := svc.BuildJoinTargets(t.Context(), 7, "tw-1"); err != nil {
+		t.Fatalf("BuildJoinTargets() error = %v", err)
+	}
+	if !slices.Equal(removed, []int64{101}) {
+		t.Fatalf("removed groups = %v, want [101] only", removed)
+	}
+}
+
+func TestBuildJoinTargetsFallsBackToRemoveAllOnTrackedCheckError(t *testing.T) {
+	t.Parallel()
+
+	var removed []int64
+	svc := NewViewerService(
+		&viewerFakeStore{
+			listActiveCreatorGroups: func(_ context.Context) ([]ActiveCreatorGroups, error) {
+				return []ActiveCreatorGroups{
+					{Creator: Creator{ID: "c1", TwitchLogin: "a"}, Groups: []ManagedGroup{{ChatID: 101, CreatorID: "c1"}}},
+					{Creator: Creator{ID: "c2", TwitchLogin: "b"}, Groups: []ManagedGroup{{ChatID: 102, CreatorID: "c2"}}},
+				}, nil
+			},
+			isSubscriberFn: func(context.Context, string, string) (bool, error) {
+				return false, nil
+			},
+			isTrackedMembersFn: func(context.Context, []int64, int64) (map[int64]bool, error) {
+				return nil, errors.New("redis timeout")
+			},
+			removeMembershipFn: func(_ context.Context, chatID, _ int64) error {
+				removed = append(removed, chatID)
+				return nil
+			},
+		},
+		&fakeGroupOps{},
+		nil,
+		nil,
+		nil,
+	)
+
+	if _, err := svc.BuildJoinTargets(t.Context(), 7, "tw-1"); err != nil {
+		t.Fatalf("BuildJoinTargets() error = %v", err)
+	}
+	if !slices.Equal(removed, []int64{101, 102}) {
+		t.Fatalf("removed groups = %v, want [101 102] fail-safe removal on error", removed)
 	}
 }
 

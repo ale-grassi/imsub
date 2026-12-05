@@ -23,6 +23,8 @@ type blocklistFakeStore struct {
 	managedGroups          []ManagedGroup
 	resolveTelegramUserID  int64
 	resolveTelegramUserOK  bool
+	resolveByTwitch        map[string]int64
+	trackedByGroup         map[int64]map[int64]bool
 	removedTrackedGroupIDs []int64
 	addedBlockedUsers      []string
 	removedBlockedUsers    []string
@@ -77,15 +79,46 @@ func (f *blocklistFakeStore) FinalizeCreatorBlocklistDump(_ context.Context, _ s
 
 func (f *blocklistFakeStore) CleanupCreatorBlocklistDump(context.Context, string) {}
 
-func (f *blocklistFakeStore) ForEachCreatorBlockedUser(_ context.Context, _ string, fn func(string) error) error {
+func (f *blocklistFakeStore) ForEachCreatorBlockedUserBatch(_ context.Context, _ string, fn func([]string) error) error {
 	for _, batch := range f.blockedDumpAdds {
-		for _, twitchUserID := range batch {
-			if err := fn(twitchUserID); err != nil {
-				return err
-			}
+		if len(batch) == 0 {
+			continue
+		}
+		if err := fn(batch); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (f *blocklistFakeStore) ResolveTelegramUserIDsByTwitch(_ context.Context, twitchUserIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64)
+	for _, id := range twitchUserIDs {
+		if f.resolveByTwitch != nil {
+			if tgID, ok := f.resolveByTwitch[id]; ok {
+				out[id] = tgID
+			}
+			continue
+		}
+		if f.resolveTelegramUserOK {
+			out[id] = f.resolveTelegramUserID
+		}
+	}
+	return out, nil
+}
+
+func (f *blocklistFakeStore) AreTrackedGroupMembers(_ context.Context, chatID int64, telegramUserIDs []int64) (map[int64]bool, error) {
+	out := make(map[int64]bool, len(telegramUserIDs))
+	for _, uid := range telegramUserIDs {
+		if f.trackedByGroup != nil {
+			if f.trackedByGroup[chatID][uid] {
+				out[uid] = true
+			}
+			continue
+		}
+		out[uid] = true
+	}
+	return out, nil
 }
 
 func (f *blocklistFakeStore) AddCreatorBlockedUser(_ context.Context, _ string, twitchUserID string) error {
@@ -171,9 +204,8 @@ func TestCreatorBlocklistSyncCreatorBlocklist(t *testing.T) {
 	t.Parallel()
 
 	store := &blocklistFakeStore{
-		managedGroups:         []ManagedGroup{{ChatID: 1001}, {ChatID: 1002}},
-		resolveTelegramUserID: 77,
-		resolveTelegramUserOK: true,
+		managedGroups:   []ManagedGroup{{ChatID: 1001}, {ChatID: 1002}},
+		resolveByTwitch: map[string]int64{"tw-1": 77, "tw-2": 78},
 	}
 	revoker := &blocklistFakeRevoker{}
 	observer := &blocklistFakeObserver{}
@@ -325,5 +357,44 @@ func TestHandleBanEventIgnoresTimeouts(t *testing.T) {
 	}
 	if len(store.addedBlockedUsers) != 0 {
 		t.Fatalf("added blocked users = %v, want none for timeouts", store.addedBlockedUsers)
+	}
+}
+
+func TestCreatorBlocklistSyncGatesRemoveTrackedButKeepsBlindKick(t *testing.T) {
+	t.Parallel()
+
+	store := &blocklistFakeStore{
+		managedGroups:   []ManagedGroup{{ChatID: 1001}, {ChatID: 1002}},
+		resolveByTwitch: map[string]int64{"tw-1": 77, "tw-2": 78},
+		trackedByGroup: map[int64]map[int64]bool{
+			1001: {77: true},
+			1002: {},
+		},
+	}
+	revoker := &blocklistFakeRevoker{}
+	svc := NewCreatorBlocklistService(store, &blocklistFakeTwitch{
+		listBannedFn: func(_ context.Context, _, _, _ string) ([]string, string, error) {
+			return []string{"tw-1", "tw-2", "tw-unlinked"}, "", nil
+		},
+	}, revoker, nil)
+
+	count, err := svc.SyncCreatorBlocklist(t.Context(), Creator{
+		ID:                   "creator-1",
+		AccessToken:          "token",
+		BlocklistSyncEnabled: true,
+	})
+	if err != nil {
+		t.Fatalf("SyncCreatorBlocklist() error = %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("SyncCreatorBlocklist() count = %d, want 3", count)
+	}
+	// Only user 77 in chat 1001 is tracked, so RemoveTrackedGroupMember runs once.
+	if !slices.Equal(store.removedTrackedGroupIDs, []int64{1001}) {
+		t.Fatalf("removed tracked groups = %v, want [1001]", store.removedTrackedGroupIDs)
+	}
+	// Blind KickFromGroup still runs for both linked banned users across both groups.
+	if !slices.Equal(revoker.kicked, []int64{1001, 1002, 1001, 1002}) {
+		t.Fatalf("kicked groups = %v, want [1001 1002 1001 1002]", revoker.kicked)
 	}
 }

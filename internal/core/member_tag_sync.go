@@ -19,7 +19,7 @@ type memberTagSyncStore interface {
 	ListManagedGroups(ctx context.Context) ([]ManagedGroup, error)
 	UserIdentity(ctx context.Context, telegramUserID int64) (UserIdentity, bool, error)
 	ListTrackedGroupMemberIDs(ctx context.Context, chatID int64) ([]int64, error)
-	ListUntrackedGroupMembers(ctx context.Context, chatID int64) ([]UntrackedGroupMember, error)
+	ListUntrackedGroupMemberIDs(ctx context.Context, chatID int64) ([]int64, error)
 	ListManagedMemberTags(ctx context.Context, chatID int64) ([]ManagedMemberTag, error)
 	UpsertManagedMemberTag(ctx context.Context, item ManagedMemberTag) error
 	RemoveManagedMemberTag(ctx context.Context, chatID, telegramUserID int64) error
@@ -269,18 +269,18 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 	if err != nil {
 		return MemberTagSyncCounts{}, fmt.Errorf("list tracked group members: %w", err)
 	}
-	untracked, err := s.store.ListUntrackedGroupMembers(ctx, group.ChatID)
+	untrackedIDs, err := s.store.ListUntrackedGroupMemberIDs(ctx, group.ChatID)
 	if err != nil {
 		return MemberTagSyncCounts{}, fmt.Errorf("list untracked group members: %w", err)
 	}
 	counts := MemberTagSyncCounts{
 		TrackedStored:   len(trackedIDs),
-		UntrackedStored: len(untracked),
+		UntrackedStored: len(untrackedIDs),
 	}
 	if hasSnapshot {
 		counts.SnapshotMembers = len(liveMembers)
 	}
-	desired := make(map[int64]string, len(trackedIDs)+len(untracked))
+	desired := make(map[int64]string, len(trackedIDs)+len(untrackedIDs))
 	for _, telegramUserID := range trackedIDs {
 		if hasSnapshot {
 			if _, ok := liveMembers[telegramUserID]; !ok {
@@ -298,14 +298,17 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 		desired[telegramUserID] = trackedMemberTag(identity)
 		counts.DesiredTracked++
 	}
-	for _, member := range untracked {
+	for _, telegramUserID := range untrackedIDs {
+		if _, alreadyTracked := desired[telegramUserID]; alreadyTracked {
+			continue
+		}
 		if hasSnapshot {
-			if _, ok := liveMembers[member.TelegramUserID]; !ok {
+			if _, ok := liveMembers[telegramUserID]; !ok {
 				counts.SnapshotMissingUntracked++
 				continue
 			}
 		}
-		desired[member.TelegramUserID] = untrackedMemberTag
+		desired[telegramUserID] = untrackedMemberTag
 		counts.DesiredUntracked++
 	}
 

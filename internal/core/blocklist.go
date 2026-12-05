@@ -24,11 +24,13 @@ type blocklistStore interface {
 	AddToCreatorBlocklistDump(ctx context.Context, tmpKey string, userIDs []string) error
 	FinalizeCreatorBlocklistDump(ctx context.Context, creatorID, tmpKey string, hasData bool) error
 	CleanupCreatorBlocklistDump(ctx context.Context, tmpKey string)
-	ForEachCreatorBlockedUser(ctx context.Context, creatorID string, fn func(twitchUserID string) error) error
+	ForEachCreatorBlockedUserBatch(ctx context.Context, creatorID string, fn func(twitchUserIDs []string) error) error
 	AddCreatorBlockedUser(ctx context.Context, creatorID, twitchUserID string) error
 	RemoveCreatorBlockedUser(ctx context.Context, creatorID, twitchUserID string) error
 	ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]ManagedGroup, error)
 	ResolveTelegramUserIDByTwitch(ctx context.Context, twitchUserID string) (int64, bool, error)
+	ResolveTelegramUserIDsByTwitch(ctx context.Context, twitchUserIDs []string) (map[string]int64, error)
+	AreTrackedGroupMembers(ctx context.Context, chatID int64, telegramUserIDs []int64) (map[int64]bool, error)
 	RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 }
 
@@ -223,10 +225,70 @@ func (s *CreatorBlocklistService) enforceCreatorBlocklist(ctx context.Context, c
 	if err != nil {
 		return fmt.Errorf("list managed groups by creator: %w", err)
 	}
-	if err := s.store.ForEachCreatorBlockedUser(ctx, creator.ID, func(twitchUserID string) error {
-		return s.enforceBlockedUser(ctx, creator.ID, groups, twitchUserID)
+	if len(groups) == 0 {
+		return nil
+	}
+	if err := s.store.ForEachCreatorBlockedUserBatch(ctx, creator.ID, func(twitchUserIDs []string) error {
+		return s.enforceBlockedBatch(ctx, creator.ID, groups, twitchUserIDs)
 	}); err != nil {
 		return fmt.Errorf("scan creator blocked users: %w", err)
+	}
+	return nil
+}
+
+func (s *CreatorBlocklistService) enforceBlockedBatch(ctx context.Context, creatorID string, groups []ManagedGroup, twitchUserIDs []string) error {
+	resolved, err := s.store.ResolveTelegramUserIDsByTwitch(ctx, twitchUserIDs)
+	if err != nil {
+		return fmt.Errorf("resolve telegram users by twitch: %w", err)
+	}
+	if len(resolved) == 0 {
+		return nil
+	}
+
+	seenTG := make(map[int64]struct{}, len(resolved))
+	uniqueTGIDs := make([]int64, 0, len(resolved))
+	for _, twitchUserID := range twitchUserIDs {
+		tgID, ok := resolved[twitchUserID]
+		if !ok {
+			continue
+		}
+		if _, dup := seenTG[tgID]; dup {
+			continue
+		}
+		seenTG[tgID] = struct{}{}
+		uniqueTGIDs = append(uniqueTGIDs, tgID)
+	}
+
+	trackedByGroup := make(map[int64]map[int64]bool, len(groups))
+	for _, group := range groups {
+		tracked, err := s.store.AreTrackedGroupMembers(ctx, group.ChatID, uniqueTGIDs)
+		if err != nil {
+			return fmt.Errorf("check tracked group members: %w", err)
+		}
+		trackedByGroup[group.ChatID] = tracked
+	}
+
+	for _, twitchUserID := range twitchUserIDs {
+		telegramUserID, ok := resolved[twitchUserID]
+		if !ok {
+			continue
+		}
+		enforcedGroups := 0
+		for _, group := range groups {
+			if trackedByGroup[group.ChatID][telegramUserID] {
+				if err := s.store.RemoveTrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
+					return fmt.Errorf("remove tracked group member: %w", err)
+				}
+				delete(trackedByGroup[group.ChatID], telegramUserID)
+			}
+			if s.revoker != nil {
+				if err := s.revoker.KickFromGroup(ctx, group.ChatID, telegramUserID, KickReasonBlocklist); err != nil {
+					return fmt.Errorf("kick from group: %w", err)
+				}
+			}
+			enforcedGroups++
+		}
+		s.emitBlocklistEnforcement(ctx, creatorID, "ok", enforcedGroups)
 	}
 	return nil
 }

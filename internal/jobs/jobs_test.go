@@ -26,6 +26,7 @@ type fakeStore struct {
 	isSubscriberFn     func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	isBlockedFn        func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	countActiveUsers   func(ctx context.Context, since time.Time) (int, error)
+	pruneActiveUsers   func(ctx context.Context, before time.Time) error
 	countViewers       func(ctx context.Context) (int, error)
 	countCreators      func(ctx context.Context) (int, error)
 	countManaged       func(ctx context.Context) (int, error)
@@ -144,7 +145,10 @@ func (f *fakeStore) CountTelegramActiveUsersSince(ctx context.Context, since tim
 	return 0, nil
 }
 
-func (f *fakeStore) PruneTelegramActiveUsersBefore(context.Context, time.Time) error {
+func (f *fakeStore) PruneTelegramActiveUsersBefore(ctx context.Context, before time.Time) error {
+	if f.pruneActiveUsers != nil {
+		return f.pruneActiveUsers(ctx, before)
+	}
 	return nil
 }
 
@@ -468,6 +472,65 @@ func TestProductMetricsSnapshotTaskSyncsAllGauges(t *testing.T) {
 	}
 }
 
+func TestProductMetricsSnapshotTaskThrottlesPrune(t *testing.T) {
+	t.Parallel()
+
+	pruneCalls := 0
+	countCalls := 0
+	store := &fakeStore{
+		pruneActiveUsers: func(context.Context, time.Time) error {
+			pruneCalls++
+			return nil
+		},
+		countActiveUsers: func(context.Context, time.Time) (int, error) {
+			countCalls++
+			return 5, nil
+		},
+	}
+	sink := &fakeProductMetricsSink{}
+	taskIface := NewProductMetricsSnapshotTask(store, sink)
+	task, ok := taskIface.(productMetricsSnapshotTask)
+	if !ok {
+		t.Fatalf("NewProductMetricsSnapshotTask() type = %T, want productMetricsSnapshotTask", taskIface)
+	}
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	task.now = func() time.Time { return now }
+
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("first Run() error = %v", err)
+	}
+	now = now.Add(30 * time.Minute)
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("second Run() error = %v", err)
+	}
+	if pruneCalls != 1 || countCalls != 2 {
+		t.Fatalf("after 30m: pruneCalls=%d countCalls=%d, want 1/2", pruneCalls, countCalls)
+	}
+
+	now = now.Add(6 * time.Hour)
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("third Run() error = %v", err)
+	}
+	if pruneCalls != 2 || countCalls != 3 {
+		t.Fatalf("after 6h30m: pruneCalls=%d countCalls=%d, want 2/3", pruneCalls, countCalls)
+	}
+}
+
+func TestNewBlocklistTaskMetadataAndClassification(t *testing.T) {
+	t.Parallel()
+
+	task := NewBlocklistTask(nil)
+	if task.Name() != taskNameReconcileBlocklists {
+		t.Fatalf("Name() = %q, want %q", task.Name(), taskNameReconcileBlocklists)
+	}
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("Run(nil reconciler) error = %v, want nil", err)
+	}
+	if got := task.Classify(core.ErrPartialReconcile); got != taskResultPartialFailure {
+		t.Fatalf("Classify(partial) = %q, want %q", got, taskResultPartialFailure)
+	}
+}
+
 func TestIntegrityAuditTaskClassifiesFailureResult(t *testing.T) {
 	t.Parallel()
 
@@ -624,8 +687,8 @@ func TestGracePolicyTaskRescuesEligibleExistingMembers(t *testing.T) {
 	if len(trackedAdds) != 1 || trackedAdds[0].chatID != 100 || trackedAdds[0].userID != 10 || trackedAdds[0].source != core.SourceGracePolicyRescue {
 		t.Fatalf("trackedAdds = %#v, want one grace_policy_rescue add", trackedAdds)
 	}
-	if len(removed) != 1 || removed[0] != [2]int64{100, 10} {
-		t.Fatalf("removed = %#v, want rescued member cleanup", removed)
+	if len(removed) != 0 {
+		t.Fatalf("removed = %#v, want AddTrackedGroupMember to clear untracked without separate RemoveUntrackedGroupMember", removed)
 	}
 	if report := task.Report(); report["rescued"] != 1 || report["removed"] != 1 {
 		t.Fatalf("report = %#v, want rescued=1 removed=1", report)
@@ -677,8 +740,8 @@ func TestKickPolicyTaskRescuesEligibleExistingMembers(t *testing.T) {
 	if len(trackedAdds) != 1 || trackedAdds[0].chatID != 100 || trackedAdds[0].userID != 10 || trackedAdds[0].source != core.SourceKickPolicyRescue {
 		t.Fatalf("trackedAdds = %#v, want one kick_policy_rescue add", trackedAdds)
 	}
-	if len(removed) != 1 || removed[0] != [2]int64{100, 10} {
-		t.Fatalf("removed = %#v, want rescued member cleanup", removed)
+	if len(removed) != 0 {
+		t.Fatalf("removed = %#v, want AddTrackedGroupMember to clear untracked without separate RemoveUntrackedGroupMember", removed)
 	}
 	if report := task.Report(); report["rescued"] != 1 || report["removed"] != 1 {
 		t.Fatalf("report = %#v, want rescued=1 removed=1", report)
@@ -765,8 +828,8 @@ func TestKickPolicyTaskSkipsGodUsers(t *testing.T) {
 	if len(trackedAdds) != 1 || trackedAdds[0] != 42 {
 		t.Fatalf("trackedAdds = %#v, want god user promoted to tracked", trackedAdds)
 	}
-	if len(removed) != 2 {
-		t.Fatalf("removed = %#v, want both untracked entries cleared", removed)
+	if len(removed) != 1 || removed[0] != 11 {
+		t.Fatalf("removed = %#v, want only kicked member to call RemoveUntrackedGroupMember", removed)
 	}
 }
 
@@ -895,12 +958,6 @@ func TestKickPolicyTaskGodPathStoreErrorsAreReportedPartial(t *testing.T) {
 			trackedAdds = append(trackedAdds, telegramUserID)
 			if telegramUserID == 42 {
 				return errors.New("track boom")
-			}
-			return nil
-		},
-		removeUntracked: func(_ context.Context, _, telegramUserID int64) error {
-			if telegramUserID == 43 {
-				return errors.New("remove boom")
 			}
 			return nil
 		},

@@ -239,8 +239,8 @@ func (c *Bot) replyCreatorOAuthPrompt(ctx context.Context, telegramUserID int64,
 		return ""
 	}
 	payload.PromptMessageID = messageID
-	if err := c.store.SaveOAuthState(ctx, state, payload, core.OAuthStateTTL); err != nil {
-		c.log().Warn("saveOAuthState creator prompt message update failed", "error", err)
+	if err := c.store.UpdateOAuthState(ctx, state, payload, core.OAuthStateTTL); err != nil {
+		c.log().Warn("updateOAuthState creator prompt message update failed", "error", err)
 	}
 	return ""
 }

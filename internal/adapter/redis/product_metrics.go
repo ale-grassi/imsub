@@ -54,6 +54,9 @@ func (s *Store) CountLinkedViewerAccounts(ctx context.Context) (int, error) {
 
 // CountLinkedCreatorAccounts returns the current number of linked creator accounts.
 func (s *Store) CountLinkedCreatorAccounts(ctx context.Context) (int, error) {
+	if creators, _, ok := s.cachedCreatorsObserved(ctx); ok {
+		return len(creators), nil
+	}
 	count, err := s.rdb.SCard(ctx, keyCreatorsSet()).Result()
 	if err != nil {
 		return 0, fmt.Errorf("redis scard creators set: %w", err)
@@ -63,6 +66,9 @@ func (s *Store) CountLinkedCreatorAccounts(ctx context.Context) (int, error) {
 
 // CountManagedGroups returns the current number of managed Telegram groups.
 func (s *Store) CountManagedGroups(ctx context.Context) (int, error) {
+	if groups, _, ok := s.cachedGroupsObserved(ctx); ok {
+		return len(groups), nil
+	}
 	count, err := s.rdb.SCard(ctx, keyManagedGroupsSet()).Result()
 	if err != nil {
 		return 0, fmt.Errorf("redis scard managed groups set: %w", err)

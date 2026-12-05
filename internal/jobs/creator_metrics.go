@@ -84,10 +84,13 @@ func (t creatorMetricsTask) Run(ctx context.Context) error {
 			continue
 		}
 
-		blockedUsers, err := t.store.CreatorBlockedUserCount(ctx, creator.ID)
-		if err != nil {
-			t.logger.Warn("creator metrics blocked-user count failed", "creator_id", creator.ID, "error", err)
-			continue
+		var blockedUsers int64
+		if creator.BlocklistSyncEnabled {
+			blockedUsers, err = t.store.CreatorBlockedUserCount(ctx, creator.ID)
+			if err != nil {
+				t.logger.Warn("creator metrics blocked-user count failed", "creator_id", creator.ID, "error", err)
+				continue
+			}
 		}
 
 		t.sink.CreatorManagedGroups(creator.ID, len(groups))
