@@ -476,3 +476,58 @@ func TestLoadScopesPropagatesError(t *testing.T) {
 		t.Fatal("LoadScopes(1) error = nil, want non-nil")
 	}
 }
+
+type resetFakeTokenRevoker struct {
+	revoked []string
+	err     error
+}
+
+func (f *resetFakeTokenRevoker) RevokeToken(_ context.Context, token string) error {
+	f.revoked = append(f.revoked, token)
+	return f.err
+}
+
+func TestDeleteCreatorDataRevokesTokensBestEffort(t *testing.T) {
+	t.Parallel()
+
+	revoker := &resetFakeTokenRevoker{err: errors.New("twitch unavailable")}
+	st := &resetFakeStore{
+		getCreatorFn: func(_ context.Context, _ int64) (Creator, bool, error) {
+			return Creator{ID: "c1", AccessToken: "at-1", RefreshToken: "rt-1"}, true, nil
+		},
+		deleteCreatorCount: 1,
+		deleteCreatorNames: []string{"creator-a"},
+	}
+	svc := NewResetService(st, func(context.Context, int64, int64, KickReason) error { return nil }, nil, slog.New(slog.DiscardHandler))
+	svc.SetTokenRevoker(revoker)
+
+	count, _, err := svc.DeleteCreatorData(t.Context(), 42)
+	if err != nil {
+		t.Fatalf("DeleteCreatorData() error = %v, want nil even if revoke fails", err)
+	}
+	if count != 1 {
+		t.Fatalf("DeleteCreatorData() count = %d, want 1", count)
+	}
+	want := []string{"rt-1", "at-1"}
+	if !slices.Equal(revoker.revoked, want) {
+		t.Fatalf("revoked tokens = %v, want %v", revoker.revoked, want)
+	}
+
+	// If DeleteCreatorData fails in Redis, tokens must NOT be revoked so the
+	// stored creator record is not left with dead credentials.
+	revokerFail := &resetFakeTokenRevoker{}
+	stFail := &resetFakeStore{
+		getCreatorFn: func(_ context.Context, _ int64) (Creator, bool, error) {
+			return Creator{ID: "c1", AccessToken: "at-1", RefreshToken: "rt-1"}, true, nil
+		},
+		deleteCreatorErr: errors.New("redis down"),
+	}
+	svcFail := NewResetService(stFail, func(context.Context, int64, int64, KickReason) error { return nil }, nil, slog.New(slog.DiscardHandler))
+	svcFail.SetTokenRevoker(revokerFail)
+	if _, _, err := svcFail.DeleteCreatorData(t.Context(), 42); err == nil {
+		t.Fatal("DeleteCreatorData(redis down) error = nil, want non-nil")
+	}
+	if len(revokerFail.revoked) != 0 {
+		t.Fatalf("revoked tokens after failed delete = %v, want empty", revokerFail.revoked)
+	}
+}

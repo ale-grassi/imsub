@@ -388,3 +388,34 @@ func TestOAuthStartViewerNoScope(t *testing.T) {
 		t.Errorf("oauth_start events = %+v, want one viewer ok", obs.events)
 	}
 }
+
+func TestOAuthStartIncludesPKCEChallenge(t *testing.T) {
+	t.Parallel()
+
+	c := testController(&oauthFakeStore{
+		getOAuthStateFn: func(_ context.Context, _ string) (core.OAuthStatePayload, error) {
+			return core.OAuthStatePayload{
+				Mode:         core.OAuthModeViewer,
+				CodeVerifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+			}, nil
+		},
+	}, nil, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-pkce", nil)
+	req.SetPathValue("state", "state-pkce")
+	rec := httptest.NewRecorder()
+
+	c.OAuthStart(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("OAuthStart(pkce).StatusCode = %d, want %d", rec.Code, http.StatusOK)
+	}
+	raw := rec.Body.String()
+	for _, needle := range []string{
+		"code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+		"code_challenge_method=S256",
+	} {
+		if !strings.Contains(raw, needle) {
+			t.Errorf("OAuthStart(pkce).Body = %q, want substring %q", raw, needle)
+		}
+	}
+}

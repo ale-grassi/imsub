@@ -171,6 +171,9 @@ func (h routeTestHarness) assertOAuthPromptSaved(t *testing.T, wantCalls int, wa
 	if last.PromptMessageID != wantPromptMessageID {
 		t.Fatalf("last saved payload prompt message id = %d, want %d", last.PromptMessageID, wantPromptMessageID)
 	}
+	if len(last.CodeVerifier) != 43 {
+		t.Fatalf("last saved payload code verifier len = %d, want 43 (RFC 7636 S256)", len(last.CodeVerifier))
+	}
 	if ttl := h.store.lastSavedStateTTL(); ttl != core.OAuthStateTTL {
 		t.Fatalf("last saved payload ttl = %s, want %s", ttl, core.OAuthStateTTL)
 	}

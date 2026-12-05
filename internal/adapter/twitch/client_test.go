@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,6 +64,7 @@ func TestExchangeCode(t *testing.T) {
 				"client_secret=csecret",
 				"grant_type=authorization_code",
 				"code=abc",
+				"code_verifier=verifier-123",
 				"redirect_uri=https%3A%2F%2Fexample.com%2Fauth%2Fcallback",
 			} {
 				if !strings.Contains(raw, needle) {
@@ -73,7 +75,7 @@ func TestExchangeCode(t *testing.T) {
 		}),
 	})
 
-	got, err := client.ExchangeCode(t.Context(), "abc")
+	got, err := client.ExchangeCode(t.Context(), "abc", "verifier-123")
 	if err != nil {
 		t.Fatalf("ExchangeCode returned error: %v", err)
 	}
@@ -536,5 +538,103 @@ func TestHelixRetryEmitsObserverEvent(t *testing.T) {
 	}
 	if got := retries[0].Fields["reason"]; got != "rate_limited" {
 		t.Fatalf("retry reason = %q, want rate_limited", got)
+	}
+}
+
+func TestRevokeToken(t *testing.T) {
+	t.Parallel()
+
+	var called bool
+	client := NewClient(testConfig(), &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			called = true
+			if req.Method != http.MethodPost {
+				t.Errorf("RevokeToken method = %q, want POST", req.Method)
+			}
+			if req.URL.Host != "id.twitch.tv" || req.URL.Path != "/oauth2/revoke" {
+				t.Errorf("RevokeToken URL = %q, want id.twitch.tv/oauth2/revoke", req.URL.String())
+			}
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatalf("read revoke body: %v", err)
+			}
+			raw := string(body)
+			if !strings.Contains(raw, "client_id=cid") || !strings.Contains(raw, "token=tok-1") {
+				t.Errorf("RevokeToken body = %q, want client_id=cid and token=tok-1", raw)
+			}
+			return response(http.StatusOK, ""), nil
+		}),
+	})
+
+	if err := client.RevokeToken(t.Context(), ""); err != nil {
+		t.Fatalf("RevokeToken(\"\") error = %v, want nil", err)
+	}
+	if called {
+		t.Fatal("RevokeToken(\"\") made HTTP request, want no-op")
+	}
+	if err := client.RevokeToken(t.Context(), "tok-1"); err != nil {
+		t.Fatalf("RevokeToken(tok-1) error = %v, want nil", err)
+	}
+	if !called {
+		t.Fatal("RevokeToken(tok-1) did not call Twitch revoke endpoint")
+	}
+}
+
+func TestFetchUserRetriesOnTransient5xx(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	var slept time.Duration
+	now := time.Unix(1_700_000_000, 0)
+	client := NewClient(testConfig(), &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if calls.Add(1) == 1 {
+				resp := response(http.StatusTooManyRequests, "rate limited")
+				resp.Header.Set("Ratelimit-Reset", strconv.FormatInt(now.Add(20*time.Second).Unix(), 10))
+				return resp, nil
+			}
+			return response(http.StatusOK, `{"data":[{"id":"u1","login":"alice","display_name":"Alice"}]}`), nil
+		}),
+	})
+	client.now = func() time.Time { return now }
+	client.sleep = func(_ context.Context, d time.Duration) error {
+		slept = d
+		return nil
+	}
+
+	id, login, display, err := client.FetchUser(t.Context(), "user-tok")
+	if err != nil {
+		t.Fatalf("FetchUser() error = %v, want nil", err)
+	}
+	if id != "u1" || login != "alice" || display != "Alice" || calls.Load() != 2 {
+		t.Fatalf("FetchUser() = (%q, %q, %q) calls=%d, want (u1, alice, Alice) calls=2", id, login, display, calls.Load())
+	}
+	if slept != fetchUserRetryMaxDelay {
+		t.Fatalf("FetchUser retry delay = %s, want capped %s", slept, fetchUserRetryMaxDelay)
+	}
+}
+
+func TestCreateAppEventSubUsesClientIDCondition(t *testing.T) {
+	t.Parallel()
+
+	var gotBody string
+	client := NewClient(testConfig(), &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			b, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Fatalf("read body: %v", err)
+			}
+			gotBody = string(b)
+			return response(http.StatusAccepted, `{"ok":true}`), nil
+		}),
+	})
+	client.appToken = "app-token"
+	client.appTokenExpires = time.Now().Add(time.Hour)
+
+	if err := client.CreateAppEventSub(t.Context(), core.EventTypeUserAuthorizationRevoke, "1"); err != nil {
+		t.Fatalf("CreateAppEventSub() error = %v, want nil", err)
+	}
+	if !strings.Contains(gotBody, `"type":"user.authorization.revoke"`) || !strings.Contains(gotBody, `"client_id":"cid"`) {
+		t.Fatalf("CreateAppEventSub body = %s, want type=user.authorization.revoke and client_id=cid", gotBody)
 	}
 }

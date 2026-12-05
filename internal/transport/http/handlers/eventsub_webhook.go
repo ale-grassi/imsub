@@ -24,6 +24,7 @@ const (
 	eventStatusRedisError                       = "redis_error"
 	eventStatusDuplicate                        = "duplicate"
 	eventStatusRevocation                       = "revocation"
+	eventStatusRevocationFailed                 = "revocation_failed"
 	eventStatusNotificationSubscribeStoreFailed = "notification_subscribe_store_failed"
 	eventStatusNotificationSubscribe            = "notification_subscribe"
 	eventStatusNotificationSubEndFailed         = "notification_subscription_end_failed"
@@ -32,6 +33,8 @@ const (
 	eventStatusNotificationBan                  = "notification_ban"
 	eventStatusNotificationUnbanFailed          = "notification_unban_failed"
 	eventStatusNotificationUnban                = "notification_unban"
+	eventStatusNotificationAuthRevokeFailed     = "notification_auth_revoke_failed"
+	eventStatusNotificationAuthRevoke           = "notification_auth_revoke"
 	eventStatusNotificationOther                = "notification_other"
 	eventStatusIgnoredMessageType               = "ignored_message_type"
 
@@ -89,7 +92,9 @@ func (c *Controller) EventSubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	subscriptionType = env.Subscription.Type
-	creatorID = env.Subscription.Condition.BroadcasterUserID
+	if env.Subscription.Condition.BroadcasterUserID != "" {
+		creatorID = env.Subscription.Condition.BroadcasterUserID
+	}
 	logger.Debug("eventsub webhook parsed",
 		"message_type", messageType,
 		"sub_type", env.Subscription.Type,
@@ -153,10 +158,17 @@ func (c *Controller) EventSubWebhook(w http.ResponseWriter, r *http.Request) {
 
 	switch messageType {
 	case "revocation":
+		logger.Warn("eventsub revocation received", "type", env.Subscription.Type, "status", env.Subscription.Status, "creator_id", env.Subscription.Condition.BroadcasterUserID)
+		if c.eventSubRevocation != nil {
+			if err := c.eventSubRevocation(ctx, env.Subscription.Type, env.Subscription.Status, env.Subscription.Condition.BroadcasterUserID); err != nil {
+				result = eventStatusRevocationFailed
+				WriteHTTPError(w, BadGatewayError("revocation handling failed", err))
+				return
+			}
+		}
 		if !markProcessed() {
 			return
 		}
-		logger.Warn("eventsub revocation received", "type", env.Subscription.Type, "creator_id", env.Subscription.Condition.BroadcasterUserID)
 		w.WriteHeader(http.StatusNoContent)
 		result = eventStatusRevocation
 	case "notification":
@@ -231,6 +243,20 @@ func (c *Controller) EventSubWebhook(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			result = eventStatusNotificationUnban
+		case core.EventTypeUserAuthorizationRevoke:
+			if c.cfg.TwitchClientID != "" && env.Event.ClientID != c.cfg.TwitchClientID {
+				logger.Debug("eventsub user.authorization.revoke ignored for mismatched client_id", "event_client_id", env.Event.ClientID)
+			} else if c.userAuthRevoke != nil {
+				if err := c.userAuthRevoke(ctx, env.Event.UserID); err != nil {
+					result = eventStatusNotificationAuthRevokeFailed
+					WriteHTTPError(w, BadGatewayError("processing failed", err))
+					return
+				}
+			}
+			if !markProcessed() {
+				return
+			}
+			result = eventStatusNotificationAuthRevoke
 		default:
 			if !markProcessed() {
 				return

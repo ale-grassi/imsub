@@ -367,12 +367,19 @@ func (c *Bot) answerCallbackOpts(ctx context.Context, callbackID, text string, s
 	c.telegramClient.AnswerCallback(ctx, callbackID, text, showAlert)
 }
 
-func (c *Bot) createOAuthState(ctx context.Context, payload core.OAuthStatePayload, ttl time.Duration) (string, error) {
+func (c *Bot) createOAuthState(ctx context.Context, payload *core.OAuthStatePayload, ttl time.Duration) (string, error) {
 	state, err := NewSecureToken(24)
 	if err != nil {
 		return "", fmt.Errorf("generate secure token: %w", err)
 	}
-	if err := c.store.SaveOAuthState(ctx, state, payload, ttl); err != nil {
+	if payload.CodeVerifier == "" {
+		verifier, err := NewSecureToken(32)
+		if err != nil {
+			return "", fmt.Errorf("generate pkce verifier: %w", err)
+		}
+		payload.CodeVerifier = verifier
+	}
+	if err := c.store.SaveOAuthState(ctx, state, *payload, ttl); err != nil {
 		return "", fmt.Errorf("save oauth state: %w", err)
 	}
 	return state, nil

@@ -24,6 +24,7 @@ var (
 	errEmptyToken          = errors.New("empty access token in response")
 	errEmptyRefresh        = errors.New("empty refresh token")
 	errTokenRefresh        = errors.New("refresh token failed")
+	errTokenRevoke         = errors.New("revoke token failed")
 	errEmptyRefreshedToken = errors.New("empty refreshed access token")
 	errUsersEndpoint       = errors.New("users endpoint failed")
 	errNoUserData          = errors.New("no user data returned by Twitch")
@@ -43,9 +44,11 @@ const (
 	// and transient 5xx responses. Every Helix call in this package tolerates
 	// a duplicate send (create treats 409 as success, delete treats 404 as
 	// success, the rest are reads).
-	helixMaxAttempts    = 3
-	helixRetryBaseDelay = time.Second
-	helixRetryMaxDelay  = 30 * time.Second
+	helixMaxAttempts       = 3
+	helixRetryBaseDelay    = time.Second
+	helixRetryMaxDelay     = 30 * time.Second
+	fetchUserMaxAttempts   = 2
+	fetchUserRetryMaxDelay = 2 * time.Second
 )
 
 var _ core.TwitchAPI = (*Client)(nil)
@@ -101,6 +104,10 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 // responses. The final response is returned unretried for the caller's normal
 // status handling.
 func (c *Client) doHelixRequest(ctx context.Context, build func() (*http.Request, error)) (*http.Response, error) {
+	return c.doHelixRequestWithBudget(ctx, helixMaxAttempts, helixRetryMaxDelay, build)
+}
+
+func (c *Client) doHelixRequestWithBudget(ctx context.Context, maxAttempts int, maxDelay time.Duration, build func() (*http.Request, error)) (*http.Response, error) {
 	for attempt := 1; ; attempt++ {
 		req, err := build()
 		if err != nil {
@@ -110,10 +117,10 @@ func (c *Client) doHelixRequest(ctx context.Context, build func() (*http.Request
 		if err != nil {
 			return nil, fmt.Errorf("do helix request: %w", err)
 		}
-		if attempt >= helixMaxAttempts || !isRetryableHelixStatus(resp.StatusCode) {
+		if attempt >= maxAttempts || !isRetryableHelixStatus(resp.StatusCode) {
 			return resp, nil
 		}
-		delay := helixRetryDelay(resp.Header, c.now(), attempt)
+		delay := min(helixRetryDelay(resp.Header, c.now(), attempt), maxDelay)
 		_ = resp.Body.Close()
 		if c.observer != nil {
 			reason := "server_error"
@@ -299,13 +306,16 @@ func (c *Client) doAppAuthenticatedRequest(ctx context.Context, build func(token
 }
 
 // ExchangeCode implements the core.TwitchAPI interface.
-func (c *Client) ExchangeCode(ctx context.Context, code string) (core.TokenResponse, error) {
+func (c *Client) ExchangeCode(ctx context.Context, code, codeVerifier string) (core.TokenResponse, error) {
 	values := url.Values{}
 	values.Set("client_id", c.cfg.TwitchClientID)
 	values.Set("client_secret", c.cfg.TwitchClientSecret)
 	values.Set("code", code)
 	values.Set("grant_type", "authorization_code")
 	values.Set("redirect_uri", c.cfg.PublicBaseURL+"/auth/callback")
+	if codeVerifier != "" {
+		values.Set("code_verifier", codeVerifier)
+	}
 
 	tr, err := c.postOAuthToken(ctx, values, errTokenExchange)
 	if err != nil {
@@ -315,6 +325,37 @@ func (c *Client) ExchangeCode(ctx context.Context, code string) (core.TokenRespo
 		return core.TokenResponse{}, errEmptyToken
 	}
 	return tr, nil
+}
+
+// RevokeToken invalidates a Twitch OAuth access or refresh token via
+// POST https://id.twitch.tv/oauth2/revoke.
+func (c *Client) RevokeToken(ctx context.Context, token string) error {
+	if token == "" {
+		return nil
+	}
+	values := url.Values{}
+	values.Set("client_id", c.cfg.TwitchClientID)
+	values.Set("token", token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://id.twitch.tv/oauth2/revoke", strings.NewReader(values.Encode()))
+	if err != nil {
+		return fmt.Errorf("create oauth revoke request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := c.client.Do(req) // #nosec G704 -- req URL is a fixed Twitch endpoint built in this package
+	if err != nil {
+		return fmt.Errorf("do oauth revoke request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	body, readErr := responseBodyString(resp)
+	if readErr != nil {
+		return fmt.Errorf("%w: status %d: read body: %w", errTokenRevoke, resp.StatusCode, readErr)
+	}
+	return fmt.Errorf("%w: status %d: %s", errTokenRevoke, resp.StatusCode, body)
 }
 
 // RefreshToken implements the core.TwitchAPI interface.
@@ -339,16 +380,19 @@ func (c *Client) RefreshToken(ctx context.Context, refreshToken string) (core.To
 	return tr, nil
 }
 
-// FetchUser implements the core.TwitchAPI interface.
+// FetchUser implements the core.TwitchAPI interface. Uses a tighter retry
+// budget than background Helix calls so OAuth callbacks stay well inside the
+// HTTP server's WriteTimeout.
 func (c *Client) FetchUser(ctx context.Context, userToken string) (id, login, displayName string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.twitch.tv/helix/users", nil)
-	if err != nil {
-		return "", "", "", fmt.Errorf("create users request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+userToken)
-	req.Header.Set("Client-Id", c.cfg.TwitchClientID)
-
-	resp, err := c.client.Do(req) // #nosec G704 -- req URL is a fixed Twitch endpoint built in this package
+	resp, err := c.doHelixRequestWithBudget(ctx, fetchUserMaxAttempts, fetchUserRetryMaxDelay, func() (*http.Request, error) {
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.twitch.tv/helix/users", nil)
+		if reqErr != nil {
+			return nil, fmt.Errorf("create users request: %w", reqErr)
+		}
+		req.Header.Set("Authorization", "Bearer "+userToken)
+		req.Header.Set("Client-Id", c.cfg.TwitchClientID)
+		return req, nil
+	})
 	if err != nil {
 		return "", "", "", fmt.Errorf("do users request: %w", err)
 	}
@@ -374,12 +418,24 @@ func (c *Client) FetchUser(ctx context.Context, userToken string) (id, login, di
 
 // CreateEventSub implements the core.TwitchAPI interface.
 func (c *Client) CreateEventSub(ctx context.Context, broadcasterID, eventType, version string) error {
+	return c.createEventSubWithCondition(ctx, eventType, version, map[string]string{
+		"broadcaster_user_id": broadcasterID,
+	})
+}
+
+// CreateAppEventSub creates an application-scoped EventSub webhook subscription
+// conditioned on this app's client_id (for example user.authorization.revoke).
+func (c *Client) CreateAppEventSub(ctx context.Context, eventType, version string) error {
+	return c.createEventSubWithCondition(ctx, eventType, version, map[string]string{
+		"client_id": c.cfg.TwitchClientID,
+	})
+}
+
+func (c *Client) createEventSubWithCondition(ctx context.Context, eventType, version string, condition map[string]string) error {
 	payload := map[string]any{
-		"type":    eventType,
-		"version": version,
-		"condition": map[string]string{
-			"broadcaster_user_id": broadcasterID,
-		},
+		"type":      eventType,
+		"version":   version,
+		"condition": condition,
 		"transport": map[string]string{
 			"method":   "webhook",
 			"callback": c.cfg.PublicBaseURL + c.cfg.TwitchWebhookPath,
@@ -522,6 +578,7 @@ func (c *Client) ListEventSubs(ctx context.Context, opts core.ListEventSubsOpts)
 				Status:        sub.Status,
 				Type:          sub.Type,
 				BroadcasterID: sub.Condition.BroadcasterUserID,
+				ClientID:      sub.Condition.ClientID,
 			})
 		}
 		if list.Pagination.Cursor == "" {
