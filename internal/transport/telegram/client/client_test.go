@@ -69,7 +69,7 @@ func TestSendIncludesMessageThreadID(t *testing.T) {
 	caller.assertJSONField(t, "sendMessage", "parse_mode", telego.ModeHTML)
 }
 
-func TestSendEphemeralMessageIncludesParametersAndReturnsEphemeralID(t *testing.T) {
+func TestSendEphemeralMessageIncludesParametersAndReturnsZeroID(t *testing.T) {
 	t.Parallel()
 
 	caller := &recordingCaller{
@@ -80,8 +80,8 @@ func TestSendEphemeralMessageIncludesParametersAndReturnsEphemeralID(t *testing.
 	c := newTestClient(t, caller)
 
 	got := c.Send(t.Context(), -1001, "private notice", &MessageOptions{EphemeralUserID: 77})
-	if got != 42 {
-		t.Fatalf("Send() ephemeral message id = %d, want 42", got)
+	if got != 0 {
+		t.Fatalf("Send() ephemeral message id = %d, want 0 to avoid conflating ephemeral and regular IDs", got)
 	}
 	eph, ok := caller.request["sendMessage"]["ephemeral_message_parameters"].(map[string]any)
 	if !ok {
@@ -89,6 +89,25 @@ func TestSendEphemeralMessageIncludesParametersAndReturnsEphemeralID(t *testing.
 	}
 	if gotID := eph["receiver_user_id"]; gotID != float64(77) {
 		t.Fatalf("receiver_user_id = %#v, want 77", gotID)
+	}
+}
+
+func TestSendEphemeralMessageDoesNotFallbackOnUnrelatedBadRequest(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		firstErrFor: map[string]error{
+			"sendMessage": errors.New("Bad Request: message thread not found"),
+		},
+	}
+	c := newTestClient(t, caller)
+
+	got := c.Send(t.Context(), -1001, "bad thread", &MessageOptions{EphemeralUserID: 77})
+	if got != 0 {
+		t.Fatalf("Send() message id = %d, want 0", got)
+	}
+	if len(caller.requests) != 1 {
+		t.Fatalf("sendMessage call count = %d, want 1 (no fallback on unrelated bad request)", len(caller.requests))
 	}
 }
 

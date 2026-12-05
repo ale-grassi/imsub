@@ -34,7 +34,10 @@ type MessageOptions struct {
 	EnablePreview      bool
 	MessageThreadID    int
 	ReplyToMessageID   int
-	EphemeralUserID    int64
+	// EphemeralUserID sends a Bot API 10.2 ephemeral message visible only to
+	// this Telegram user. Send returns 0 for ephemeral messages so their
+	// separate EphemeralMessageID namespace cannot be passed to Edit/Delete.
+	EphemeralUserID int64
 }
 
 // Client wraps Telegram send/edit/delete/callback operations with limiter and
@@ -102,7 +105,15 @@ func normalizeTelegramAPIErrorReason(err error) string {
 	}
 }
 
-// Send sends a Telegram message and returns its message ID, or 0 on failure.
+func isEphemeralSendRejected(err error) bool {
+	if normalizeTelegramAPIErrorReason(err) != "bad_request" {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "ephemeral")
+}
+
+// Send sends a Telegram message and returns its message ID, or 0 on failure or
+// when sending an ephemeral message (whose ID lives in a separate namespace).
 func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *MessageOptions) int {
 	if c == nil || c.bot == nil {
 		return 0
@@ -143,7 +154,7 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 		}
 	}
 	msg, err := c.bot.SendMessage(ctx, params)
-	if err != nil && params.EphemeralMessageParameters != nil && normalizeTelegramAPIErrorReason(err) == "bad_request" {
+	if err != nil && params.EphemeralMessageParameters != nil && isEphemeralSendRejected(err) {
 		c.logger.Debug("Ephemeral send rejected; retrying as standard message", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
 		params.EphemeralMessageParameters = nil
 		if c.limiter != nil {
@@ -164,10 +175,7 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	if msg == nil {
 		return 0
 	}
-	if msg.MessageID != 0 {
-		return msg.MessageID
-	}
-	return msg.EphemeralMessageID
+	return msg.MessageID
 }
 
 // Edit edits a Telegram message in place and returns the edited message ID, or 0 on failure.

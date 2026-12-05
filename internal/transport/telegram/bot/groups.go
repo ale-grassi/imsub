@@ -102,7 +102,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		c.log().Warn("Get chat member rate limit wait failed", "error", waitErr)
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
-		view.opts.EphemeralUserID = msg.From.ID
+		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -129,7 +129,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		setTelegramCommandResponseResult(ctx, "not_admin")
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
-		view.opts.EphemeralUserID = msg.From.ID
+		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -149,7 +149,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		setTelegramCommandResponseResult(ctx, "not_creator")
 		view := buildGroupReplyView(lang, msgGroupNotCreator, msg.MessageID)
 		view.opts.MessageThreadID = threadID
-		view.opts.EphemeralUserID = msg.From.ID
+		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -157,7 +157,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		setTelegramCommandResponseResult(ctx, "capability_warning")
 		view := buildGroupPermissionsBlockedView(lang, msg.MessageID)
 		view.opts.MessageThreadID = threadID
-		view.opts.EphemeralUserID = msg.From.ID
+		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -354,7 +354,7 @@ func (c *Bot) onUnregisterCommand(ctx *tghandler.Context, msg telego.Message) er
 		return nil
 	}
 	if !ok || group.CreatorID != creator.ID {
-		view.opts.EphemeralUserID = msg.From.ID
+		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -1136,6 +1136,13 @@ func IsAdmin(member telego.ChatMember) bool {
 		return true
 	}
 	return false
+}
+
+func ephemeralReplyUserID(msg telego.Message) int64 {
+	if msg.From == nil || msg.From.IsBot || msg.SenderChat != nil {
+		return 0
+	}
+	return msg.From.ID
 }
 
 func buildGroupReplyView(lang, key string, replyToMessageID int) sharedView {
