@@ -1,0 +1,305 @@
+package bot
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"time"
+
+	"imsub/internal/core"
+	"imsub/internal/platform/i18n"
+	"imsub/internal/usecase"
+)
+
+func (c *Bot) replyCreatorManagedGroups(ctx context.Context, telegramUserID int64, editMsgID int, lang, notice string) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	if len(res.Groups) == 0 {
+		return c.replyCreatorStatusWithNotice(ctx, telegramUserID, editMsgID, lang, notice)
+	}
+	if len(res.Groups) == 1 {
+		return c.replyCreatorGroupSettingsForResult(ctx, telegramUserID, editMsgID, lang, res, res.Groups[0].ChatID, notice)
+	}
+	view := buildCreatorManagedGroupsView(lang, res.Groups, notice)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) replyCreatorGroupSettings(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, notice string) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	return c.replyCreatorGroupSettingsForResult(ctx, telegramUserID, editMsgID, lang, res, groupChatID, notice)
+}
+
+func (c *Bot) replyCreatorGroupSettingsForResult(
+	ctx context.Context,
+	telegramUserID int64,
+	editMsgID int,
+	lang string,
+	res usecase.CreatorStatusResult,
+	groupChatID int64,
+	notice string,
+) string {
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	}
+
+	backCallback := creatorGroupBackCallback()
+	if len(res.Groups) <= 1 {
+		backCallback = creatorMenuCallback()
+	}
+	view := buildCreatorGroupSettingsView(lang, group, backCallback, notice)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) replyCreatorGroupPolicyPicker(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	}
+	view := buildCreatorGroupPolicyPickerView(lang, group)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) replyCreatorGroupPolicyConfirm(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, policy core.GroupPolicy) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	}
+	view := buildCreatorGroupPolicyConfirmView(lang, group, policy)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) replyCreatorGroupLanguagePicker(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	}
+	view := buildCreatorGroupLanguagePickerView(lang, group)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+//nolint:unparam // callback render helpers use a shared string-returning shape
+func (c *Bot) replyCreatorGroupMemberTagsConfirm(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) string {
+	group, ok := c.loadCreatorGroupForMemberTags(ctx, telegramUserID, editMsgID, lang, groupChatID)
+	if !ok {
+		return ""
+	}
+	view := buildCreatorGroupMemberTagsConfirmView(lang, group, "")
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) replyCreatorGroupUnregisterConfirm(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	return c.replyCreatorGroupUnregisterConfirmForResult(ctx, telegramUserID, editMsgID, lang, res, groupChatID)
+}
+
+func (c *Bot) replyCreatorGroupUnregisterConfirmForResult(
+	ctx context.Context,
+	telegramUserID int64,
+	editMsgID int,
+	lang string,
+	res usecase.CreatorStatusResult,
+	groupChatID int64,
+) string {
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	}
+
+	backCallback := creatorGroupPickCallback(groupChatID)
+	view := buildCreatorGroupUnregisterConfirmView(lang, group, backCallback)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) executeCreatorGroupUnregister(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, action core.CreatorResetGroupAction) string {
+	if c.groupUnregistration == nil {
+		c.log().Warn("group unregistration use case unavailable")
+		return ""
+	}
+
+	res, err := c.groupUnregistration.UnregisterGroup(ctx, telegramUserID, groupChatID, action)
+	if err != nil {
+		c.log().Warn("UnregisterGroup from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+
+	switch res.Outcome {
+	case usecase.UnregisterGroupOutcomeNotManaged:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UnregisterGroupOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, i18n.Translate(lang, msgGroupUnregisterNotOwner))
+	case usecase.UnregisterGroupOutcomeUnregistered, usecase.UnregisterGroupOutcomeUnregisteredCleanupLag:
+		if res.CleanupFailed {
+			c.log().Warn("group unregistered from creator menu but eventsub cleanup deferred to reconciliation", "creator_id", res.Creator.ID, "chat_id", groupChatID)
+		}
+		groupName := singleManagedGroupLabel(res.Group)
+		notice := fmt.Sprintf(i18n.Translate(lang, msgCreatorGroupUnregistered), html.EscapeString(groupName))
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, notice)
+	default:
+		c.log().Warn("unsupported group unregistration outcome", "chat_id", groupChatID, "outcome", res.Outcome)
+		return ""
+	}
+}
+
+func (c *Bot) executeCreatorGroupPolicyUpdate(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, policy core.GroupPolicy) string {
+	if c.groupPolicyUpdate == nil {
+		c.log().Warn("group policy update use case unavailable")
+		return ""
+	}
+
+	res, err := c.groupPolicyUpdate.UpdateGroupPolicy(ctx, telegramUserID, groupChatID, policy)
+	if err != nil {
+		c.log().Warn("UpdateGroupPolicy from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "policy", policy, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+
+	switch res.Outcome {
+	case usecase.UpdateGroupPolicyOutcomeNotManaged:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupPolicyOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupPolicyOutcomeUnchanged, usecase.UpdateGroupPolicyOutcomeUpdated:
+		groupName := singleManagedGroupLabel(res.Group)
+		notice := fmt.Sprintf(
+			i18n.Translate(lang, msgCreatorGroupPolicyUpdated),
+			html.EscapeString(groupName),
+			html.EscapeString(formatCreatorGroupPolicyValue(lang, res.Group.Policy)),
+		)
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, notice)
+	default:
+		c.log().Warn("unsupported group policy update outcome", "chat_id", groupChatID, "outcome", res.Outcome)
+		return ""
+	}
+}
+
+func (c *Bot) executeCreatorGroupLanguageUpdate(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, language string) string {
+	if c.groupLanguageUpdate == nil {
+		c.log().Warn("group language update use case unavailable")
+		return ""
+	}
+
+	res, err := c.groupLanguageUpdate.UpdateGroupLanguage(ctx, telegramUserID, groupChatID, language)
+	if err != nil {
+		c.log().Warn("UpdateGroupLanguage from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "language", language, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+
+	switch res.Outcome {
+	case usecase.UpdateGroupLanguageOutcomeNotManaged:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupLanguageOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupLanguageOutcomeUnchanged, usecase.UpdateGroupLanguageOutcomeUpdated:
+		groupName := singleManagedGroupLabel(res.Group)
+		notice := fmt.Sprintf(
+			i18n.Translate(lang, msgCreatorGroupLanguageUpdated),
+			html.EscapeString(groupName),
+			html.EscapeString(formatGroupLanguageValue(lang, res.Group.Language)),
+		)
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, notice)
+	default:
+		c.log().Warn("unsupported group language update outcome", "chat_id", groupChatID, "outcome", res.Outcome)
+		return ""
+	}
+}
+
+func (c *Bot) executeCreatorGroupMemberTagsUpdate(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, toggle string) string {
+	if c.groupMemberTagSync == nil {
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
+	}
+	if toggle == "on" {
+		if _, ok := c.loadCreatorGroupForMemberTags(ctx, telegramUserID, editMsgID, lang, groupChatID); !ok {
+			return ""
+		}
+	}
+	enable := toggle == "on"
+	res, err := c.groupMemberTagSync.UpdateGroupMemberTagSync(ctx, telegramUserID, groupChatID, enable)
+	if err != nil {
+		c.log().Warn("UpdateGroupMemberTagSync from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "toggle", toggle, "error", err)
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
+	}
+	switch res.Outcome {
+	case usecase.UpdateGroupMemberTagOutcomeNotManaged:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupMemberTagOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupMemberTagOutcomeUnchanged, usecase.UpdateGroupMemberTagOutcomeUpdated:
+		noticeKey := msgCreatorGroupMemberTagsDisableNotice
+		if res.Group.MemberTagSyncEnabled {
+			noticeKey = msgCreatorGroupMemberTagsEnableNotice
+		}
+		if c.memberTagSync != nil {
+			c.runBackground(context.WithoutCancel(ctx), func(bgctx context.Context) {
+				syncCtx, cancel := context.WithTimeout(bgctx, 30*time.Second)
+				defer cancel()
+				if res.Group.MemberTagSyncEnabled {
+					if _, syncErr := c.memberTagSync.SyncGroup(syncCtx, res.Group.ChatID, true); syncErr != nil {
+						c.log().Warn("member tag enable sync failed", "chat_id", res.Group.ChatID, "error", syncErr)
+					}
+					return
+				}
+				if _, syncErr := c.memberTagSync.CleanupGroup(syncCtx, res.Group.ChatID); syncErr != nil {
+					c.log().Warn("member tag disable cleanup failed", "chat_id", res.Group.ChatID, "error", syncErr)
+				}
+			})
+		}
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, i18n.Translate(lang, noticeKey))
+	default:
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
+	}
+}
+
+func (c *Bot) loadCreatorGroupForMemberTags(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) (core.ManagedGroup, bool) {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return core.ManagedGroup{}, false
+	}
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+		return core.ManagedGroup{}, false
+	}
+	caps, err := c.loadBotGroupCapabilities(ctx, group.ChatID)
+	if err != nil {
+		c.log().Warn("load bot group capabilities for member tags failed", "chat_id", group.ChatID, "error", err)
+	}
+	if !caps.canManageTags {
+		view := buildCreatorGroupMemberTagsConfirmView(lang, group, i18n.Translate(lang, msgCreatorGroupMemberTagsNeedTags))
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return core.ManagedGroup{}, false
+	}
+	return group, true
+}
