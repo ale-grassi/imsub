@@ -8,6 +8,8 @@ import (
 	"imsub/internal/core"
 	"imsub/internal/events"
 	"imsub/internal/usecase"
+
+	"github.com/mymmrac/telego"
 )
 
 type bootstrapEventSinkStub struct {
