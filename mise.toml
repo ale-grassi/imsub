@@ -1,0 +1,4 @@
+# Toolchain for this repo (mise). Keep in step with go.mod and .github/workflows/ci.yml.
+[tools]
+go = "1.26.11"
+golangci-lint = "2.10.1"

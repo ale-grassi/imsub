@@ -59,7 +59,17 @@ func newMux(deps Dependencies) *http.ServeMux {
 		http.Redirect(w, r, repoHomepageURL, http.StatusFound)
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		ctx := events.WithForegroundOperationContext(r.Context(), "http_healthz")
+		if deps.Readiness != nil && !deps.Readiness.Ready() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("starting"))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		// A write error here only means the client connection closed early.
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx := events.WithForegroundOperationContext(r.Context(), "http_readyz")
 		if deps.Readiness != nil && !deps.Readiness.Ready() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte("starting"))
@@ -116,7 +126,7 @@ func newHandler(deps Dependencies, logger *slog.Logger) http.Handler {
 
 	handler := httphandlers.SecurityHeaders(newMux(deps))
 	if deps.Metrics != nil {
-		quietRoutes := []string{"GET /healthz", "GET " + deps.Config.MetricsPath}
+		quietRoutes := []string{"GET /healthz", "GET /readyz", "GET " + deps.Config.MetricsPath}
 		handler = deps.Metrics.Middleware(logger, quietRoutes, handler)
 	}
 	return httphandlers.RequestIDMiddleware(handler)

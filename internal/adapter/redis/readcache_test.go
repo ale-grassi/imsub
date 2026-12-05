@@ -511,3 +511,84 @@ func TestUserIdentityCacheInvalidatesOnPlainHSet(t *testing.T) {
 		t.Fatalf("UserIdentity(55) after HSet = (%+v, %t, %v), want it", gotAfter, ok, err)
 	}
 }
+
+func TestSubscriberDumpDigestSkipsNoopAndInvalidatesOnMutation(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	s.reads.now = func() time.Time { return now }
+	ctx := t.Context()
+
+	digest1 := [32]byte{1, 2, 3}
+	tmp1 := s.NewSubscriberDumpKey("c1")
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp1, digest1) {
+		t.Fatal("cold MatchSubscriberDumpDigest() = true, want false")
+	}
+	if err := s.AddToSubscriberDump(ctx, tmp1, []string{"u1", "u2"}); err != nil {
+		t.Fatalf("AddToSubscriberDump failed: %v", err)
+	}
+	if err := s.FinalizeSubscriberDumpWithDigest(ctx, "c1", tmp1, true, digest1); err != nil {
+		t.Fatalf("FinalizeSubscriberDumpWithDigest failed: %v", err)
+	}
+
+	// Second reconcile with identical digest must match with 0 Redis commands.
+	observer := &countingObserver{}
+	s.SetCommandObserver(observer)
+	tmp2 := s.NewSubscriberDumpKey("c1")
+	if !s.MatchSubscriberDumpDigest(ctx, "c1", tmp2, digest1) {
+		t.Fatal("warm MatchSubscriberDumpDigest() = false, want true")
+	}
+	if total := observer.total(); total != 0 {
+		t.Fatalf("redis commands on digest-matched subscriber dump = %d (%v), want 0", total, observer.counts)
+	}
+
+	// Mutating a different creator must not invalidate c1's digest.
+	if err := s.AddCreatorSubscriber(ctx, "c2", "u99"); err != nil {
+		t.Fatalf("AddCreatorSubscriber(c2) failed: %v", err)
+	}
+	tmp3 := s.NewSubscriberDumpKey("c1")
+	if !s.MatchSubscriberDumpDigest(ctx, "c1", tmp3, digest1) {
+		t.Fatal("MatchSubscriberDumpDigest(c1) after unrelated c2 mutation = false, want true")
+	}
+
+	// Racing live EventSub mutation during c1 dump must prevent a false match
+	// and get replayed on finalize without caching a stale digest.
+	tmp4 := s.NewSubscriberDumpKey("c1")
+	if err := s.AddCreatorSubscriber(ctx, "c1", "u3"); err != nil {
+		t.Fatalf("AddCreatorSubscriber(c1, u3) failed: %v", err)
+	}
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp4, digest1) {
+		t.Fatal("MatchSubscriberDumpDigest(c1) with racing live mutation = true, want false")
+	}
+	if err := s.AddToSubscriberDump(ctx, tmp4, []string{"u1", "u2"}); err != nil {
+		t.Fatalf("AddToSubscriberDump(tmp4) failed: %v", err)
+	}
+	if err := s.FinalizeSubscriberDumpWithDigest(ctx, "c1", tmp4, true, digest1); err != nil {
+		t.Fatalf("FinalizeSubscriberDumpWithDigest(tmp4) failed: %v", err)
+	}
+	if ok, err := s.IsCreatorSubscriber(ctx, "c1", "u3"); err != nil || !ok {
+		t.Fatalf("IsCreatorSubscriber(c1, u3) after racing replay = (%t, %v), want true nil", ok, err)
+	}
+	tmp5 := s.NewSubscriberDumpKey("c1")
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp5, digest1) {
+		t.Fatal("MatchSubscriberDumpDigest(c1) after replayed dump = true, want false (stale digest must not be cached)")
+	}
+	s.dumps.discard(tmp5)
+
+	// Re-finalize cleanly with new digest, then verify 6h TTL backstop forces miss.
+	digest2 := [32]byte{4, 5, 6}
+	tmp6 := s.NewSubscriberDumpKey("c1")
+	if err := s.AddToSubscriberDump(ctx, tmp6, []string{"u1", "u2", "u3"}); err != nil {
+		t.Fatalf("AddToSubscriberDump(tmp6) failed: %v", err)
+	}
+	if err := s.FinalizeSubscriberDumpWithDigest(ctx, "c1", tmp6, true, digest2); err != nil {
+		t.Fatalf("FinalizeSubscriberDumpWithDigest(tmp6) failed: %v", err)
+	}
+	now = now.Add(subscriberDigestTTL)
+	tmp7 := s.NewSubscriberDumpKey("c1")
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp7, digest2) {
+		t.Fatal("MatchSubscriberDumpDigest(c1) after 6h TTL = true, want false")
+	}
+	s.dumps.discard(tmp7)
+}

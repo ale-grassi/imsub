@@ -13,10 +13,12 @@ import (
 )
 
 type fakeHealthStore struct {
-	pingErr error
+	pingErr   error
+	pingCalls int
 }
 
-func (f fakeHealthStore) Ping(_ context.Context) error {
+func (f *fakeHealthStore) Ping(_ context.Context) error {
+	f.pingCalls++
 	return f.pingErr
 }
 
@@ -43,7 +45,8 @@ func testDeps(store healthStore) Dependencies {
 func TestNewHandlerHealthzOK(t *testing.T) {
 	t.Parallel()
 
-	deps := testDeps(fakeHealthStore{})
+	store := &fakeHealthStore{pingErr: errors.New("redis down")}
+	deps := testDeps(store)
 	handler := newHandler(deps, nil)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
@@ -56,6 +59,9 @@ func TestNewHandlerHealthzOK(t *testing.T) {
 	if rec.Body.String() != "ok" {
 		t.Errorf("newHandler(...).ServeHTTP(GET /healthz).Body = %q, want %q", rec.Body.String(), "ok")
 	}
+	if store.pingCalls != 0 {
+		t.Errorf("GET /healthz pingCalls = %d, want 0 (liveness-only)", store.pingCalls)
+	}
 	if rec.Header().Get("X-Request-Id") == "" {
 		t.Error("newHandler(...).ServeHTTP(GET /healthz).Header(\"X-Request-Id\") is empty, want non-empty")
 	}
@@ -67,7 +73,7 @@ func TestNewHandlerHealthzOK(t *testing.T) {
 func TestNewHandlerRootRedirectsToRepoHomepage(t *testing.T) {
 	t.Parallel()
 
-	deps := testDeps(fakeHealthStore{})
+	deps := testDeps(&fakeHealthStore{})
 	handler := newHandler(deps, nil)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
@@ -89,7 +95,7 @@ func (f fakeReadiness) Ready() bool { return f.ready }
 func TestNewHandlerHealthzNotReady(t *testing.T) {
 	t.Parallel()
 
-	deps := testDeps(fakeHealthStore{})
+	deps := testDeps(&fakeHealthStore{})
 	deps.Readiness = fakeReadiness{ready: false}
 	handler := newHandler(deps, nil)
 
@@ -105,37 +111,41 @@ func TestNewHandlerHealthzNotReady(t *testing.T) {
 	}
 }
 
-func TestNewHandlerHealthzReadyGateAndRedis(t *testing.T) {
+func TestNewHandlerReadyzGateAndRedis(t *testing.T) {
 	t.Parallel()
 
-	deps := testDeps(fakeHealthStore{})
+	store := &fakeHealthStore{}
+	deps := testDeps(store)
 	deps.Readiness = fakeReadiness{ready: true}
 	handler := newHandler(deps, nil)
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK || rec.Body.String() != "ok" {
 		t.Errorf("status/body = %d/%q, want 200/ok", rec.Code, rec.Body.String())
 	}
+	if store.pingCalls != 1 {
+		t.Errorf("GET /readyz pingCalls = %d, want 1", store.pingCalls)
+	}
 }
 
-func TestNewHandlerHealthzStoreError(t *testing.T) {
+func TestNewHandlerReadyzStoreError(t *testing.T) {
 	t.Parallel()
 
-	deps := testDeps(fakeHealthStore{pingErr: errors.New("redis down")})
+	deps := testDeps(&fakeHealthStore{pingErr: errors.New("redis down")})
 	handler := newHandler(deps, nil)
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("newHandler(...).ServeHTTP(GET /healthz).StatusCode = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+		t.Errorf("newHandler(...).ServeHTTP(GET /readyz).StatusCode = %d, want %d", rec.Code, http.StatusServiceUnavailable)
 	}
 	if rec.Body.String() != "redis unreachable" {
-		t.Errorf("newHandler(...).ServeHTTP(GET /healthz).Body = %q, want %q", rec.Body.String(), "redis unreachable")
+		t.Errorf("newHandler(...).ServeHTTP(GET /readyz).Body = %q, want %q", rec.Body.String(), "redis unreachable")
 	}
 }
 
@@ -145,7 +155,7 @@ func TestNewHandlerTelegramWebhookRouteGate(t *testing.T) {
 	t.Run("telegram_webhook_disabled_without_secret", func(t *testing.T) {
 		t.Parallel()
 
-		deps := testDeps(fakeHealthStore{})
+		deps := testDeps(&fakeHealthStore{})
 		deps.Config.TelegramWebhookSecret = ""
 		handler := newHandler(deps, nil)
 
@@ -160,7 +170,7 @@ func TestNewHandlerTelegramWebhookRouteGate(t *testing.T) {
 	t.Run("telegram_webhook_enabled_with_secret", func(t *testing.T) {
 		t.Parallel()
 
-		deps := testDeps(fakeHealthStore{})
+		deps := testDeps(&fakeHealthStore{})
 		deps.Config.TelegramWebhookSecret = "secret"
 		handler := newHandler(deps, nil)
 
@@ -176,7 +186,7 @@ func TestNewHandlerTelegramWebhookRouteGate(t *testing.T) {
 func TestNewHandlerMetricsRoute(t *testing.T) {
 	t.Parallel()
 
-	deps := testDeps(fakeHealthStore{})
+	deps := testDeps(&fakeHealthStore{})
 	deps.Config.MetricsEnabled = true
 	deps.Metrics = observability.New()
 	handler := newHandler(deps, nil)
@@ -196,7 +206,7 @@ func TestNewHandlerMetricsRoute(t *testing.T) {
 func TestDedicatedMetricsServerSeparatesPublicAndInternalHandlers(t *testing.T) {
 	t.Parallel()
 
-	deps := testDeps(fakeHealthStore{})
+	deps := testDeps(&fakeHealthStore{})
 	deps.Config.ListenAddr = ":8080"
 	deps.Config.MetricsListenAddr = ":9091"
 	deps.Config.MetricsEnabled = true

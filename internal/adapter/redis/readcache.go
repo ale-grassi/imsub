@@ -29,8 +29,19 @@ const (
 	// invalidate the affected group immediately.
 	memberTagsCacheTTL        = 6 * time.Hour
 	maxCachedMemberTagEntries = 20_000
-	cacheSweepMinInterval     = 1 * time.Minute
+
+	// Per-creator subscriber-set digest TTL. Any mutation to
+	// imsub:creator:subscribers:<creatorID> invalidates the digest immediately
+	// via the command hook; the 6h backstop still forces a periodic full write
+	// and LastSyncAt heartbeat.
+	subscriberDigestTTL   = 6 * time.Hour
+	cacheSweepMinInterval = 1 * time.Minute
 )
+
+type cachedSubscriberDigest struct {
+	digest [32]byte
+	at     time.Time
+}
 
 type cachedUserIdentityEntry struct {
 	identity core.UserIdentity
@@ -67,6 +78,9 @@ type readCache struct {
 	memberTags        map[int64]cachedMemberTagList
 	memberTagsCount   int
 	memberTagsSweptAt time.Time
+
+	subDigestGen map[string]uint64
+	subDigests   map[string]cachedSubscriberDigest
 
 	now func() time.Time
 }
@@ -373,6 +387,71 @@ func (c *readCache) removeMemberTag(chatID, telegramUserID int64) {
 	}
 }
 
+func (c *readCache) subscriberDigestGen(creatorID string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.subDigestGen == nil {
+		return 0
+	}
+	return c.subDigestGen[creatorID]
+}
+
+func (c *readCache) matchesSubscriberDigest(creatorID string, startGen uint64, digest [32]byte) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var currentGen uint64
+	if c.subDigestGen != nil {
+		currentGen = c.subDigestGen[creatorID]
+	}
+	if currentGen != startGen || c.subDigests == nil {
+		return false
+	}
+	entry, exists := c.subDigests[creatorID]
+	if !exists {
+		return false
+	}
+	if c.clock().Sub(entry.at) >= subscriberDigestTTL {
+		delete(c.subDigests, creatorID)
+		return false
+	}
+	return entry.digest == digest
+}
+
+func (c *readCache) storeSubscriberDigest(expectedGen uint64, creatorID string, digest [32]byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var currentGen uint64
+	if c.subDigestGen != nil {
+		currentGen = c.subDigestGen[creatorID]
+	}
+	if currentGen != expectedGen {
+		return
+	}
+	if c.subDigestGen == nil {
+		c.subDigestGen = make(map[string]uint64)
+	}
+	if c.subDigests == nil {
+		c.subDigests = make(map[string]cachedSubscriberDigest)
+	}
+	c.subDigests[creatorID] = cachedSubscriberDigest{
+		digest: digest,
+		at:     c.clock(),
+	}
+	c.subDigestGen[creatorID] = currentGen + 1
+}
+
+func (c *readCache) invalidateSubscriberDigest(creatorID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.subDigestGen == nil {
+		c.subDigestGen = make(map[string]uint64)
+	}
+	c.subDigestGen[creatorID]++
+	if c.subDigests != nil {
+		delete(c.subDigests, creatorID)
+	}
+}
+
 // invalidateReadCacheKeys drops cached entries whose source keys were mutated.
 // Called from the command hook for every successful write, including ones
 // with backup tracking skipped (e.g. RESTORE during a backup load).
@@ -389,6 +468,9 @@ func (s *Store) invalidateReadCacheKeys(keys []string) {
 		}
 		if chatID, ok := parseManagedMemberTagChatID(key); ok {
 			s.reads.invalidateMemberTags(chatID)
+		}
+		if creatorID, ok := parseCreatorSubscribersKey(key); ok {
+			s.reads.invalidateSubscriberDigest(creatorID)
 		}
 	}
 }
@@ -422,6 +504,17 @@ func parseUserIdentityHashKey(key string) (int64, bool) {
 		return 0, false
 	}
 	return id, true
+}
+
+// parseCreatorSubscribersKey extracts the creator ID from a live subscriber set
+// key ("imsub:creator:subscribers:<creatorID>"), excluding temporary dump keys
+// such as "imsub:creator:subscribers:<creatorID>:tmp:<ts>".
+func parseCreatorSubscribersKey(key string) (string, bool) {
+	rest, ok := strings.CutPrefix(key, "imsub:creator:subscribers:")
+	if !ok || rest == "" || strings.Contains(rest, ":") {
+		return "", false
+	}
+	return rest, true
 }
 
 // parseManagedMemberTagChatID extracts the chat ID from either a group tag set

@@ -615,3 +615,84 @@ func TestReconcileEventSubsOnceCreatesBanSubscriptionsForBlocklistCreators(t *te
 		t.Fatalf("ReconcileEventSubsOnce() created = %v, want %v", created, want)
 	}
 }
+
+type eventsubDigestFakeStore struct {
+	*eventsubFakeStore
+	savedDigests map[string][32]byte
+	finalizeCnt  int
+	addCnt       int
+	syncCnt      int
+	cleanupCnt   int
+	healthyCnt   int
+}
+
+func (f *eventsubDigestFakeStore) MatchSubscriberDumpDigest(_ context.Context, creatorID, _ string, digest [32]byte) bool {
+	got, ok := f.savedDigests[creatorID]
+	return ok && got == digest
+}
+
+func (f *eventsubDigestFakeStore) FinalizeSubscriberDumpWithDigest(_ context.Context, creatorID, _ string, _ bool, digest [32]byte) error {
+	f.finalizeCnt++
+	if f.savedDigests == nil {
+		f.savedDigests = make(map[string][32]byte)
+	}
+	f.savedDigests[creatorID] = digest
+	return nil
+}
+
+func TestDumpCurrentSubscribersSkipsRedisWritesWhenDigestMatches(t *testing.T) {
+	t.Parallel()
+
+	base := &eventsubFakeStore{}
+	store := &eventsubDigestFakeStore{eventsubFakeStore: base}
+	base.newSubscriberDumpKey = func(creatorID string) string { return "tmp:" + creatorID }
+	base.addToSubscriberDumpFn = func(_ context.Context, _ string, _ []string) error {
+		store.addCnt++
+		return nil
+	}
+	base.updateLastSyncFn = func(_ context.Context, _ string, _ time.Time) error {
+		store.syncCnt++
+		return nil
+	}
+	base.cleanupDumpFn = func(_ context.Context, _ string) {
+		store.cleanupCnt++
+	}
+	base.markHealthyFn = func(_ context.Context, _ string, _ time.Time) error {
+		store.healthyCnt++
+		return nil
+	}
+
+	call := 0
+	svc := NewEventSubService(
+		store,
+		&eventSubFakeTwitch{
+			listSubscriberPageFn: func(_ context.Context, _, _, _ string) ([]string, string, error) {
+				call++
+				if call == 1 {
+					return []string{"u2", "u1"}, "", nil
+				}
+				// Reversed order + duplicate must still hash identically.
+				return []string{"u1", "u2", "u1"}, "", nil
+			},
+		},
+		slog.New(slog.DiscardHandler),
+	)
+
+	creator := Creator{ID: "c1", AccessToken: "tok", LastSyncAt: time.Now().UTC()}
+	if total, err := svc.DumpCurrentSubscribers(t.Context(), creator); err != nil || total != 2 {
+		t.Fatalf("first DumpCurrentSubscribers() = (%d, %v), want (2, nil)", total, err)
+	}
+	if store.addCnt != 1 || store.finalizeCnt != 1 || store.syncCnt != 1 || store.cleanupCnt != 0 {
+		t.Fatalf("after cold dump: add=%d finalize=%d sync=%d cleanup=%d, want 1/1/1/0", store.addCnt, store.finalizeCnt, store.syncCnt, store.cleanupCnt)
+	}
+
+	// Second call with same subscriber set (even if creator needed reconnect clear)
+	// must skip all Redis subscriber writes & LastSyncAt update while still clearing reconnect.
+	creator.AuthStatus = CreatorAuthReconnectRequired
+	if total, err := svc.DumpCurrentSubscribers(t.Context(), creator); err != nil || total != 3 {
+		t.Fatalf("second DumpCurrentSubscribers() = (%d, %v), want (3, nil)", total, err)
+	}
+	if store.addCnt != 1 || store.finalizeCnt != 1 || store.syncCnt != 1 || store.cleanupCnt != 0 || store.healthyCnt != 1 {
+		t.Fatalf("after unchanged dump: add=%d finalize=%d sync=%d cleanup=%d healthy=%d, want 1/1/1/0/1", store.addCnt, store.finalizeCnt, store.syncCnt, store.cleanupCnt, store.healthyCnt)
+	}
+}

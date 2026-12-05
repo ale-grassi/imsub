@@ -23,7 +23,8 @@ type dumpJournal struct {
 }
 
 type dumpLog struct {
-	entries []dumpEntry
+	startGen uint64
+	entries  []dumpEntry
 }
 
 type dumpEntry struct {
@@ -35,6 +36,10 @@ type dumpEntry struct {
 // tmpKey is finalized or discarded. A newer dump for the same destination
 // replaces the previous log.
 func (j *dumpJournal) begin(destKey, tmpKey string) {
+	j.beginWithGen(destKey, tmpKey, 0)
+}
+
+func (j *dumpJournal) beginWithGen(destKey, tmpKey string, startGen uint64) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.active == nil {
@@ -46,8 +51,24 @@ func (j *dumpJournal) begin(destKey, tmpKey string) {
 			delete(j.byTmp, tmp)
 		}
 	}
-	j.active[destKey] = &dumpLog{}
+	j.active[destKey] = &dumpLog{startGen: startGen}
 	j.byTmp[tmpKey] = destKey
+}
+
+// peekUnmodified returns the generation recorded when tmpKey's dump started if
+// the dump is still active and has captured zero racing mutations.
+func (j *dumpJournal) peekUnmodified(tmpKey string) (uint64, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	destKey, ok := j.byTmp[tmpKey]
+	if !ok {
+		return 0, false
+	}
+	log := j.active[destKey]
+	if log == nil || len(log.entries) != 0 {
+		return 0, false
+	}
+	return log.startGen, true
 }
 
 // record notes a live mutation of destKey; a no-op unless a dump is in flight.
@@ -110,10 +131,10 @@ func (j *dumpJournal) discard(tmpKey string) {
 // replayDumpJournal applies journaled mutations that raced a finished dump.
 // Best-effort: on failure the next reconcile cycle restores the same state,
 // which is no worse than the pre-journal behavior.
-func (s *Store) replayDumpJournal(ctx context.Context, tmpKey string) {
+func (s *Store) replayDumpJournal(ctx context.Context, tmpKey string) int {
 	destKey, adds, removes := s.dumps.take(tmpKey)
 	if destKey == "" || (len(adds) == 0 && len(removes) == 0) {
-		return
+		return 0
 	}
 	pipe := s.rdb.Pipeline()
 	if len(adds) > 0 {
@@ -127,6 +148,7 @@ func (s *Store) replayDumpJournal(ctx context.Context, tmpKey string) {
 		outcome = "failed"
 		s.log().Warn("replay dump journal failed", "dest_key", destKey, "adds", len(adds), "removes", len(removes), "error", err)
 	}
+	replayed := len(adds) + len(removes)
 	if s.eventSink != nil {
 		set := "blocklist"
 		if strings.HasPrefix(destKey, "imsub:creator:subscribers:") {
@@ -136,7 +158,8 @@ func (s *Store) replayDumpJournal(ctx context.Context, tmpKey string) {
 			Name:    events.NameDumpJournalReplay,
 			Outcome: outcome,
 			Fields:  map[string]string{"set": set},
-			Count:   len(adds) + len(removes),
+			Count:   replayed,
 		})
 	}
+	return replayed
 }
