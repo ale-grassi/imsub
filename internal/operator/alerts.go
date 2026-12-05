@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"imsub/internal/events"
@@ -42,9 +43,10 @@ type AlertSink struct {
 	cooldown time.Duration
 	now      func() time.Time
 
-	mu    sync.Mutex
-	dedup map[string]alertThrottleState
-	ch    chan string
+	mu      sync.Mutex
+	dedup   map[string]alertThrottleState
+	ch      chan string
+	stopped atomic.Bool
 }
 
 // NewAlertSink creates an operator alert sink targeting chatID (and optional
@@ -67,8 +69,11 @@ func NewAlertSink(chatID int64, threadID int, logger *slog.Logger) *AlertSink {
 // Emit evaluates evt and enqueues an operator alert if it represents a
 // high-signal operational failure or warning outside its cooldown window.
 // Emit never blocks callers.
-func (s *AlertSink) Emit(_ context.Context, evt events.Event) {
-	if s == nil || s.chatID == 0 {
+func (s *AlertSink) Emit(ctx context.Context, evt events.Event) {
+	if s == nil || s.chatID == 0 || s.stopped.Load() {
+		return
+	}
+	if ctx != nil && ctx.Err() != nil {
 		return
 	}
 	key, msg, ok := formatOperatorAlert(evt)
@@ -98,6 +103,7 @@ func (s *AlertSink) Run(ctx context.Context, sender AlertSender) error {
 	for {
 		select {
 		case <-ctx.Done():
+			s.stopped.Store(true)
 			s.drain(ctx, sender)
 			return nil
 		case msg := <-s.ch:
@@ -187,7 +193,7 @@ func formatOperatorAlert(evt events.Event) (key, msg string, ok bool) {
 				html.EscapeString(subType),
 				html.EscapeString(creatorID),
 			), true
-		case evt.Outcome == "redis_error" || strings.HasSuffix(evt.Outcome, "_failed"):
+		case evt.Outcome == "error" || evt.Outcome == "redis_error" || strings.HasSuffix(evt.Outcome, "_failed"):
 			return "eventsub:" + evt.Outcome + ":" + subType, fmt.Sprintf(
 				"🚨 <b>EventSub webhook failure</b>\n<b>Type:</b> <code>%s</code>\n<b>Outcome:</b> <code>%s</code>\n<b>Creator:</b> <code>%s</code>",
 				html.EscapeString(subType),
@@ -257,7 +263,8 @@ func formatOperatorAlert(evt events.Event) (key, msg string, ok bool) {
 
 	case events.NameOAuthCallback:
 		switch evt.Outcome {
-		case "", "ok", "denied", "missing_params", "state_missing", "creator_scope_missing", "creator_mismatch", "unknown_mode":
+		case "token_exchange_failed", "userinfo_failed", "store_failed", "error":
+		default:
 			return "", "", false
 		}
 		mode := fieldOrUnknown(evt.Fields, "mode")
@@ -268,7 +275,7 @@ func formatOperatorAlert(evt events.Event) (key, msg string, ok bool) {
 		), true
 
 	case events.NameReconciliationRepair:
-		if evt.Outcome == "" || evt.Outcome == "ok" {
+		if !strings.HasSuffix(evt.Outcome, "_failed") {
 			return "", "", false
 		}
 		repair := fieldOrUnknown(evt.Fields, "repair")
