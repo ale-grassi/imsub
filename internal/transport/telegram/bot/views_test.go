@@ -39,6 +39,32 @@ func TestBuildMainMenuTextView(t *testing.T) {
 	}
 }
 
+func TestBuildInfoAndHelpViewsPrivacyPolicyLink(t *testing.T) {
+	t.Parallel()
+
+	withoutURL := buildInfoView("en", "")
+	if withoutURL.opts.Markup != nil {
+		t.Fatalf("buildInfoView(empty url) markup = %+v, want nil", withoutURL.opts.Markup)
+	}
+	invalidURL := buildInfoView("en", "javascript:alert(1)")
+	if invalidURL.opts.Markup != nil {
+		t.Fatalf("buildInfoView(non-http url) markup = %+v, want nil", invalidURL.opts.Markup)
+	}
+	withURL := buildInfoView("en", "https://example.com/privacy")
+	if withURL.opts.Markup == nil || len(withURL.opts.Markup.InlineKeyboard) != 1 || withURL.opts.Markup.InlineKeyboard[0][0].URL != "https://example.com/privacy" {
+		t.Fatalf("buildInfoView(valid url) markup = %+v, want privacy policy URL button", withURL.opts.Markup)
+	}
+
+	helpWithURL := buildHelpView("it", msgCmdHelp, "https://example.com/privacy")
+	if helpWithURL.opts.Markup == nil {
+		t.Fatal("buildHelpView(valid url) markup = nil, want buttons")
+	}
+	lastRow := helpWithURL.opts.Markup.InlineKeyboard[len(helpWithURL.opts.Markup.InlineKeyboard)-1]
+	if len(lastRow) != 1 || lastRow[0].URL != "https://example.com/privacy" {
+		t.Fatalf("buildHelpView(valid url) last row = %+v, want privacy policy URL button", lastRow)
+	}
+}
+
 func TestBuildViewerErrorViewHasNoButtons(t *testing.T) {
 	t.Parallel()
 	view := buildViewerErrorView("en")

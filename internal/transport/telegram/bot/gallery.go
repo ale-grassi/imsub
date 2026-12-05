@@ -611,7 +611,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Info",
 			Title: "/info about screen",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildInfoView(lang))
+				return previewFromShared(buildInfoView(lang, "https://example.com/privacy"))
 			},
 		},
 		{

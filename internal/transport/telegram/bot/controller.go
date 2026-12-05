@@ -80,6 +80,7 @@ const (
 	btnGroupPolicyGrace       = "btn_group_policy_grace"
 	btnMemberTagSyncEnable    = "btn_member_tag_sync_enable"
 	btnMemberTagSyncDisable   = "btn_member_tag_sync_disable"
+	btnPrivacyPolicy          = "btn_privacy_policy"
 )
 
 // Dependencies configure Telegram bot construction.

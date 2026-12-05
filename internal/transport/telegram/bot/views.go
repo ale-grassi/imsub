@@ -50,6 +50,14 @@ func buildMainMenuTextView(lang, key string) sharedView {
 	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, key)), viewerMainMenuActionGroups(lang), nil, false)
 }
 
+func buildHelpView(lang, key, privacyPolicyURL string) sharedView {
+	actions := viewerMainMenuActionGroups(lang)
+	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
+		actions = append(actions, group)
+	}
+	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, key)), actions, nil, false)
+}
+
 func buildViewerErrorView(lang string) sharedView {
 	return buildTextView(lang, msgViewerError)
 }
@@ -63,8 +71,29 @@ func buildViewerGodView(lang string, targets core.JoinTargets) sharedView {
 	)
 }
 
-func buildInfoView(lang string) sharedView {
-	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, msgCmdInfoHTML)), nil, nil, true)
+func buildInfoView(lang, privacyPolicyURL string) sharedView {
+	var actions []ui.ActionGroup
+	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
+		actions = []ui.ActionGroup{group}
+	}
+	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, msgCmdInfoHTML)), actions, nil, true)
+}
+
+func privacyPolicyActionGroup(lang, rawURL string) (ui.ActionGroup, bool) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ui.ActionGroup{}, false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+		return ui.ActionGroup{}, false
+	}
+	return ui.ActionGroup{Items: []ui.ActionItem{{
+		Kind:      ui.ActionKindURL,
+		Label:     i18n.Translate(lang, btnPrivacyPolicy),
+		Target:    trimmed,
+		Available: true,
+	}}}, true
 }
 
 func buildCreatorStatusErrorView(lang string) sharedView {

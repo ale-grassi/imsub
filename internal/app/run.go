@@ -104,13 +104,17 @@ func Run() error {
 	tgLimiter := ratelimit.NewRateLimiter(25, time.Second)
 	defer tgLimiter.Close()
 	operatorReadModel := operator.NewReadModel()
-	eventSink := events.MultiSink{
-		Sinks: []events.EventSink{
-			metrics,
-			operatorReadModel,
-			observability.NewEventLogger(logger),
-		},
+	sinks := []events.EventSink{
+		metrics,
+		operatorReadModel,
+		observability.NewEventLogger(logger),
 	}
+	var operatorAlerts *operator.AlertSink
+	if cfg.OperatorAlertsEnabled() {
+		operatorAlerts = operator.NewAlertSink(cfg.OperatorAlertChatID, cfg.OperatorAlertThreadID, logger)
+		sinks = append(sinks, operatorAlerts)
+	}
+	eventSink := events.MultiSink{Sinks: sinks}
 	s.SetEventSink(eventSink)
 	twitchAPI.SetObserver(eventSink)
 
@@ -307,6 +311,11 @@ func Run() error {
 		}
 		return nil
 	})
+	if operatorAlerts != nil {
+		g.Go(func() error {
+			return operatorAlerts.Run(gctx, telegramAlertSender{bot: tgBot, limiter: tgLimiter})
+		})
+	}
 	g.Go(func() error {
 		return server.Run(gctx, server.Dependencies{
 			Config:    cfg,
@@ -566,6 +575,30 @@ func setTelegramWebhook(ctx context.Context, deps telegramWebhookDeps) error {
 		logger = slog.Default()
 	}
 	logger.Info("telegram webhook set", "url", webhookURL)
+	return nil
+}
+
+type telegramAlertSender struct {
+	bot     *telego.Bot
+	limiter *ratelimit.RateLimiter
+}
+
+func (s telegramAlertSender) SendAlert(ctx context.Context, chatID int64, threadID int, htmlText string) error {
+	if s.limiter != nil {
+		if err := s.limiter.Wait(ctx, chatID); err != nil {
+			return fmt.Errorf("wait operator alert limiter: %w", err)
+		}
+	}
+	params := &telego.SendMessageParams{
+		ChatID:             telego.ChatID{ID: chatID},
+		MessageThreadID:    threadID,
+		Text:               htmlText,
+		ParseMode:          telego.ModeHTML,
+		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
+	}
+	if _, err := s.bot.SendMessage(ctx, params); err != nil {
+		return fmt.Errorf("send telegram operator alert: %w", err)
+	}
 	return nil
 }
 

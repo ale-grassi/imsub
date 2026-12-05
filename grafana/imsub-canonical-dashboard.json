@@ -724,7 +724,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Creators currently present in the creator snapshot series.",
+      "description": "Total active Twitch subscribers across managed creators from the creator snapshot series.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -769,11 +769,11 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "count(imsub_creator_info)",
+          "expr": "sum(imsub_creator_subscribers)",
           "refId": "A"
         }
       ],
-      "title": "Creator Snapshots",
+      "title": "Active Subscribers",
       "type": "stat"
     },
     {
@@ -781,7 +781,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Creators currently marked reconnect-required by the creator snapshot task.",
+      "description": "Creators currently marked reconnect-required (event-driven gauge, matching panel 306).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -830,7 +830,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(imsub_creator_reconnect_required)",
+          "expr": "imsub_creators_reconnect_required",
           "refId": "A"
         }
       ],
