@@ -619,6 +619,7 @@ func TestReconcileEventSubsOnceCreatesBanSubscriptionsForBlocklistCreators(t *te
 type eventsubDigestFakeStore struct {
 	*eventsubFakeStore
 	savedDigests map[string][32]byte
+	lastCount    int
 	finalizeCnt  int
 	addCnt       int
 	syncCnt      int
@@ -626,7 +627,8 @@ type eventsubDigestFakeStore struct {
 	healthyCnt   int
 }
 
-func (f *eventsubDigestFakeStore) MatchSubscriberDumpDigest(_ context.Context, creatorID, _ string, digest [32]byte) bool {
+func (f *eventsubDigestFakeStore) MatchSubscriberDumpDigest(_ context.Context, creatorID, _ string, digest [32]byte, expectedCount int) bool {
+	f.lastCount = expectedCount
 	got, ok := f.savedDigests[creatorID]
 	return ok && got == digest
 }
@@ -692,7 +694,7 @@ func TestDumpCurrentSubscribersSkipsRedisWritesWhenDigestMatches(t *testing.T) {
 	if total, err := svc.DumpCurrentSubscribers(t.Context(), creator); err != nil || total != 3 {
 		t.Fatalf("second DumpCurrentSubscribers() = (%d, %v), want (3, nil)", total, err)
 	}
-	if store.addCnt != 1 || store.finalizeCnt != 1 || store.syncCnt != 1 || store.cleanupCnt != 0 || store.healthyCnt != 1 {
-		t.Fatalf("after unchanged dump: add=%d finalize=%d sync=%d cleanup=%d healthy=%d, want 1/1/1/0/1", store.addCnt, store.finalizeCnt, store.syncCnt, store.cleanupCnt, store.healthyCnt)
+	if store.addCnt != 1 || store.finalizeCnt != 1 || store.syncCnt != 1 || store.cleanupCnt != 0 || store.healthyCnt != 1 || store.lastCount != 2 {
+		t.Fatalf("after unchanged dump: add=%d finalize=%d sync=%d cleanup=%d healthy=%d count=%d, want 1/1/1/0/1/2", store.addCnt, store.finalizeCnt, store.syncCnt, store.cleanupCnt, store.healthyCnt, store.lastCount)
 	}
 }

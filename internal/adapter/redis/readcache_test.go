@@ -522,7 +522,7 @@ func TestSubscriberDumpDigestSkipsNoopAndInvalidatesOnMutation(t *testing.T) {
 
 	digest1 := [32]byte{1, 2, 3}
 	tmp1 := s.NewSubscriberDumpKey("c1")
-	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp1, digest1) {
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp1, digest1, 2) {
 		t.Fatal("cold MatchSubscriberDumpDigest() = true, want false")
 	}
 	if err := s.AddToSubscriberDump(ctx, tmp1, []string{"u1", "u2"}); err != nil {
@@ -532,15 +532,16 @@ func TestSubscriberDumpDigestSkipsNoopAndInvalidatesOnMutation(t *testing.T) {
 		t.Fatalf("FinalizeSubscriberDumpWithDigest failed: %v", err)
 	}
 
-	// Second reconcile with identical digest must match with 0 Redis commands.
+	// Second reconcile with identical digest must match with only a single SCARD
+	// verification read (0 writes).
 	observer := &countingObserver{}
 	s.SetCommandObserver(observer)
 	tmp2 := s.NewSubscriberDumpKey("c1")
-	if !s.MatchSubscriberDumpDigest(ctx, "c1", tmp2, digest1) {
+	if !s.MatchSubscriberDumpDigest(ctx, "c1", tmp2, digest1, 2) {
 		t.Fatal("warm MatchSubscriberDumpDigest() = false, want true")
 	}
-	if total := observer.total(); total != 0 {
-		t.Fatalf("redis commands on digest-matched subscriber dump = %d (%v), want 0", total, observer.counts)
+	if total := observer.total(); total != 1 || observer.counts["scard"] != 1 {
+		t.Fatalf("redis commands on digest-matched subscriber dump = %d (%v), want 1 scard", total, observer.counts)
 	}
 
 	// Mutating a different creator must not invalidate c1's digest.
@@ -548,8 +549,24 @@ func TestSubscriberDumpDigestSkipsNoopAndInvalidatesOnMutation(t *testing.T) {
 		t.Fatalf("AddCreatorSubscriber(c2) failed: %v", err)
 	}
 	tmp3 := s.NewSubscriberDumpKey("c1")
-	if !s.MatchSubscriberDumpDigest(ctx, "c1", tmp3, digest1) {
+	if !s.MatchSubscriberDumpDigest(ctx, "c1", tmp3, digest1, 2) {
 		t.Fatal("MatchSubscriberDumpDigest(c1) after unrelated c2 mutation = false, want true")
+	}
+
+	// External key loss bypassing the local hook (eviction/flush/manual DEL)
+	// must be detected by SCARD and force a rewrite on the next reconcile.
+	if err := s.rdb.Del(skipReadCacheInvalidation(ctx), keyCreatorSubscribers("c1")).Err(); err != nil {
+		t.Fatalf("external DEL subscriber set failed: %v", err)
+	}
+	tmpExt := s.NewSubscriberDumpKey("c1")
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmpExt, digest1, 2) {
+		t.Fatal("MatchSubscriberDumpDigest(c1) after external DEL = true, want false")
+	}
+	if err := s.AddToSubscriberDump(ctx, tmpExt, []string{"u1", "u2"}); err != nil {
+		t.Fatalf("AddToSubscriberDump(tmpExt) failed: %v", err)
+	}
+	if err := s.FinalizeSubscriberDumpWithDigest(ctx, "c1", tmpExt, true, digest1); err != nil {
+		t.Fatalf("FinalizeSubscriberDumpWithDigest(tmpExt) failed: %v", err)
 	}
 
 	// Racing live EventSub mutation during c1 dump must prevent a false match
@@ -558,7 +575,7 @@ func TestSubscriberDumpDigestSkipsNoopAndInvalidatesOnMutation(t *testing.T) {
 	if err := s.AddCreatorSubscriber(ctx, "c1", "u3"); err != nil {
 		t.Fatalf("AddCreatorSubscriber(c1, u3) failed: %v", err)
 	}
-	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp4, digest1) {
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp4, digest1, 2) {
 		t.Fatal("MatchSubscriberDumpDigest(c1) with racing live mutation = true, want false")
 	}
 	if err := s.AddToSubscriberDump(ctx, tmp4, []string{"u1", "u2"}); err != nil {
@@ -571,7 +588,7 @@ func TestSubscriberDumpDigestSkipsNoopAndInvalidatesOnMutation(t *testing.T) {
 		t.Fatalf("IsCreatorSubscriber(c1, u3) after racing replay = (%t, %v), want true nil", ok, err)
 	}
 	tmp5 := s.NewSubscriberDumpKey("c1")
-	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp5, digest1) {
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp5, digest1, 2) {
 		t.Fatal("MatchSubscriberDumpDigest(c1) after replayed dump = true, want false (stale digest must not be cached)")
 	}
 	s.dumps.discard(tmp5)
@@ -587,7 +604,7 @@ func TestSubscriberDumpDigestSkipsNoopAndInvalidatesOnMutation(t *testing.T) {
 	}
 	now = now.Add(subscriberDigestTTL)
 	tmp7 := s.NewSubscriberDumpKey("c1")
-	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp7, digest2) {
+	if s.MatchSubscriberDumpDigest(ctx, "c1", tmp7, digest2, 3) {
 		t.Fatal("MatchSubscriberDumpDigest(c1) after 6h TTL = true, want false")
 	}
 	s.dumps.discard(tmp7)

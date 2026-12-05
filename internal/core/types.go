@@ -41,17 +41,19 @@ const (
 
 // Creator represents a Twitch broadcaster/creator and their OAuth state.
 type Creator struct {
-	ID                   string
-	TwitchLogin          string
-	TwitchDisplayName    string
-	OwnerTelegramID      int64
-	AccessToken          string `json:"access_token"`  // #nosec G117 -- stored OAuth field name must match serialized schema
-	RefreshToken         string `json:"refresh_token"` // #nosec G117 -- stored OAuth field name must match serialized schema
-	GrantedScopes        []string
-	UpdatedAt            time.Time
-	AuthStatus           CreatorAuthStatus
-	AuthErrorCode        string
-	AuthStatusAt         time.Time
+	ID                string
+	TwitchLogin       string
+	TwitchDisplayName string
+	OwnerTelegramID   int64
+	AccessToken       string `json:"access_token"`  // #nosec G117 -- stored OAuth field name must match serialized schema
+	RefreshToken      string `json:"refresh_token"` // #nosec G117 -- stored OAuth field name must match serialized schema
+	GrantedScopes     []string
+	UpdatedAt         time.Time
+	AuthStatus        CreatorAuthStatus
+	AuthErrorCode     string
+	AuthStatusAt      time.Time
+	// LastSyncAt records the last full subscriber snapshot write to Redis
+	// (unchanged reconciles skip redundant writes until the digest changes or expires).
 	LastSyncAt           time.Time
 	LastBanSyncAt        time.Time
 	LastNoticeAt         time.Time

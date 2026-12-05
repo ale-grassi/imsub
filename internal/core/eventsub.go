@@ -33,7 +33,7 @@ type creatorReconnectNotifier interface {
 }
 
 type subscriberDigestStore interface {
-	MatchSubscriberDumpDigest(ctx context.Context, creatorID, tmpKey string, digest [32]byte) bool
+	MatchSubscriberDumpDigest(ctx context.Context, creatorID, tmpKey string, digest [32]byte, expectedCount int) bool
 	FinalizeSubscriberDumpWithDigest(ctx context.Context, creatorID, tmpKey string, hasData bool, digest [32]byte) error
 }
 
@@ -345,8 +345,8 @@ func (e *EventSubService) DumpCurrentSubscribers(ctx context.Context, creator Cr
 		cursor = nextCursor
 	}
 	if canDigest {
-		digest := subscriberSetDigest(bufferedIDs)
-		if !creator.LastSyncAt.IsZero() && digestStore.MatchSubscriberDumpDigest(ctx, creator.ID, tmpKey, digest) {
+		digest, uniqueCount := subscriberSetDigest(bufferedIDs)
+		if !creator.LastSyncAt.IsZero() && digestStore.MatchSubscriberDumpDigest(ctx, creator.ID, tmpKey, digest, uniqueCount) {
 			finalized = true
 			if err := e.clearCreatorReconnectRequired(ctx, creator, time.Now().UTC()); err != nil {
 				return total, err
@@ -403,11 +403,11 @@ func writeBufferedDumpIDs(buffered []string, dumpIDs *[]string, add func([]strin
 	return flushed, err
 }
 
-func subscriberSetDigest(userIDs []string) [32]byte {
-	h := sha256.New()
+func subscriberSetDigest(userIDs []string) ([32]byte, int) {
 	if len(userIDs) == 0 {
-		return sha256.Sum256(nil)
+		return sha256.Sum256(nil), 0
 	}
+	h := sha256.New()
 	sorted := slices.Clone(userIDs)
 	slices.Sort(sorted)
 	sorted = slices.Compact(sorted)
@@ -417,7 +417,7 @@ func subscriberSetDigest(userIDs []string) [32]byte {
 	}
 	var out [32]byte
 	h.Sum(out[:0])
-	return out
+	return out, len(sorted)
 }
 
 func (e *EventSubService) refreshCreatorAccessToken(ctx context.Context, creator Creator) (Creator, error) {

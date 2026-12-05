@@ -56,12 +56,26 @@ func (s *Store) NewSubscriberDumpKey(creatorID string) string {
 }
 
 // MatchSubscriberDumpDigest reports whether the creator's subscriber set in
-// Redis is already known to have the exact same canonical digest with zero
-// intervening mutations during the active dump. On a match it discards the
-// empty dump journal so the caller can skip writing to Redis altogether.
-func (s *Store) MatchSubscriberDumpDigest(ctx context.Context, creatorID, tmpKey string, digest [32]byte) bool {
+// Redis is already known to have the exact same canonical digest and expected
+// cardinality with zero intervening mutations during the active dump. Checking
+// SCARD ensures external key loss (eviction, flush, or manual DEL) heals on the
+// next reconcile rather than waiting for the 6h digest TTL. On a match it
+// discards the empty dump journal so the caller can skip writing to Redis.
+func (s *Store) MatchSubscriberDumpDigest(ctx context.Context, creatorID, tmpKey string, digest [32]byte, expectedCount int) bool {
 	startGen, unmodified := s.dumps.peekUnmodified(tmpKey)
 	if !unmodified || !s.reads.matchesSubscriberDigest(creatorID, startGen, digest) {
+		s.emitReadCache(ctx, "subscriber_dump", "miss")
+		return false
+	}
+	card, err := s.rdb.SCard(ctx, keyCreatorSubscribers(creatorID)).Result()
+	if err != nil || card != int64(expectedCount) {
+		s.reads.invalidateSubscriberDigest(creatorID)
+		s.emitReadCache(ctx, "subscriber_dump", "miss")
+		return false
+	}
+	// Re-check local journal and digest generation after the SCARD round-trip
+	// so a concurrent EventSub mutation racing SCARD cannot be missed.
+	if currentGen, stillUnmodified := s.dumps.peekUnmodified(tmpKey); !stillUnmodified || currentGen != startGen || !s.reads.matchesSubscriberDigest(creatorID, startGen, digest) {
 		s.emitReadCache(ctx, "subscriber_dump", "miss")
 		return false
 	}

@@ -6929,7 +6929,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Fraction of CPU time spent in Go GC. Sustained values > 5% indicate memory pressure near GOMEMLIMIT.",
+      "description": "Fraction of wall time spent in Go GC stop-the-world pauses (rate(go_gc_duration_seconds_sum)). Sustained values > 1% indicate GC pressure near GOMEMLIMIT.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -6955,11 +6955,11 @@
               },
               {
                 "color": "yellow",
-                "value": 0.05
+                "value": 0.01
               },
               {
                 "color": "red",
-                "value": 0.15
+                "value": 0.05
               }
             ]
           },
@@ -6997,13 +6997,13 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "go_memstats_gc_cpu_fraction",
-          "legendFormat": "GC CPU Fraction",
+          "expr": "rate(go_gc_duration_seconds_sum[$__rate_interval])",
+          "legendFormat": "GC STW Pause Fraction",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Go GC CPU Fraction",
+      "title": "Go GC STW Pause Fraction",
       "type": "timeseries"
     }
   ],

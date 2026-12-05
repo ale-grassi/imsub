@@ -8,7 +8,7 @@ GOVULNCHECK_VERSION ?= v1.10.0
 GITLEAKS ?= gitleaks
 CACHE_HOME ?= $(HOME)/.cache
 CI_CHECK_JOBS ?= 4
-ifndef CI
+ifeq ($(filter true 1,$(CI)),)
 export GOPATH ?= /tmp/gopath
 export GOMODCACHE ?= $(CACHE_HOME)/gomod
 export GOCACHE ?= $(CACHE_HOME)/go-build
