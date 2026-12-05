@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"imsub/internal/core"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -16,7 +18,7 @@ const (
 	// invalidate immediately via the command hook, so the TTL is a backstop, not
 	// the consistency mechanism. Operators restoring a backup into a live
 	// instance should restart the app so in-process caches drop immediately.
-	readCacheTTL = 1 * time.Hour
+	readCacheTTL = 6 * time.Hour
 
 	// Positive UserIdentity cache TTL. Only found identities are cached;
 	// unlinked lookups always hit Redis so a freshly linked user is never
@@ -81,6 +83,35 @@ type readCache struct {
 
 	subDigestGen map[string]uint64
 	subDigests   map[string]cachedSubscriberDigest
+
+	usersCountGen uint64
+	usersCount    int
+	usersCountAt  time.Time
+	usersCountSet bool
+
+	pendingCleanupGen uint64
+	pendingCleanupIDs []string
+	pendingCleanupAt  time.Time
+	pendingCleanupSet bool
+
+	graceDueGen         uint64
+	graceDue            map[string]int64
+	graceDueAt          time.Time
+	graceDueSet         bool
+	graceDueOversizedAt time.Time
+	graceDueMaxEntries  int
+
+	twitchToTgGen     uint64
+	twitchToTg        map[string]cachedTwitchToTgEntry
+	twitchToTgSweptAt time.Time
+
+	trackedMembers     setCache[int64, int64]
+	untrackedMembers   setCache[int64, int64]
+	creatorSubscribers setCache[string, string]
+	creatorBlocked     setCache[string, string]
+
+	writeLocks stripedLocks
+	loadFlight singleflight.Group
 
 	now func() time.Time
 }
@@ -471,6 +502,28 @@ func (s *Store) invalidateReadCacheKeys(keys []string) {
 		}
 		if creatorID, ok := parseCreatorSubscribersKey(key); ok {
 			s.reads.invalidateSubscriberDigest(creatorID)
+			s.reads.creatorSubscribers.invalidate(creatorID)
+		}
+		if creatorID, ok := parseCreatorBlockedKey(key); ok {
+			s.reads.creatorBlocked.invalidate(creatorID)
+		}
+		if chatID, ok := parseTrackedGroupMembersKey(key); ok {
+			s.reads.trackedMembers.invalidate(chatID)
+		}
+		if chatID, ok := parseUntrackedGroupMembersKey(key); ok {
+			s.reads.untrackedMembers.invalidate(chatID)
+		}
+		if key == keyPendingMemberCleanupJobs() {
+			s.reads.invalidatePendingCleanupIDs()
+		}
+		if key == keySubscriptionEndGraceDue() {
+			s.reads.invalidateGraceDue()
+		}
+		if key == keyUsersSet() {
+			s.reads.invalidateUsersCount()
+		}
+		if twitchUserID, ok := parseTwitchToTelegramKey(key); ok {
+			s.reads.invalidateTwitchToTg(twitchUserID)
 		}
 	}
 }
@@ -511,6 +564,42 @@ func parseUserIdentityHashKey(key string) (int64, bool) {
 // such as "imsub:creator:subscribers:<creatorID>:tmp:<ts>".
 func parseCreatorSubscribersKey(key string) (string, bool) {
 	rest, ok := strings.CutPrefix(key, "imsub:creator:subscribers:")
+	if !ok || rest == "" || strings.Contains(rest, ":") {
+		return "", false
+	}
+	return rest, true
+}
+
+// parseCreatorBlockedKey extracts the creator ID from a live blocklist set key
+// ("imsub:creator:blocked:<creatorID>"), excluding temporary dump keys.
+func parseCreatorBlockedKey(key string) (string, bool) {
+	rest, ok := strings.CutPrefix(key, "imsub:creator:blocked:")
+	if !ok || rest == "" || strings.Contains(rest, ":") {
+		return "", false
+	}
+	return rest, true
+}
+
+func parseTrackedGroupMembersKey(key string) (int64, bool) {
+	rest, ok := strings.CutPrefix(key, "imsub:group:tracked:")
+	if !ok || rest == "" || strings.Contains(rest, ":") {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	return id, err == nil
+}
+
+func parseUntrackedGroupMembersKey(key string) (int64, bool) {
+	rest, ok := strings.CutPrefix(key, "imsub:group:untracked:")
+	if !ok || rest == "" || strings.Contains(rest, ":") {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	return id, err == nil
+}
+
+func parseTwitchToTelegramKey(key string) (string, bool) {
+	rest, ok := strings.CutPrefix(key, "imsub:twitch_to_tg:")
 	if !ok || rest == "" || strings.Contains(rest, ":") {
 		return "", false
 	}

@@ -422,9 +422,10 @@ func (s *Store) DeleteCreatorData(ctx context.Context, ownerTelegramID int64) (d
 
 // UpdateCreatorTokens replaces the creator's OAuth access and refresh tokens.
 func (s *Store) UpdateCreatorTokens(ctx context.Context, creatorID, accessToken, refreshToken string, grantedScopes []string) error {
+	now := time.Now().UTC().Truncate(time.Second)
 	fields := map[string]any{
 		"access_token": accessToken,
-		"updated_at":   time.Now().UTC().Format(time.RFC3339),
+		"updated_at":   now.Format(time.RFC3339),
 	}
 	if refreshToken != "" {
 		fields["refresh_token"] = refreshToken
@@ -432,9 +433,21 @@ func (s *Store) UpdateCreatorTokens(ctx context.Context, creatorID, accessToken,
 	if len(grantedScopes) > 0 {
 		fields["granted_scopes"] = strings.Join(grantedScopes, ",")
 	}
-	if err := s.rdb.HSet(ctx, keyCreator(creatorID), fields).Err(); err != nil {
+	if err := s.rdb.HSet(skipReadCacheInvalidation(ctx), keyCreator(creatorID), fields).Err(); err != nil {
+		s.reads.invalidateCreators()
 		return fmt.Errorf("redis hset update creator tokens: %w", err)
 	}
+	scopesCopy := slices.Clone(grantedScopes)
+	s.reads.patchCreator(creatorID, func(c *core.Creator) {
+		c.AccessToken = accessToken
+		c.UpdatedAt = now
+		if refreshToken != "" {
+			c.RefreshToken = refreshToken
+		}
+		if len(scopesCopy) > 0 {
+			c.GrantedScopes = scopesCopy
+		}
+	})
 	return nil
 }
 

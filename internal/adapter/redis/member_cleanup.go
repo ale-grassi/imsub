@@ -44,9 +44,17 @@ func (s *Store) CreateMemberCleanupJob(ctx context.Context, job core.MemberClean
 
 // ListPendingMemberCleanupJobs returns persisted pending cleanup jobs.
 func (s *Store) ListPendingMemberCleanupJobs(ctx context.Context) ([]core.MemberCleanupJob, error) {
-	ids, err := s.rdb.SMembers(ctx, keyPendingMemberCleanupJobs()).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis smembers pending member cleanup jobs: %w", err)
+	ids, gen, ok := s.reads.cachedPendingCleanupIDs()
+	if ok {
+		s.emitReadCache(ctx, "cleanup_jobs", "hit")
+	} else {
+		s.emitReadCache(ctx, "cleanup_jobs", "miss")
+		var err error
+		ids, err = s.rdb.SMembers(ctx, keyPendingMemberCleanupJobs()).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smembers pending member cleanup jobs: %w", err)
+		}
+		s.reads.storePendingCleanupIDs(gen, ids)
 	}
 	if len(ids) == 0 {
 		return nil, nil

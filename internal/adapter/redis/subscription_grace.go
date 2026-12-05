@@ -1,10 +1,12 @@
 package redis
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -12,6 +14,54 @@ import (
 
 	"github.com/redis/go-redis/v9"
 )
+
+func (s *Store) loadGraceDue(ctx context.Context, gen uint64) (map[string]int64, error) {
+	flightKey := "grace_due:" + strconv.FormatUint(gen, 10)
+	return singleflightLoad(ctx, &s.reads.loadFlight, flightKey, func(loadCtx context.Context) (map[string]int64, error) {
+		loadGen := s.reads.graceDueLoadGen()
+		zs, err := s.rdb.ZRangeWithScores(loadCtx, keySubscriptionEndGraceDue(), 0, -1).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis zrange due subscription-end grace: %w", err)
+		}
+		entries := make(map[string]int64, len(zs))
+		for _, item := range zs {
+			id, ok := item.Member.(string)
+			if !ok || id == "" {
+				continue
+			}
+			entries[id] = int64(item.Score)
+		}
+		s.reads.storeGraceDue(loadGen, entries)
+		return entries, nil
+	})
+}
+
+func selectDueGraceIDs(entries map[string]int64, now time.Time, limit int64) []string {
+	cutoff := now.UTC().Unix()
+	due := make([]graceDuePair, 0, len(entries))
+	for id, dueUnix := range entries {
+		if dueUnix <= cutoff {
+			due = append(due, graceDuePair{id: id, dueUnix: dueUnix})
+		}
+	}
+	if len(due) == 0 {
+		return nil
+	}
+	slices.SortFunc(due, func(a, b graceDuePair) int {
+		if d := cmp.Compare(a.dueUnix, b.dueUnix); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	if limit > 0 && int64(len(due)) > limit {
+		due = due[:limit]
+	}
+	ids := make([]string, len(due))
+	for i, item := range due {
+		ids[i] = item.id
+	}
+	return ids
+}
 
 // SubscriptionEndGraceJobID returns the deterministic pending grace job ID for
 // one creator/viewer pair.
@@ -21,6 +71,9 @@ func (s *Store) SubscriptionEndGraceJobID(creatorID, twitchUserID string) string
 
 // UpsertSubscriptionEndGrace stores or refreshes a pending delayed sub-end job.
 func (s *Store) UpsertSubscriptionEndGrace(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error) {
+	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
+	defer unlock()
+
 	now := time.Now().UTC()
 	if job.ID == "" {
 		job.ID = s.SubscriptionEndGraceJobID(job.CreatorID, job.TwitchUserID)
@@ -33,45 +86,82 @@ func (s *Store) UpsertSubscriptionEndGrace(ctx context.Context, job core.Pending
 	if err != nil {
 		return core.PendingSubscriptionEndGrace{}, fmt.Errorf("marshal pending subscription-end grace: %w", err)
 	}
-	pipe := s.rdb.Pipeline()
-	pipe.Set(ctx, keySubscriptionEndGraceJob(job.ID), blob, 0)
-	pipe.ZAdd(ctx, keySubscriptionEndGraceDue(), redis.Z{
-		Score:  float64(job.DueAt.UTC().Unix()),
+	dueUnix := job.DueAt.UTC().Unix()
+	writeCtx := skipReadCacheInvalidation(ctx)
+	// TxPipeline keeps the job blob and its due-set index atomic so a failed
+	// write cannot strand an unindexed blob.
+	pipe := s.rdb.TxPipeline()
+	pipe.Set(writeCtx, keySubscriptionEndGraceJob(job.ID), blob, 0)
+	pipe.ZAdd(writeCtx, keySubscriptionEndGraceDue(), redis.Z{
+		Score:  float64(dueUnix),
 		Member: job.ID,
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.invalidateGraceDue()
 		return core.PendingSubscriptionEndGrace{}, fmt.Errorf("redis exec upsert subscription-end grace: %w", err)
 	}
+	s.reads.upsertGraceDue(job.ID, dueUnix)
 	return job, nil
 }
 
 // DeleteSubscriptionEndGrace deletes a pending delayed sub-end job.
+// When the due-set cache is warm and does not contain the job ID, the no-op
+// Redis delete is skipped; when cold or oversized, DEL+ZREM executes directly
+// without scanning the due set.
 func (s *Store) DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error {
+	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
+	defer unlock()
+
 	jobID := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	if present, ok := s.reads.hasGraceDue(jobID); ok {
+		s.emitReadCache(ctx, "grace_due", "hit")
+		if !present {
+			return nil
+		}
+	}
+
+	writeCtx := skipReadCacheInvalidation(ctx)
 	pipe := s.rdb.Pipeline()
-	pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
-	pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
-	if _, err := pipe.Exec(ctx); err != nil {
+	pipe.Del(writeCtx, keySubscriptionEndGraceJob(jobID))
+	pipe.ZRem(writeCtx, keySubscriptionEndGraceDue(), jobID)
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.invalidateGraceDue()
 		return fmt.Errorf("redis exec delete subscription-end grace: %w", err)
 	}
+	s.reads.removeGraceDue(jobID)
 	return nil
 }
 
 // ListDueSubscriptionEndGrace returns due delayed sub-end jobs up to limit.
 func (s *Store) ListDueSubscriptionEndGrace(ctx context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error) {
-	args := redis.ZRangeArgs{
-		Key:     keySubscriptionEndGraceDue(),
-		ByScore: true,
-		Start:   "-inf",
-		Stop:    strconv.FormatInt(now.UTC().Unix(), 10),
-	}
-	if limit > 0 {
-		args.Offset = 0
-		args.Count = limit
-	}
-	ids, err := s.rdb.ZRangeArgs(ctx, args).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis zrangebyscore due subscription-end grace: %w", err)
+	ids, gen, ok, oversized := s.reads.dueGraceIDs(now, limit)
+	switch {
+	case ok:
+		s.emitReadCache(ctx, "grace_due", "hit")
+	case oversized:
+		s.emitReadCache(ctx, "grace_due", "miss")
+		args := redis.ZRangeArgs{
+			Key:     keySubscriptionEndGraceDue(),
+			ByScore: true,
+			Start:   "-inf",
+			Stop:    strconv.FormatInt(now.UTC().Unix(), 10),
+		}
+		if limit > 0 {
+			args.Offset = 0
+			args.Count = limit
+		}
+		var err error
+		ids, err = s.rdb.ZRangeArgs(ctx, args).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis zrangebyscore due subscription-end grace: %w", err)
+		}
+	default:
+		s.emitReadCache(ctx, "grace_due", "miss")
+		entries, err := s.loadGraceDue(ctx, gen)
+		if err != nil {
+			return nil, err
+		}
+		ids = selectDueGraceIDs(entries, now, limit)
 	}
 	if len(ids) == 0 {
 		return nil, nil

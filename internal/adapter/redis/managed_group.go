@@ -181,20 +181,21 @@ func (s *Store) ListTrackedGroupIDsForUser(ctx context.Context, telegramUserID i
 
 // ListTrackedGroupMemberIDs returns tracked Telegram user IDs for a managed group.
 func (s *Store) ListTrackedGroupMemberIDs(ctx context.Context, chatID int64) ([]int64, error) {
-	rawIDs, err := s.rdb.SMembers(ctx, keyTrackedGroupMembers(chatID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis smembers tracked group members: %w", err)
+	items, gen, cached, _ := s.reads.trackedMembers.list(chatID, s.reads.clock())
+	if cached {
+		s.emitReadCache(ctx, "tracked_members", "hit")
+		return items, nil
 	}
-	if len(rawIDs) == 0 {
+	s.emitReadCache(ctx, "tracked_members", "miss")
+	set, err := s.loadTrackedGroupMembersSet(ctx, chatID, gen)
+	if err != nil {
+		return nil, err
+	}
+	if len(set) == 0 {
 		return nil, nil
 	}
-	out := make([]int64, 0, len(rawIDs))
-	for _, raw := range rawIDs {
-		telegramUserID, parseErr := strconv.ParseInt(raw, 10, 64)
-		if parseErr != nil {
-			s.log().Warn("ListTrackedGroupMemberIDs invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", raw, "error", parseErr)
-			continue
-		}
+	out := make([]int64, 0, len(set))
+	for telegramUserID := range set {
 		out = append(out, telegramUserID)
 	}
 	return out, nil
@@ -273,6 +274,9 @@ func (s *Store) DeleteManagedGroup(ctx context.Context, chatID int64) error {
 	if !ok {
 		return nil
 	}
+
+	unlock := s.reads.writeLocks.lockInt64(writeLockGroupMembership, chatID)
+	defer unlock()
 
 	readPipe := s.rdb.Pipeline()
 	trackedCmd := readPipe.SMembers(ctx, keyTrackedGroupMembers(chatID))
