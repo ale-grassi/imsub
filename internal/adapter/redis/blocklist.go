@@ -11,16 +11,20 @@ import (
 )
 
 func (s *Store) loadCreatorBlockedSet(ctx context.Context, creatorID string, gen uint64) (map[string]struct{}, error) {
-	rawIDs, err := s.rdb.SMembers(ctx, keyCreatorBlockedUsers(creatorID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis smembers creator blocked users: %w", err)
-	}
-	set := make(map[string]struct{}, len(rawIDs))
-	for _, id := range rawIDs {
-		set[id] = struct{}{}
-	}
-	s.reads.creatorBlocked.store(creatorID, gen, set, s.reads.clock())
-	return set, nil
+	flightKey := "creator_blocked:" + creatorID + ":" + strconv.FormatUint(gen, 10)
+	return singleflightLoad(ctx, &s.reads.loadFlight, flightKey, func(loadCtx context.Context) (map[string]struct{}, error) {
+		loadGen := s.reads.creatorBlocked.loadGen(creatorID)
+		rawIDs, err := s.rdb.SMembers(loadCtx, keyCreatorBlockedUsers(creatorID)).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smembers creator blocked users: %w", err)
+		}
+		set := make(map[string]struct{}, len(rawIDs))
+		for _, id := range rawIDs {
+			set[id] = struct{}{}
+		}
+		s.reads.creatorBlocked.store(creatorID, loadGen, set, s.reads.clock())
+		return set, nil
+	})
 }
 
 // IsCreatorBlocked reports whether a Twitch user is in the creator's synced blocklist.
@@ -48,6 +52,9 @@ func (s *Store) IsCreatorBlocked(ctx context.Context, creatorID, twitchUserID st
 
 // AddCreatorBlockedUser adds a Twitch user to the creator's synced blocklist cache.
 func (s *Store) AddCreatorBlockedUser(ctx context.Context, creatorID, twitchUserID string) error {
+	unlock := s.reads.writeLocks.lockString(writeLockCreatorBlocked, creatorID)
+	defer unlock()
+
 	destKey := keyCreatorBlockedUsers(creatorID)
 	if !s.dumps.hasActive(destKey) {
 		if present, _, cached, oversized := s.reads.creatorBlocked.contains(creatorID, twitchUserID, s.reads.clock()); cached && !oversized && present {
@@ -65,6 +72,9 @@ func (s *Store) AddCreatorBlockedUser(ctx context.Context, creatorID, twitchUser
 
 // RemoveCreatorBlockedUser removes a Twitch user from the creator's synced blocklist cache.
 func (s *Store) RemoveCreatorBlockedUser(ctx context.Context, creatorID, twitchUserID string) error {
+	unlock := s.reads.writeLocks.lockString(writeLockCreatorBlocked, creatorID)
+	defer unlock()
+
 	destKey := keyCreatorBlockedUsers(creatorID)
 	if !s.dumps.hasActive(destKey) {
 		if present, _, cached, oversized := s.reads.creatorBlocked.contains(creatorID, twitchUserID, s.reads.clock()); cached && !oversized && !present {
@@ -126,6 +136,9 @@ func (s *Store) AddToCreatorBlocklistDump(ctx context.Context, tmpKey string, us
 // FinalizeCreatorBlocklistDump atomically replaces the creator's blocklist
 // cache with the dump, then replays ban events that arrived while it was built.
 func (s *Store) FinalizeCreatorBlocklistDump(ctx context.Context, creatorID, tmpKey string, hasData bool) error {
+	unlock := s.reads.writeLocks.lockString(writeLockCreatorBlocked, creatorID)
+	defer unlock()
+
 	destKey := keyCreatorBlockedUsers(creatorID)
 	if !hasData {
 		if err := s.rdb.Del(ctx, destKey).Err(); err != nil {
@@ -184,7 +197,7 @@ func (s *Store) ForEachCreatorBlockedUserBatch(ctx context.Context, creatorID st
 
 	key := keyCreatorBlockedUsers(creatorID)
 	var cursor uint64
-	maxEntries := s.reads.creatorBlocked.effectiveMax()
+	maxKeyEntries := s.reads.creatorBlocked.effectiveMaxKey()
 	collect := !oversized
 	var collected map[string]struct{}
 	if collect {
@@ -199,7 +212,7 @@ func (s *Store) ForEachCreatorBlockedUserBatch(ctx context.Context, creatorID st
 			for _, id := range userIDs {
 				collected[id] = struct{}{}
 			}
-			if len(collected) > maxEntries {
+			if len(collected) > maxKeyEntries {
 				collect = false
 				collected = nil
 				s.reads.creatorBlocked.markOversized(creatorID, gen, s.reads.clock())
@@ -252,16 +265,18 @@ func (s *Store) ResolveTelegramUserIDsByTwitch(ctx context.Context, twitchUserID
 	}
 	resolved := make(map[string]int64, len(twitchUserIDs))
 	missed := make([]string, 0, len(twitchUserIDs))
+	hits := 0
 	for _, twitchUserID := range twitchUserIDs {
 		cachedID, _, ok := s.reads.cachedTwitchToTg(twitchUserID)
 		if ok {
-			s.emitReadCache(ctx, "twitch_to_tg", "hit")
+			hits++
 			resolved[twitchUserID] = cachedID
 			continue
 		}
-		s.emitReadCache(ctx, "twitch_to_tg", "miss")
 		missed = append(missed, twitchUserID)
 	}
+	s.emitReadCacheCount(ctx, "twitch_to_tg", "hit", hits)
+	s.emitReadCacheCount(ctx, "twitch_to_tg", "miss", len(missed))
 	if len(missed) == 0 {
 		return resolved, nil
 	}

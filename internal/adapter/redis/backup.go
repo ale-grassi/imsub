@@ -23,7 +23,9 @@ const (
 	// BackupKindIncremental exports changed keys and delete tombstones since the current full baseline.
 	BackupKindIncremental = "incremental"
 
-	backupFormat = "imsub-redis-backup"
+	backupFormat          = "imsub-redis-backup"
+	backupEntryTypeKey    = "key"
+	backupEntryTypeDelete = "delete"
 )
 
 var (
@@ -225,7 +227,7 @@ func (s *Store) writeBackup(ctx context.Context, w io.Writer, kind, objectKey st
 			if exists > 0 {
 				continue
 			}
-			if err := enc.Encode(BackupEntry{Type: "delete", Key: key}); err != nil {
+			if err := enc.Encode(BackupEntry{Type: backupEntryTypeDelete, Key: key}); err != nil {
 				_ = gz.Close()
 				return count, fmt.Errorf("encode backup tombstone for %q: %w", key, err)
 			}
@@ -243,7 +245,7 @@ func (s *Store) writeBackup(ctx context.Context, w io.Writer, kind, objectKey st
 
 func (s *Store) applyBackupEntry(ctx context.Context, entry BackupEntry) (bool, error) {
 	switch entry.Type {
-	case "", "key":
+	case "", backupEntryTypeKey:
 		dump, err := base64.StdEncoding.DecodeString(entry.Dump)
 		if err != nil {
 			return false, fmt.Errorf("decode backup dump for %q: %w", entry.Key, err)
@@ -256,7 +258,7 @@ func (s *Store) applyBackupEntry(ctx context.Context, entry BackupEntry) (bool, 
 			return false, fmt.Errorf("restore key %q: %w", entry.Key, err)
 		}
 		return true, nil
-	case "delete":
+	case backupEntryTypeDelete:
 		if err := s.rdb.Del(skipBackupTracking(ctx), entry.Key).Err(); err != nil {
 			return false, fmt.Errorf("restore delete %q: %w", entry.Key, err)
 		}
@@ -303,7 +305,7 @@ func (s *Store) writeBackupBatch(ctx context.Context, enc *json.Encoder, keys []
 			}
 		}
 		if err := enc.Encode(BackupEntry{
-			Type:  "key",
+			Type:  backupEntryTypeKey,
 			Key:   key,
 			Dump:  base64.StdEncoding.EncodeToString([]byte(dump)),
 			TTLMS: ttlMS,

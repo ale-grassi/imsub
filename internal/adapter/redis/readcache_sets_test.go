@@ -2,6 +2,7 @@ package redis
 
 import (
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -399,5 +400,267 @@ func TestCleanupJobsGraceDueUsersCountTokensAndTwitchToTgCaches(t *testing.T) {
 	}
 	if total := obsCreator.total(); total != 0 {
 		t.Fatalf("redis commands on Creator after write-through token update = %d (%v), want 0", total, obsCreator.counts)
+	}
+}
+
+func TestConcurrentMembershipAndSubscriberWritesMatchRedis(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	// Warm caches first so no-op skips and write-through paths are both exercised.
+	if _, err := s.IsTrackedGroupMember(ctx, -2001, 1); err != nil {
+		t.Fatalf("warm tracked failed: %v", err)
+	}
+	if _, err := s.CountUntrackedGroupMembers(ctx, -2001); err != nil {
+		t.Fatalf("warm untracked failed: %v", err)
+	}
+	if _, err := s.CreatorSubscriberCount(ctx, "c-race"); err != nil {
+		t.Fatalf("warm creator_subscribers failed: %v", err)
+	}
+
+	const workers = 12
+	const iters = 25
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers*iters*3)
+	for worker := range workers {
+		wg.Go(func() {
+			now := time.Now().UTC()
+			for i := range iters {
+				uid := int64((worker+i)%3 + 1)
+				switch (worker + i) % 4 {
+				case 0:
+					if err := s.AddTrackedGroupMember(ctx, -2001, uid, "race", now); err != nil {
+						errCh <- err
+					}
+				case 1:
+					if err := s.RemoveTrackedGroupMember(ctx, -2001, uid); err != nil {
+						errCh <- err
+					}
+				case 2:
+					if err := s.UpsertUntrackedGroupMember(ctx, -2001, uid, "race", "member", now); err != nil {
+						errCh <- err
+					}
+				case 3:
+					if err := s.RemoveUntrackedGroupMember(ctx, -2001, uid); err != nil {
+						errCh <- err
+					}
+				}
+				subID := "sub-" + string(rune('a'+(worker+i)%3))
+				if (worker+i)%2 == 0 {
+					if err := s.AddCreatorSubscriber(ctx, "c-race", subID); err != nil {
+						errCh <- err
+					}
+				} else {
+					if err := s.RemoveCreatorSubscriber(ctx, "c-race", subID); err != nil {
+						errCh <- err
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent write error: %v", err)
+	}
+
+	// Assert cached membership matches Redis truth for every user and subscriber.
+	for _, uid := range []int64{1, 2, 3} {
+		redisTracked, err := s.rdb.SIsMember(ctx, keyTrackedGroupMembers(-2001), string(rune('0'+uid))).Result()
+		if err != nil {
+			t.Fatalf("redis tracked sismember: %v", err)
+		}
+		cachedTracked, err := s.IsTrackedGroupMember(ctx, -2001, uid)
+		if err != nil {
+			t.Fatalf("cached tracked lookup: %v", err)
+		}
+		if cachedTracked != redisTracked {
+			t.Fatalf("user %d tracked mismatch: cache=%t redis=%t", uid, cachedTracked, redisTracked)
+		}
+	}
+	redisUntracked, err := s.rdb.SCard(ctx, keyUntrackedGroupMembers(-2001)).Result()
+	if err != nil {
+		t.Fatalf("redis untracked scard: %v", err)
+	}
+	cachedUntracked, err := s.CountUntrackedGroupMembers(ctx, -2001)
+	if err != nil {
+		t.Fatalf("cached untracked count: %v", err)
+	}
+	if int64(cachedUntracked) != redisUntracked {
+		t.Fatalf("untracked count mismatch: cache=%d redis=%d", cachedUntracked, redisUntracked)
+	}
+	for _, subID := range []string{"sub-a", "sub-b", "sub-c"} {
+		redisSub, err := s.rdb.SIsMember(ctx, keyCreatorSubscribers("c-race"), subID).Result()
+		if err != nil {
+			t.Fatalf("redis subscriber sismember: %v", err)
+		}
+		cachedSub, err := s.IsCreatorSubscriber(ctx, "c-race", subID)
+		if err != nil {
+			t.Fatalf("cached subscriber lookup: %v", err)
+		}
+		if cachedSub != redisSub {
+			t.Fatalf("subscriber %s mismatch: cache=%t redis=%t", subID, cachedSub, redisSub)
+		}
+	}
+}
+
+func TestGraceDueOversizedFallsBackWithoutFullScan(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	s.reads.graceDueMaxEntries = 2
+	ctx := t.Context()
+	base := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+
+	for i, uid := range []string{"u1", "u2", "u3"} {
+		if _, err := s.UpsertSubscriptionEndGrace(ctx, core.PendingSubscriptionEndGrace{
+			CreatorID:    "c1",
+			TwitchUserID: uid,
+			DueAt:        base.Add(time.Duration(i) * time.Minute),
+		}); err != nil {
+			t.Fatalf("UpsertSubscriptionEndGrace(%s) failed: %v", uid, err)
+		}
+	}
+
+	// First list sees 3 > max(2) and marks grace_due oversized.
+	due, err := s.ListDueSubscriptionEndGrace(ctx, base.Add(10*time.Minute), 1)
+	if err != nil || len(due) != 1 || due[0].TwitchUserID != "u1" {
+		t.Fatalf("initial oversized ListDueSubscriptionEndGrace = (%+v, %v), want [u1]", due, err)
+	}
+
+	// Subsequent delete must run DEL+ZREM directly without any ZRANGE scan.
+	obsDel := &countingObserver{}
+	s.SetCommandObserver(obsDel)
+	if err := s.DeleteSubscriptionEndGrace(ctx, "c1", "u1"); err != nil {
+		t.Fatalf("oversized DeleteSubscriptionEndGrace failed: %v", err)
+	}
+	if obsDel.counts["zrange"] != 0 || obsDel.counts["del"] != 1 || obsDel.counts["zrem"] != 1 {
+		t.Fatalf("oversized delete commands = %v, want 0 zrange, 1 del, 1 zrem", obsDel.counts)
+	}
+
+	// Subsequent list while oversized must use bounded ZRANGEBYSCORE LIMIT, still returning u2.
+	dueNext, err := s.ListDueSubscriptionEndGrace(ctx, base.Add(10*time.Minute), 1)
+	if err != nil || len(dueNext) != 1 || dueNext[0].TwitchUserID != "u2" {
+		t.Fatalf("oversized fallback ListDueSubscriptionEndGrace = (%+v, %v), want [u2]", dueNext, err)
+	}
+}
+
+func TestMemberTagColdRemoveUsesSCardWithoutHGetAll(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+	if err := s.Ping(ctx); err != nil {
+		t.Fatalf("warm connection ping failed: %v", err)
+	}
+
+	// Empty group: cold remove runs 1 SCARD, warms empty cache, next remove takes 0 cmds.
+	obsEmpty := &countingObserver{}
+	s.SetCommandObserver(obsEmpty)
+	if err := s.RemoveManagedMemberTag(ctx, -3001, 10); err != nil {
+		t.Fatalf("cold empty RemoveManagedMemberTag failed: %v", err)
+	}
+	if obsEmpty.total() != 1 || obsEmpty.counts["scard"] != 1 {
+		t.Fatalf("cold empty RemoveManagedMemberTag cmds = %v, want 1 scard", obsEmpty.counts)
+	}
+	obsWarmEmpty := &countingObserver{}
+	s.SetCommandObserver(obsWarmEmpty)
+	if err := s.RemoveManagedMemberTag(ctx, -3001, 11); err != nil {
+		t.Fatalf("warm empty RemoveManagedMemberTag failed: %v", err)
+	}
+	if obsWarmEmpty.total() != 0 {
+		t.Fatalf("warm empty RemoveManagedMemberTag cmds = %v, want 0", obsWarmEmpty.counts)
+	}
+
+	// Non-empty group on cold cache: must run SCARD + SREM + DEL (0 SMEMBERS / 0 HGETALL).
+	if err := s.UpsertManagedMemberTag(ctx, core.ManagedMemberTag{ChatID: -3002, TelegramUserID: 20, Tag: "VIP"}); err != nil {
+		t.Fatalf("UpsertManagedMemberTag failed: %v", err)
+	}
+	obsColdNonEmpty := &countingObserver{}
+	s.SetCommandObserver(obsColdNonEmpty)
+	if err := s.RemoveManagedMemberTag(ctx, -3002, 20); err != nil {
+		t.Fatalf("cold non-empty RemoveManagedMemberTag failed: %v", err)
+	}
+	if obsColdNonEmpty.counts["hgetall"] != 0 || obsColdNonEmpty.counts["smembers"] != 0 || obsColdNonEmpty.counts["scard"] != 1 {
+		t.Fatalf("cold non-empty RemoveManagedMemberTag cmds = %v, want 0 hgetall, 0 smembers, 1 scard", obsColdNonEmpty.counts)
+	}
+}
+
+func TestSetCachePerKeyCapAndOldestFirstEviction(t *testing.T) {
+	t.Parallel()
+
+	var cache setCache[int64, int64]
+	cache.maxEntries = 8
+	cache.maxKeyEntries = 4
+	base := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+
+	cache.store(1, 0, map[int64]struct{}{1: {}, 2: {}, 3: {}, 4: {}}, base)
+	cache.store(2, 0, map[int64]struct{}{1: {}, 2: {}, 3: {}, 4: {}}, base.Add(time.Minute))
+	// Adding key 3 (3 items) exceeds aggregate cap 8; only oldest key 1 should evict.
+	cache.store(3, 0, map[int64]struct{}{1: {}, 2: {}, 3: {}}, base.Add(2*time.Minute))
+
+	if _, _, cached1, _ := cache.count(1, base.Add(3*time.Minute)); cached1 {
+		t.Fatal("oldest key 1 should have been evicted")
+	}
+	if n2, _, cached2, _ := cache.count(2, base.Add(3*time.Minute)); !cached2 || n2 != 4 {
+		t.Fatalf("key 2 = (cached=%t, n=%d), want (true, 4)", cached2, n2)
+	}
+	if n3, _, cached3, _ := cache.count(3, base.Add(3*time.Minute)); !cached3 || n3 != 3 {
+		t.Fatalf("key 3 = (cached=%t, n=%d), want (true, 3)", cached3, n3)
+	}
+
+	// Key 4 exceeding per-key cap (5 > 4) must be marked oversized without evicting 2 or 3.
+	cache.store(4, 0, map[int64]struct{}{1: {}, 2: {}, 3: {}, 4: {}, 5: {}}, base.Add(3*time.Minute))
+	if _, _, cached4, oversized4 := cache.count(4, base.Add(4*time.Minute)); cached4 || !oversized4 {
+		t.Fatalf("key 4 = (cached=%t, oversized=%t), want (false, true)", cached4, oversized4)
+	}
+	if _, _, cached2, _ := cache.count(2, base.Add(4*time.Minute)); !cached2 {
+		t.Fatal("oversized key 4 must not evict key 2")
+	}
+}
+
+func TestIsTrackedGroupMembersPipelinesColdAndOversizedGroups(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	now := time.Now().UTC()
+	s.reads.trackedMembers.maxEntries = 10
+	s.reads.trackedMembers.maxKeyEntries = 2
+	ctx := t.Context()
+
+	for _, uid := range []int64{10} {
+		if err := s.AddTrackedGroupMember(ctx, -4001, uid, "test", now); err != nil {
+			t.Fatalf("seed -4001: %v", err)
+		}
+		if err := s.AddTrackedGroupMember(ctx, -4002, uid, "test", now); err != nil {
+			t.Fatalf("seed -4002: %v", err)
+		}
+	}
+	for _, uid := range []int64{10, 11, 12} {
+		if err := s.AddTrackedGroupMember(ctx, -4003, uid, "test", now); err != nil {
+			t.Fatalf("seed -4003: %v", err)
+		}
+	}
+	// Warm -4001 and mark -4003 oversized; leave -4002 cold.
+	if _, err := s.IsTrackedGroupMember(ctx, -4001, 10); err != nil {
+		t.Fatalf("warm -4001: %v", err)
+	}
+	if _, err := s.IsTrackedGroupMember(ctx, -4003, 10); err != nil {
+		t.Fatalf("oversize -4003: %v", err)
+	}
+
+	obs := &countingObserver{}
+	s.SetCommandObserver(obs)
+	got, err := s.IsTrackedGroupMembers(ctx, []int64{-4001, -4002, -4003}, 10)
+	if err != nil {
+		t.Fatalf("IsTrackedGroupMembers failed: %v", err)
+	}
+	if !got[-4001] || !got[-4002] || !got[-4003] {
+		t.Fatalf("IsTrackedGroupMembers = %+v, want all three true", got)
+	}
+	if obs.counts["smembers"] != 1 || obs.counts["sismember"] != 1 {
+		t.Fatalf("pipelined batch commands = %v, want 1 smembers (-4002) and 1 sismember (-4003)", obs.counts)
 	}
 }

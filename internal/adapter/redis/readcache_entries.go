@@ -1,7 +1,6 @@
 package redis
 
 import (
-	"cmp"
 	"maps"
 	"slices"
 	"time"
@@ -23,6 +22,13 @@ type cachedTwitchToTgEntry struct {
 type graceDuePair struct {
 	id      string
 	dueUnix int64
+}
+
+func (c *readCache) effectiveMaxGraceDue() int {
+	if c.graceDueMaxEntries > 0 {
+		return c.graceDueMaxEntries
+	}
+	return maxCachedGraceDueEntries
 }
 
 func (c *readCache) cachedUsersCount() (count int, gen uint64, ok bool) {
@@ -81,50 +87,43 @@ func (c *readCache) invalidatePendingCleanupIDs() {
 	c.pendingCleanupSet = false
 }
 
-func (c *readCache) dueGraceIDs(now time.Time, limit int64) (ids []string, gen uint64, ok bool) {
+func (c *readCache) graceDueOversizedLocked(now time.Time) bool {
+	if c.graceDueOversizedAt.IsZero() {
+		return false
+	}
+	if now.Sub(c.graceDueOversizedAt) < auxCacheTTL {
+		return true
+	}
+	c.graceDueOversizedAt = time.Time{}
+	return false
+}
+
+func (c *readCache) dueGraceIDs(now time.Time, limit int64) (ids []string, gen uint64, ok, oversized bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.graceDueSet {
-		return nil, c.graceDueGen, false
+	clockNow := c.clock()
+	if c.graceDueOversizedLocked(clockNow) {
+		return nil, c.graceDueGen, false, true
 	}
-	if c.clock().Sub(c.graceDueAt) >= auxCacheTTL {
+	if !c.graceDueSet {
+		return nil, c.graceDueGen, false, false
+	}
+	if clockNow.Sub(c.graceDueAt) >= auxCacheTTL {
 		c.graceDue = nil
 		c.graceDueSet = false
-		return nil, c.graceDueGen, false
+		return nil, c.graceDueGen, false, false
 	}
-	cutoff := now.UTC().Unix()
-	due := make([]graceDuePair, 0, len(c.graceDue))
-	for id, dueUnix := range c.graceDue {
-		if dueUnix <= cutoff {
-			due = append(due, graceDuePair{id: id, dueUnix: dueUnix})
-		}
-	}
-	if len(due) == 0 {
-		return nil, c.graceDueGen, true
-	}
-	slices.SortFunc(due, func(a, b graceDuePair) int {
-		if d := cmp.Compare(a.dueUnix, b.dueUnix); d != 0 {
-			return d
-		}
-		return cmp.Compare(a.id, b.id)
-	})
-	if limit > 0 && int64(len(due)) > limit {
-		due = due[:limit]
-	}
-	ids = make([]string, len(due))
-	for i, item := range due {
-		ids[i] = item.id
-	}
-	return ids, c.graceDueGen, true
+	return selectDueGraceIDs(c.graceDue, now, limit), c.graceDueGen, true, false
 }
 
 func (c *readCache) hasGraceDue(jobID string) (present, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.graceDueSet {
+	clockNow := c.clock()
+	if c.graceDueOversizedLocked(clockNow) || !c.graceDueSet {
 		return false, false
 	}
-	if c.clock().Sub(c.graceDueAt) >= auxCacheTTL {
+	if clockNow.Sub(c.graceDueAt) >= auxCacheTTL {
 		c.graceDue = nil
 		c.graceDueSet = false
 		return false, false
@@ -140,20 +139,25 @@ func (c *readCache) graceDueLoadGen() uint64 {
 }
 
 func (c *readCache) storeGraceDue(gen uint64, entries map[string]int64) {
-	if len(entries) > maxCachedGraceDueEntries {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.graceDueGen != gen {
 		return
 	}
+	now := c.clock()
+	if len(entries) > c.effectiveMaxGraceDue() {
+		c.graceDue = nil
+		c.graceDueSet = false
+		c.graceDueOversizedAt = now
+		return
+	}
+	c.graceDueOversizedAt = time.Time{}
 	var cloned map[string]int64
 	if len(entries) > 0 {
 		cloned = maps.Clone(entries)
 	}
 	c.graceDue = cloned
-	c.graceDueAt = c.clock()
+	c.graceDueAt = now
 	c.graceDueSet = true
 }
 
@@ -164,14 +168,16 @@ func (c *readCache) upsertGraceDue(jobID string, dueUnix int64) {
 	if !c.graceDueSet {
 		return
 	}
-	if c.clock().Sub(c.graceDueAt) >= auxCacheTTL {
+	now := c.clock()
+	if now.Sub(c.graceDueAt) >= auxCacheTTL {
 		c.graceDue = nil
 		c.graceDueSet = false
 		return
 	}
-	if _, exists := c.graceDue[jobID]; !exists && len(c.graceDue) >= maxCachedGraceDueEntries {
+	if _, exists := c.graceDue[jobID]; !exists && len(c.graceDue) >= c.effectiveMaxGraceDue() {
 		c.graceDue = nil
 		c.graceDueSet = false
+		c.graceDueOversizedAt = now
 		return
 	}
 	if c.graceDue == nil {
@@ -201,6 +207,7 @@ func (c *readCache) invalidateGraceDue() {
 	c.graceDueGen++
 	c.graceDue = nil
 	c.graceDueSet = false
+	c.graceDueOversizedAt = time.Time{}
 }
 
 func (c *readCache) cachedTwitchToTg(twitchUserID string) (telegramUserID int64, gen uint64, ok bool) {

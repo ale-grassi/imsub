@@ -16,6 +16,9 @@ func (s *Store) UpsertManagedMemberTag(ctx context.Context, item core.ManagedMem
 	if item.ChatID == 0 || item.TelegramUserID == 0 {
 		return nil
 	}
+	unlock := s.reads.writeLocks.lockInt64(writeLockMemberTags, item.ChatID)
+	defer unlock()
+
 	if item.UpdatedAt.IsZero() {
 		item.UpdatedAt = time.Now().UTC()
 	}
@@ -40,19 +43,34 @@ func (s *Store) UpsertManagedMemberTag(ctx context.Context, item core.ManagedMem
 
 // RemoveManagedMemberTag removes ImSub ownership metadata for a member tag.
 func (s *Store) RemoveManagedMemberTag(ctx context.Context, chatID, telegramUserID int64) error {
-	tags, err := s.ListManagedMemberTags(ctx, chatID)
-	if err != nil {
-		return err
-	}
-	found := false
-	for _, tag := range tags {
-		if tag.TelegramUserID == telegramUserID {
-			found = true
-			break
+	unlock := s.reads.writeLocks.lockInt64(writeLockMemberTags, chatID)
+	defer unlock()
+
+	tags, gen, ok := s.reads.cachedMemberTags(chatID)
+	if ok {
+		s.emitReadCache(ctx, "member_tags", "hit")
+		found := false
+		for _, tag := range tags {
+			if tag.TelegramUserID == telegramUserID {
+				found = true
+				break
+			}
 		}
-	}
-	if !found {
-		return nil
+		if !found {
+			return nil
+		}
+	} else {
+		// On a cold cache, check O(1) SCARD rather than loading every tag hash:
+		// empty groups warm immediately into the 6h cache, while non-empty or
+		// oversized groups issue the O(1) SREM+DEL directly.
+		card, err := s.rdb.SCard(ctx, keyManagedMemberTags(chatID)).Result()
+		if err != nil {
+			return fmt.Errorf("redis scard managed member tags: %w", err)
+		}
+		if card == 0 {
+			s.reads.storeMemberTags(gen, chatID, nil)
+			return nil
+		}
 	}
 	writeCtx := skipReadCacheInvalidation(ctx)
 	pipe := s.rdb.Pipeline()

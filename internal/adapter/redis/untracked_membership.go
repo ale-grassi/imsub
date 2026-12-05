@@ -12,25 +12,24 @@ import (
 )
 
 func (s *Store) loadUntrackedGroupMembersSet(ctx context.Context, chatID int64, gen uint64) (map[int64]struct{}, error) {
-	rawIDs, err := s.rdb.SMembers(ctx, keyUntrackedGroupMembers(chatID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis smembers untracked group members: %w", err)
-	}
-	set := make(map[int64]struct{}, len(rawIDs))
-	for _, rawID := range rawIDs {
-		telegramUserID, parseErr := strconv.ParseInt(rawID, 10, 64)
-		if parseErr != nil {
-			s.log().Warn("loadUntrackedGroupMembersSet invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", rawID, "error", parseErr)
-			continue
+	flightKey := "untracked:" + strconv.FormatInt(chatID, 10) + ":" + strconv.FormatUint(gen, 10)
+	return singleflightLoad(ctx, &s.reads.loadFlight, flightKey, func(loadCtx context.Context) (map[int64]struct{}, error) {
+		loadGen := s.reads.untrackedMembers.loadGen(chatID)
+		rawIDs, err := s.rdb.SMembers(loadCtx, keyUntrackedGroupMembers(chatID)).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smembers untracked group members: %w", err)
 		}
-		set[telegramUserID] = struct{}{}
-	}
-	s.reads.untrackedMembers.store(chatID, gen, set, s.reads.clock())
-	return set, nil
+		set := s.parseGroupMemberIDSet("loadUntrackedGroupMembersSet", chatID, rawIDs)
+		s.reads.untrackedMembers.store(chatID, loadGen, set, s.reads.clock())
+		return set, nil
+	})
 }
 
 // UpsertUntrackedGroupMember records telegramUserID as observed but untracked in chatID.
 func (s *Store) UpsertUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64, source, status string, at time.Time) error {
+	unlock := s.reads.writeLocks.lockInt64(writeLockGroupMembership, chatID)
+	defer unlock()
+
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
@@ -61,6 +60,9 @@ func (s *Store) UpsertUntrackedGroupMember(ctx context.Context, chatID, telegram
 
 // RemoveUntrackedGroupMember removes telegramUserID from the untracked set for chatID.
 func (s *Store) RemoveUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error {
+	unlock := s.reads.writeLocks.lockInt64(writeLockGroupMembership, chatID)
+	defer unlock()
+
 	present, gen, cached, oversized := s.reads.untrackedMembers.contains(chatID, telegramUserID, s.reads.clock())
 	if cached {
 		s.emitReadCache(ctx, "untracked_members", "hit")

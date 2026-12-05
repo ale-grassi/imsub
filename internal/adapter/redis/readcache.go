@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"imsub/internal/core"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -92,10 +94,12 @@ type readCache struct {
 	pendingCleanupAt  time.Time
 	pendingCleanupSet bool
 
-	graceDueGen uint64
-	graceDue    map[string]int64
-	graceDueAt  time.Time
-	graceDueSet bool
+	graceDueGen         uint64
+	graceDue            map[string]int64
+	graceDueAt          time.Time
+	graceDueSet         bool
+	graceDueOversizedAt time.Time
+	graceDueMaxEntries  int
 
 	twitchToTgGen     uint64
 	twitchToTg        map[string]cachedTwitchToTgEntry
@@ -105,6 +109,9 @@ type readCache struct {
 	untrackedMembers   setCache[int64, int64]
 	creatorSubscribers setCache[string, string]
 	creatorBlocked     setCache[string, string]
+
+	writeLocks stripedLocks
+	loadFlight singleflight.Group
 
 	now func() time.Time
 }

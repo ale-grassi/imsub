@@ -10,27 +10,39 @@ import (
 )
 
 func (s *Store) loadTrackedGroupMembersSet(ctx context.Context, chatID int64, gen uint64) (map[int64]struct{}, error) {
-	rawIDs, err := s.rdb.SMembers(ctx, keyTrackedGroupMembers(chatID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis smembers tracked group members: %w", err)
-	}
+	flightKey := "tracked:" + strconv.FormatInt(chatID, 10) + ":" + strconv.FormatUint(gen, 10)
+	return singleflightLoad(ctx, &s.reads.loadFlight, flightKey, func(loadCtx context.Context) (map[int64]struct{}, error) {
+		loadGen := s.reads.trackedMembers.loadGen(chatID)
+		rawIDs, err := s.rdb.SMembers(loadCtx, keyTrackedGroupMembers(chatID)).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smembers tracked group members: %w", err)
+		}
+		set := s.parseGroupMemberIDSet("loadTrackedGroupMembersSet", chatID, rawIDs)
+		s.reads.trackedMembers.store(chatID, loadGen, set, s.reads.clock())
+		return set, nil
+	})
+}
+
+func (s *Store) parseGroupMemberIDSet(op string, chatID int64, rawIDs []string) map[int64]struct{} {
 	set := make(map[int64]struct{}, len(rawIDs))
 	for _, raw := range rawIDs {
 		telegramUserID, parseErr := strconv.ParseInt(raw, 10, 64)
 		if parseErr != nil {
-			s.log().Warn("loadTrackedGroupMembersSet invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", raw, "error", parseErr)
+			s.log().Warn(op+" invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", raw, "error", parseErr)
 			continue
 		}
 		set[telegramUserID] = struct{}{}
 	}
-	s.reads.trackedMembers.store(chatID, gen, set, s.reads.clock())
-	return set, nil
+	return set
 }
 
 // AddTrackedGroupMember records telegramUserID as a tracked member of chatID,
 // clearing any untracked membership and untracked metadata hash in the same
 // pipeline.
 func (s *Store) AddTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64, _ string, _ time.Time) error {
+	unlock := s.reads.writeLocks.lockInt64(writeLockGroupMembership, chatID)
+	defer unlock()
+
 	now := s.reads.clock()
 	trackedPresent, _, trackedCached, _ := s.reads.trackedMembers.contains(chatID, telegramUserID, now)
 	untrackedPresent, _, untrackedCached, _ := s.reads.untrackedMembers.contains(chatID, telegramUserID, now)
@@ -64,6 +76,9 @@ func (s *Store) AddTrackedGroupMember(ctx context.Context, chatID, telegramUserI
 
 // RemoveTrackedGroupMember removes telegramUserID from the tracked set for chatID.
 func (s *Store) RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error {
+	unlock := s.reads.writeLocks.lockInt64(writeLockGroupMembership, chatID)
+	defer unlock()
+
 	present, gen, cached, oversized := s.reads.trackedMembers.contains(chatID, telegramUserID, s.reads.clock())
 	if cached {
 		s.emitReadCache(ctx, "tracked_members", "hit")
@@ -166,49 +181,70 @@ func (s *Store) AreTrackedGroupMembers(ctx context.Context, chatID int64, telegr
 }
 
 // IsTrackedGroupMembers reports which of chatIDs currently have telegramUserID
-// in their authoritative tracked member set.
+// in their authoritative tracked member set, serving warm groups from memory
+// and pipelining any cold or oversized lookups in a single Redis round trip.
 func (s *Store) IsTrackedGroupMembers(ctx context.Context, chatIDs []int64, telegramUserID int64) (map[int64]bool, error) {
 	if len(chatIDs) == 0 {
 		return map[int64]bool{}, nil
 	}
+	type coldChat struct {
+		chatID int64
+		gen    uint64
+	}
 	tracked := make(map[int64]bool, len(chatIDs))
+	var coldChats []coldChat
 	var oversizedChatIDs []int64
+	hits, misses := 0, 0
+	now := s.reads.clock()
 	for _, chatID := range chatIDs {
-		present, gen, cached, oversized := s.reads.trackedMembers.contains(chatID, telegramUserID, s.reads.clock())
+		present, gen, cached, oversized := s.reads.trackedMembers.contains(chatID, telegramUserID, now)
 		if cached {
-			s.emitReadCache(ctx, "tracked_members", "hit")
+			hits++
 			if present {
 				tracked[chatID] = true
 			}
 			continue
 		}
-		s.emitReadCache(ctx, "tracked_members", "miss")
+		misses++
 		if oversized {
 			oversizedChatIDs = append(oversizedChatIDs, chatID)
-			continue
-		}
-		set, err := s.loadTrackedGroupMembersSet(ctx, chatID, gen)
-		if err != nil {
-			return nil, err
-		}
-		if _, ok := set[telegramUserID]; ok {
-			tracked[chatID] = true
+		} else {
+			coldChats = append(coldChats, coldChat{chatID: chatID, gen: gen})
 		}
 	}
-	if len(oversizedChatIDs) == 0 {
+	s.emitReadCacheCount(ctx, "tracked_members", "hit", hits)
+	s.emitReadCacheCount(ctx, "tracked_members", "miss", misses)
+	if len(coldChats) == 0 && len(oversizedChatIDs) == 0 {
 		return tracked, nil
 	}
+
 	tgStr := strconv.FormatInt(telegramUserID, 10)
 	pipe := s.rdb.Pipeline()
-	cmds := make([]*redis.BoolCmd, len(oversizedChatIDs))
+	coldCmds := make([]*redis.StringSliceCmd, len(coldChats))
+	for i, item := range coldChats {
+		coldCmds[i] = pipe.SMembers(ctx, keyTrackedGroupMembers(item.chatID))
+	}
+	oversizedCmds := make([]*redis.BoolCmd, len(oversizedChatIDs))
 	for i, chatID := range oversizedChatIDs {
-		cmds[i] = pipe.SIsMember(ctx, keyTrackedGroupMembers(chatID), tgStr)
+		oversizedCmds[i] = pipe.SIsMember(ctx, keyTrackedGroupMembers(chatID), tgStr)
 	}
 	if _, err := pipe.Exec(ctx); err != nil {
-		return nil, fmt.Errorf("redis exec sismember tracked group members: %w", err)
+		return nil, fmt.Errorf("redis exec tracked group members batch: %w", err)
+	}
+	storeAt := s.reads.clock()
+	for i, item := range coldChats {
+		rawIDs, err := coldCmds[i].Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smembers tracked group %d: %w", item.chatID, err)
+		}
+		set := s.parseGroupMemberIDSet("IsTrackedGroupMembers", item.chatID, rawIDs)
+		s.reads.trackedMembers.store(item.chatID, item.gen, set, storeAt)
+		if _, ok := set[telegramUserID]; ok {
+			tracked[item.chatID] = true
+		}
 	}
 	for i, chatID := range oversizedChatIDs {
-		ok, err := cmds[i].Result()
+		ok, err := oversizedCmds[i].Result()
 		if err != nil {
 			return nil, fmt.Errorf("redis sismember tracked group %d: %w", chatID, err)
 		}

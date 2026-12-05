@@ -92,14 +92,19 @@ func (s *Store) SetEventSink(sink events.EventSink) {
 
 // emitReadCache records one read-cache lookup outcome ("hit" or "miss").
 func (s *Store) emitReadCache(ctx context.Context, cache, outcome string) {
-	if s == nil || s.eventSink == nil {
+	s.emitReadCacheCount(ctx, cache, outcome, 1)
+}
+
+// emitReadCacheCount records count read-cache lookup outcomes in one event.
+func (s *Store) emitReadCacheCount(ctx context.Context, cache, outcome string, count int) {
+	if s == nil || s.eventSink == nil || count <= 0 {
 		return
 	}
 	s.eventSink.Emit(ctx, events.Event{
 		Name:    events.NameRedisReadCache,
 		Outcome: outcome,
 		Fields:  map[string]string{"cache": cache},
-		Count:   1,
+		Count:   count,
 	})
 }
 

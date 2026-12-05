@@ -275,6 +275,9 @@ func (s *Store) DeleteManagedGroup(ctx context.Context, chatID int64) error {
 		return nil
 	}
 
+	unlock := s.reads.writeLocks.lockInt64(writeLockGroupMembership, chatID)
+	defer unlock()
+
 	readPipe := s.rdb.Pipeline()
 	trackedCmd := readPipe.SMembers(ctx, keyTrackedGroupMembers(chatID))
 	untrackedCmd := readPipe.SMembers(ctx, keyUntrackedGroupMembers(chatID))

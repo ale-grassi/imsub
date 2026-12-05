@@ -3,22 +3,27 @@ package redis
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 )
 
 // --- Subscriber cache ---
 
 func (s *Store) loadCreatorSubscribersSet(ctx context.Context, creatorID string, gen uint64) (map[string]struct{}, error) {
-	rawIDs, err := s.rdb.SMembers(ctx, keyCreatorSubscribers(creatorID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis smembers subscriber cache: %w", err)
-	}
-	set := make(map[string]struct{}, len(rawIDs))
-	for _, id := range rawIDs {
-		set[id] = struct{}{}
-	}
-	s.reads.creatorSubscribers.store(creatorID, gen, set, s.reads.clock())
-	return set, nil
+	flightKey := "creator_subs:" + creatorID + ":" + strconv.FormatUint(gen, 10)
+	return singleflightLoad(ctx, &s.reads.loadFlight, flightKey, func(loadCtx context.Context) (map[string]struct{}, error) {
+		loadGen := s.reads.creatorSubscribers.loadGen(creatorID)
+		rawIDs, err := s.rdb.SMembers(loadCtx, keyCreatorSubscribers(creatorID)).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smembers subscriber cache: %w", err)
+		}
+		set := make(map[string]struct{}, len(rawIDs))
+		for _, id := range rawIDs {
+			set[id] = struct{}{}
+		}
+		s.reads.creatorSubscribers.store(creatorID, loadGen, set, s.reads.clock())
+		return set, nil
+	})
 }
 
 // IsCreatorSubscriber reports whether a Twitch user is in the creator's subscriber set.
@@ -46,6 +51,9 @@ func (s *Store) IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID
 
 // AddCreatorSubscriber adds a Twitch user to the creator's subscriber set.
 func (s *Store) AddCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) error {
+	unlock := s.reads.writeLocks.lockString(writeLockCreatorSubscribers, creatorID)
+	defer unlock()
+
 	destKey := keyCreatorSubscribers(creatorID)
 	if !s.dumps.hasActive(destKey) {
 		if present, _, cached, oversized := s.reads.creatorSubscribers.contains(creatorID, twitchUserID, s.reads.clock()); cached && !oversized && present {
@@ -65,6 +73,9 @@ func (s *Store) AddCreatorSubscriber(ctx context.Context, creatorID, twitchUserI
 
 // RemoveCreatorSubscriber removes a Twitch user from the creator's subscriber set.
 func (s *Store) RemoveCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) error {
+	unlock := s.reads.writeLocks.lockString(writeLockCreatorSubscribers, creatorID)
+	defer unlock()
+
 	destKey := keyCreatorSubscribers(creatorID)
 	if !s.dumps.hasActive(destKey) {
 		if present, _, cached, oversized := s.reads.creatorSubscribers.contains(creatorID, twitchUserID, s.reads.clock()); cached && !oversized && !present {
@@ -160,6 +171,9 @@ func (s *Store) AddToSubscriberDump(ctx context.Context, tmpKey string, userIDs 
 // FinalizeSubscriberDump atomically replaces the creator's subscriber set with
 // the dump, then replays subscriber events that arrived while it was built.
 func (s *Store) FinalizeSubscriberDump(ctx context.Context, creatorID, tmpKey string, hasData bool) error {
+	unlock := s.reads.writeLocks.lockString(writeLockCreatorSubscribers, creatorID)
+	defer unlock()
+
 	destKey := keyCreatorSubscribers(creatorID)
 	if !hasData {
 		if err := s.rdb.Del(ctx, destKey).Err(); err != nil {
@@ -179,6 +193,9 @@ func (s *Store) FinalizeSubscriberDump(ctx context.Context, creatorID, tmpKey st
 // records its canonical digest when no concurrent mutations raced the swap,
 // allowing subsequent unchanged reconciles to skip Redis writes completely.
 func (s *Store) FinalizeSubscriberDumpWithDigest(ctx context.Context, creatorID, tmpKey string, hasData bool, digest [32]byte) error {
+	unlock := s.reads.writeLocks.lockString(writeLockCreatorSubscribers, creatorID)
+	defer unlock()
+
 	destKey := keyCreatorSubscribers(creatorID)
 	beforeGen := s.reads.subscriberDigestGen(creatorID)
 	writeCtx := skipReadCacheInvalidation(ctx)
