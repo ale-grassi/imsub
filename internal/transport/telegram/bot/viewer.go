@@ -60,7 +60,7 @@ func (c *Bot) handleViewerStartForUser(ctx context.Context, telegramUserID int64
 			Language:        lang,
 			PromptMessageID: editMsgID,
 		}
-		state, err := c.createOAuthState(ctx, payload, core.OAuthStateTTL)
+		state, err := c.createOAuthState(ctx, &payload, core.OAuthStateTTL)
 		if err != nil {
 			view := buildViewerErrorView(lang)
 			c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)

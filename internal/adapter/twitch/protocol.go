@@ -3,14 +3,27 @@ package twitch
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"net/http"
 	"net/url"
 	"time"
 )
 
+// PKCEChallengeS256 derives an RFC 7636 S256 code_challenge from verifier.
+func PKCEChallengeS256(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
 // OAuthURL builds Twitch OAuth2 authorize URL for the provided state/scope.
 func OAuthURL(clientID, redirectURL, state, scope string) string {
+	return OAuthURLWithPKCE(clientID, redirectURL, state, scope, "")
+}
+
+// OAuthURLWithPKCE builds Twitch OAuth2 authorize URL with an optional S256
+// PKCE code_challenge.
+func OAuthURLWithPKCE(clientID, redirectURL, state, scope, codeChallenge string) string {
 	q := url.Values{}
 	q.Set("response_type", "code")
 	q.Set("client_id", clientID)
@@ -19,6 +32,10 @@ func OAuthURL(clientID, redirectURL, state, scope string) string {
 	if scope != "" {
 		q.Set("scope", scope)
 		q.Set("force_verify", "true")
+	}
+	if codeChallenge != "" {
+		q.Set("code_challenge", codeChallenge)
+		q.Set("code_challenge_method", "S256")
 	}
 	return "https://id.twitch.tv/oauth2/authorize?" + q.Encode()
 }
@@ -54,11 +71,14 @@ type EventSubEnvelope struct {
 	Challenge    string `json:"challenge"`
 	Subscription struct {
 		Type      string `json:"type"`
+		Status    string `json:"status"`
 		Condition struct {
 			BroadcasterUserID string `json:"broadcaster_user_id"`
+			ClientID          string `json:"client_id"`
 		} `json:"condition"`
 	} `json:"subscription"`
 	Event struct {
+		ClientID             string `json:"client_id"`
 		UserID               string `json:"user_id"`
 		UserLogin            string `json:"user_login"`
 		BroadcasterUserLogin string `json:"broadcaster_user_login"`

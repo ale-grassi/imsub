@@ -26,6 +26,10 @@ type eventSubCleaner interface {
 	DeleteEventSubsForCreator(ctx context.Context, creatorID string) error
 }
 
+type tokenRevoker interface {
+	RevokeToken(ctx context.Context, token string) error
+}
+
 type resetStore interface {
 	UserIdentity(ctx context.Context, telegramUserID int64) (UserIdentity, bool, error)
 	OwnedCreatorForUser(ctx context.Context, ownerTelegramID int64) (Creator, bool, error)
@@ -47,6 +51,7 @@ type ResetService struct {
 	log           *slog.Logger
 	god           *GodAccessChecker
 	eventSubClean eventSubCleaner
+	tokenRevoker  tokenRevoker
 }
 
 // GroupResolutionStats describes how reset target groups were resolved.
@@ -123,6 +128,12 @@ func NewResetService(store resetStore, kick func(context.Context, int64, int64, 
 // SetEventSubCleaner wires an EventSub cleanup hook into creator reset flows.
 func (r *ResetService) SetEventSubCleaner(cleaner eventSubCleaner) {
 	r.eventSubClean = cleaner
+}
+
+// SetTokenRevoker wires a best-effort Twitch OAuth token revoker into creator
+// reset flows so grants are invalidated upstream when creator data is deleted.
+func (r *ResetService) SetTokenRevoker(revoker tokenRevoker) {
+	r.tokenRevoker = revoker
 }
 
 // LoadScopes resolves whether viewer and/or creator state currently exists.
@@ -417,14 +428,20 @@ func (r *ResetService) ResetViewerDataAndRevokeGroupAccess(ctx context.Context, 
 
 // DeleteCreatorData removes creator data owned by ownerTelegramID.
 func (r *ResetService) DeleteCreatorData(ctx context.Context, ownerTelegramID int64) (deletedCount int, deletedNames []string, err error) {
-	// Best-effort EventSub cleanup: load creator ID before deletion.
-	if r.eventSubClean != nil {
+	// Best-effort upstream cleanup: load creator before deletion to drop
+	// EventSub subscriptions and revoke Twitch OAuth tokens.
+	if r.eventSubClean != nil || r.tokenRevoker != nil {
 		creator, hasCreator, loadErr := r.store.OwnedCreatorForUser(ctx, ownerTelegramID)
 		if loadErr != nil {
-			r.log.Warn("load creator for eventsub cleanup failed", "owner_telegram_id", ownerTelegramID, "error", loadErr)
+			r.log.Warn("load creator for upstream reset cleanup failed", "owner_telegram_id", ownerTelegramID, "error", loadErr)
 		} else if hasCreator {
-			if cleanErr := r.eventSubClean.DeleteEventSubsForCreator(ctx, creator.ID); cleanErr != nil {
-				r.log.Warn("eventsub cleanup during reset failed", "creator_id", creator.ID, "error", cleanErr)
+			if r.eventSubClean != nil {
+				if cleanErr := r.eventSubClean.DeleteEventSubsForCreator(ctx, creator.ID); cleanErr != nil {
+					r.log.Warn("eventsub cleanup during reset failed", "creator_id", creator.ID, "error", cleanErr)
+				}
+			}
+			if r.tokenRevoker != nil {
+				r.revokeCreatorTokens(ctx, creator)
 			}
 		}
 	}
@@ -434,6 +451,23 @@ func (r *ResetService) DeleteCreatorData(ctx context.Context, ownerTelegramID in
 		return 0, nil, fmt.Errorf("delete creator data: %w", err)
 	}
 	return deletedCount, deletedNames, nil
+}
+
+func (r *ResetService) revokeCreatorTokens(ctx context.Context, creator Creator) {
+	for _, token := range []struct {
+		kind  string
+		value string
+	}{
+		{kind: "refresh", value: creator.RefreshToken},
+		{kind: "access", value: creator.AccessToken},
+	} {
+		if token.value == "" {
+			continue
+		}
+		if err := r.tokenRevoker.RevokeToken(ctx, token.value); err != nil {
+			r.log.Warn("twitch token revoke during reset failed", "creator_id", creator.ID, "token_kind", token.kind, "error", err)
+		}
+	}
 }
 
 func (r *ResetService) cleanupCreatorGroupsForReset(ctx context.Context, ownerTelegramID int64, action CreatorResetGroupAction) (CreatorGroupCleanupSummary, error) {

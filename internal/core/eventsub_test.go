@@ -13,6 +13,7 @@ import (
 )
 
 type eventsubFakeStore struct {
+	creatorFn             func(ctx context.Context, creatorID string) (Creator, bool, error)
 	listActiveCreatorsFn  func(ctx context.Context) ([]Creator, error)
 	reconnectCountFn      func(ctx context.Context) (int, error)
 	updateTokensFn        func(ctx context.Context, creatorID, accessToken, refreshToken string, grantedScopes []string) error
@@ -24,6 +25,13 @@ type eventsubFakeStore struct {
 	addToSubscriberDumpFn func(ctx context.Context, tmpKey string, userIDs []string) error
 	finalizeDumpFn        func(ctx context.Context, creatorID, tmpKey string, hasData bool) error
 	cleanupDumpFn         func(ctx context.Context, tmpKey string)
+}
+
+func (f *eventsubFakeStore) Creator(ctx context.Context, creatorID string) (Creator, bool, error) {
+	if f.creatorFn != nil {
+		return f.creatorFn(ctx, creatorID)
+	}
+	return Creator{}, false, nil
 }
 
 func (f *eventsubFakeStore) ListActiveCreators(ctx context.Context) ([]Creator, error) {
@@ -103,10 +111,11 @@ func (f *eventsubFakeStore) CleanupSubscriberDump(ctx context.Context, tmpKey st
 }
 
 type eventSubFakeTwitch struct {
-	exchangeCodeFn       func(ctx context.Context, code string) (TokenResponse, error)
+	exchangeCodeFn       func(ctx context.Context, code, codeVerifier string) (TokenResponse, error)
 	refreshTokenFn       func(ctx context.Context, refreshToken string) (TokenResponse, error)
 	fetchUserFn          func(ctx context.Context, userToken string) (id, login, displayName string, err error)
 	createEventSubFn     func(ctx context.Context, broadcasterID, eventType, version string) error
+	createAppEventSubFn  func(ctx context.Context, eventType, version string) error
 	enabledEventSubFn    func(ctx context.Context, creatorID string) (map[string]bool, error)
 	listSubscriberPageFn func(ctx context.Context, accessToken, broadcasterID, cursor string) (userIDs []string, nextCursor string, err error)
 	listBannedUserPageFn func(ctx context.Context, accessToken, broadcasterID, cursor string) (userIDs []string, nextCursor string, err error)
@@ -132,9 +141,9 @@ func (o *eventSubFakeObserver) Emit(_ context.Context, evt events.Event) {
 	o.events = append(o.events, evt)
 }
 
-func (m *eventSubFakeTwitch) ExchangeCode(ctx context.Context, code string) (TokenResponse, error) {
+func (m *eventSubFakeTwitch) ExchangeCode(ctx context.Context, code, codeVerifier string) (TokenResponse, error) {
 	if m.exchangeCodeFn != nil {
-		return m.exchangeCodeFn(ctx, code)
+		return m.exchangeCodeFn(ctx, code, codeVerifier)
 	}
 	return TokenResponse{}, nil
 }
@@ -156,6 +165,13 @@ func (m *eventSubFakeTwitch) FetchUser(ctx context.Context, userToken string) (i
 func (m *eventSubFakeTwitch) CreateEventSub(ctx context.Context, broadcasterID, eventType, version string) error {
 	if m.createEventSubFn != nil {
 		return m.createEventSubFn(ctx, broadcasterID, eventType, version)
+	}
+	return nil
+}
+
+func (m *eventSubFakeTwitch) CreateAppEventSub(ctx context.Context, eventType, version string) error {
+	if m.createAppEventSubFn != nil {
+		return m.createAppEventSubFn(ctx, eventType, version)
 	}
 	return nil
 }
@@ -696,5 +712,153 @@ func TestDumpCurrentSubscribersSkipsRedisWritesWhenDigestMatches(t *testing.T) {
 	}
 	if store.addCnt != 1 || store.finalizeCnt != 1 || store.syncCnt != 1 || store.cleanupCnt != 0 || store.healthyCnt != 1 || store.lastCount != 2 {
 		t.Fatalf("after unchanged dump: add=%d finalize=%d sync=%d cleanup=%d healthy=%d count=%d, want 1/1/1/0/1/2", store.addCnt, store.finalizeCnt, store.syncCnt, store.cleanupCnt, store.healthyCnt, store.lastCount)
+	}
+}
+
+func TestReconcileEventSubsOnceManagesAppAuthorizationRevokeSub(t *testing.T) {
+	t.Parallel()
+
+	var deleted []string
+	var createdApp []string
+	svc := NewEventSubService(
+		&eventsubFakeStore{
+			listActiveCreatorsFn: func(context.Context) ([]Creator, error) {
+				return []Creator{{ID: "c1"}}, nil
+			},
+		},
+		&eventSubFakeTwitch{
+			listEventSubsFn: func(context.Context, ListEventSubsOpts) ([]EventSubSubscription, error) {
+				return []EventSubSubscription{
+					{ID: "sub1", Status: "enabled", Type: EventTypeChannelSubscribe, BroadcasterID: "c1"},
+					{ID: "sub2", Status: "enabled", Type: EventTypeChannelSubEnd, BroadcasterID: "c1"},
+					{ID: "app-revoked", Status: "notification_failures_exceeded", Type: EventTypeUserAuthorizationRevoke, ClientID: "cid"},
+				}, nil
+			},
+			deleteEventSubFn: func(_ context.Context, subID string) error {
+				deleted = append(deleted, subID)
+				return nil
+			},
+			createAppEventSubFn: func(_ context.Context, eventType, version string) error {
+				createdApp = append(createdApp, eventType+":"+version)
+				return nil
+			},
+		},
+		slog.New(slog.DiscardHandler),
+	)
+
+	if err := svc.ReconcileEventSubsOnce(t.Context()); err != nil {
+		t.Fatalf("ReconcileEventSubsOnce() error = %v, want nil", err)
+	}
+	if !slices.Equal(deleted, []string{"app-revoked"}) {
+		t.Fatalf("deleted = %v, want [app-revoked]", deleted)
+	}
+	if !slices.Equal(createdApp, []string{EventTypeUserAuthorizationRevoke + ":1"}) {
+		t.Fatalf("createdApp = %v, want [%s:1]", createdApp, EventTypeUserAuthorizationRevoke)
+	}
+
+	// An already-enabled user.authorization.revoke sub must be preserved (not deleted or re-created),
+	// while a duplicate is deleted.
+	deleted = nil
+	createdApp = nil
+	svcKeep := NewEventSubService(
+		&eventsubFakeStore{
+			listActiveCreatorsFn: func(context.Context) ([]Creator, error) { return nil, nil },
+		},
+		&eventSubFakeTwitch{
+			listEventSubsFn: func(context.Context, ListEventSubsOpts) ([]EventSubSubscription, error) {
+				return []EventSubSubscription{
+					{ID: "app-ok", Status: "enabled", Type: EventTypeUserAuthorizationRevoke, ClientID: "cid"},
+					{ID: "app-dup", Status: "enabled", Type: EventTypeUserAuthorizationRevoke, ClientID: "cid"},
+				}, nil
+			},
+			deleteEventSubFn: func(_ context.Context, subID string) error {
+				deleted = append(deleted, subID)
+				return nil
+			},
+			createAppEventSubFn: func(_ context.Context, eventType, version string) error {
+				createdApp = append(createdApp, eventType+":"+version)
+				return nil
+			},
+		},
+		slog.New(slog.DiscardHandler),
+	)
+	if err := svcKeep.ReconcileEventSubsOnce(t.Context()); err != nil {
+		t.Fatalf("ReconcileEventSubsOnce(keep) error = %v, want nil", err)
+	}
+	if !slices.Equal(deleted, []string{"app-dup"}) {
+		t.Fatalf("deleted(keep) = %v, want [app-dup]", deleted)
+	}
+	if len(createdApp) != 0 {
+		t.Fatalf("createdApp(keep) = %v, want empty", createdApp)
+	}
+}
+
+func TestHandleRevocationAndUserAuthorizationRevoke(t *testing.T) {
+	t.Parallel()
+
+	var marked []string
+	var recreated []string
+	var recreatedApp []string
+	notifier := &eventSubFakeNotifier{}
+	svc := NewEventSubService(
+		&eventsubFakeStore{
+			creatorFn: func(_ context.Context, creatorID string) (Creator, bool, error) {
+				if creatorID == "c1" {
+					return Creator{ID: "c1", OwnerTelegramID: 99, BlocklistSyncEnabled: false}, true, nil
+				}
+				return Creator{}, false, nil
+			},
+			listActiveCreatorsFn: func(context.Context) ([]Creator, error) {
+				return []Creator{{ID: "c1", BlocklistSyncEnabled: false}}, nil
+			},
+			markReconnectFn: func(_ context.Context, creatorID, errorCode string, _ time.Time) (bool, error) {
+				marked = append(marked, creatorID+":"+errorCode)
+				return true, nil
+			},
+		},
+		&eventSubFakeTwitch{
+			createEventSubFn: func(_ context.Context, broadcasterID, eventType, version string) error {
+				recreated = append(recreated, broadcasterID+":"+eventType+":"+version)
+				return nil
+			},
+			createAppEventSubFn: func(_ context.Context, eventType, version string) error {
+				recreatedApp = append(recreatedApp, eventType+":"+version)
+				return nil
+			},
+		},
+		slog.New(slog.DiscardHandler),
+	)
+	svc.SetNotifier(notifier)
+
+	if err := svc.HandleRevocation(t.Context(), EventTypeChannelSubscribe, EventSubStatusAuthorizationRevoked, "c1"); err != nil {
+		t.Fatalf("HandleRevocation(auth_revoked) error = %v", err)
+	}
+	if !slices.Equal(marked, []string{"c1:authorization_revoked"}) || len(notifier.notified) != 1 {
+		t.Fatalf("marked=%v notified=%d, want [c1:authorization_revoked] and 1", marked, len(notifier.notified))
+	}
+
+	// Viewer-only user.authorization.revoke must be a no-op.
+	if err := svc.HandleUserAuthorizationRevoke(t.Context(), "viewer-only-123"); err != nil {
+		t.Fatalf("HandleUserAuthorizationRevoke(viewer) error = %v", err)
+	}
+	if len(marked) != 1 {
+		t.Fatalf("marked after viewer revoke = %v, want unchanged", marked)
+	}
+
+	// Delivery-failure revocation recreates required sub (and ignores disabled blocklist sub).
+	if err := svc.HandleRevocation(t.Context(), EventTypeChannelSubEnd, EventSubStatusNotificationFailures, "c1"); err != nil {
+		t.Fatalf("HandleRevocation(failures sub_end) error = %v", err)
+	}
+	if err := svc.HandleRevocation(t.Context(), EventTypeChannelBan, EventSubStatusNotificationFailures, "c1"); err != nil {
+		t.Fatalf("HandleRevocation(failures ban) error = %v", err)
+	}
+	if err := svc.HandleRevocation(t.Context(), EventTypeUserAuthorizationRevoke, EventSubStatusNotificationFailures, ""); err != nil {
+		t.Fatalf("HandleRevocation(failures app) error = %v", err)
+	}
+	if !slices.Equal(recreated, []string{"c1:" + EventTypeChannelSubEnd + ":1"}) {
+		t.Fatalf("recreated = %v, want [c1:channel.subscription.end:1]", recreated)
+	}
+	if !slices.Equal(recreatedApp, []string{EventTypeUserAuthorizationRevoke + ":1"}) {
+		t.Fatalf("recreatedApp = %v, want [%s:1]", recreatedApp, EventTypeUserAuthorizationRevoke)
 	}
 }

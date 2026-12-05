@@ -231,6 +231,7 @@ func Run() error {
 	viewerAccessUC := usecase.NewViewerAccessUseCase(core.NewViewerService(s, flowController.ViewerGroupOps(), godAccess, logger, eventSink), godAccess, eventSink)
 	resetSvc := core.NewResetService(s, flowController.KickFromGroup, godAccess, logger)
 	resetSvc.SetEventSubCleaner(eventSubSvc)
+	resetSvc.SetTokenRevoker(twitchAPI)
 	flowController.SetViewerAccessUseCase(viewerAccessUC)
 	flowController.SetResetUseCase(usecase.NewResetUseCase(resetSvc, eventSink))
 	subscriptionGraceTask := jobs.NewSubscriptionGraceTask(s, tgGroups, flowController, godAccess, logger)
@@ -260,17 +261,19 @@ func Run() error {
 	flowController.RegisterTelegramHandlers()
 
 	httpController := handlers.New(handlers.Dependencies{
-		Config:            cfg,
-		Store:             s,
-		Logger:            logger,
-		Events:            eventSink,
-		TelegramUpdates:   tgUpdates,
-		ViewerOAuth:       flowController.HandleViewerOAuthCallback,
-		CreatorOAuth:      flowController.HandleCreatorOAuthCallback,
-		SubscriptionStart: flowController.HandleSubscriptionStart,
-		SubscriptionEnd:   flowController.HandleSubscriptionEnd,
-		BlocklistBan:      blocklistSvc.HandleBanEvent,
-		BlocklistUnban:    blocklistSvc.HandleUnbanEvent,
+		Config:             cfg,
+		Store:              s,
+		Logger:             logger,
+		Events:             eventSink,
+		TelegramUpdates:    tgUpdates,
+		ViewerOAuth:        flowController.HandleViewerOAuthCallback,
+		CreatorOAuth:       flowController.HandleCreatorOAuthCallback,
+		SubscriptionStart:  flowController.HandleSubscriptionStart,
+		SubscriptionEnd:    flowController.HandleSubscriptionEnd,
+		BlocklistBan:       blocklistSvc.HandleBanEvent,
+		BlocklistUnban:     blocklistSvc.HandleUnbanEvent,
+		EventSubRevocation: eventSubSvc.HandleRevocation,
+		UserAuthRevoke:     eventSubSvc.HandleUserAuthorizationRevoke,
 	})
 
 	readyFlag := readiness.New()
@@ -501,6 +504,20 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 				Description: "ImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\nHow it works\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\nCommands\n/start — connect Twitch and see available groups\n/creator — set up a creator account\n/reset — delete your linked data\n/info — about this bot\n\nProject: github.com/ale-grassi/imsub\nLicense: MIT",
 			}); err != nil {
 				return fmt.Errorf("set my description: %w", err)
+			}
+			return nil
+		})
+	})
+	g.Go(func() error {
+		return recorder.Phase("telegram_set_settings", func() error {
+			if err := tgLimiter.Wait(gctx, 0); err != nil {
+				return fmt.Errorf("limiter wait for bot settings: %w", err)
+			}
+			if err := bot.SetMySettings(gctx, (&telego.SetMySettingsParams{}).
+				WithCanJoinGroups(true).
+				WithCanReadAllGroupMessages(false).
+				WithSupportsInlineQueries(false)); err != nil {
+				return fmt.Errorf("set my settings: %w", err)
 			}
 			return nil
 		})

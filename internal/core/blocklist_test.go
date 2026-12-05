@@ -149,7 +149,7 @@ type blocklistFakeTwitch struct {
 	refreshTokenFn func(ctx context.Context, refreshToken string) (TokenResponse, error)
 }
 
-func (f *blocklistFakeTwitch) ExchangeCode(context.Context, string) (TokenResponse, error) {
+func (f *blocklistFakeTwitch) ExchangeCode(context.Context, string, string) (TokenResponse, error) {
 	return TokenResponse{}, errors.New("not implemented")
 }
 func (f *blocklistFakeTwitch) RefreshToken(ctx context.Context, refreshToken string) (TokenResponse, error) {

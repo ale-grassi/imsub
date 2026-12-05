@@ -38,6 +38,7 @@ type EventSubListResponse struct {
 		Status    string `json:"status"`
 		Condition struct {
 			BroadcasterUserID string `json:"broadcaster_user_id"`
+			ClientID          string `json:"client_id"`
 		} `json:"condition"`
 	} `json:"data"`
 	Pagination struct {

@@ -15,6 +15,7 @@ import (
 var errNilContext = errors.New("nil context")
 
 type eventSubStore interface {
+	Creator(ctx context.Context, creatorID string) (Creator, bool, error)
 	ListActiveCreators(ctx context.Context) ([]Creator, error)
 	CreatorAuthReconnectRequiredCount(ctx context.Context) (int, error)
 	NewSubscriberDumpKey(creatorID string) string
@@ -37,10 +38,17 @@ type subscriberDigestStore interface {
 	FinalizeSubscriberDumpWithDigest(ctx context.Context, creatorID, tmpKey string, hasData bool, digest [32]byte) error
 }
 
+type appEventSubCreator interface {
+	CreateAppEventSub(ctx context.Context, eventType, version string) error
+}
+
 const (
-	creatorAuthErrorTokenRefreshFailed = "token_refresh_failed"
-	eventSubDeletePause                = 50 * time.Millisecond
-	maxInMemorySubscriberDigestIDs     = 50_000
+	creatorAuthErrorTokenRefreshFailed   = "token_refresh_failed"
+	creatorAuthErrorAuthorizationRevoked = "authorization_revoked"
+	eventSubDeletePause                  = 50 * time.Millisecond
+	maxInMemorySubscriberDigestIDs       = 50_000
+	eventSubStatusEnabled                = "enabled"
+	eventSubStatusVerificationPending    = "webhook_callback_verification_pending"
 )
 
 // EventSubService manages EventSub lifecycle checks, creation, and subscriber dumps.
@@ -108,10 +116,17 @@ func (e *EventSubService) ReconcileEventSubsOnce(ctx context.Context) error {
 		activeSet[c.ID] = struct{}{}
 	}
 
-	// Delete orphaned subscriptions.
+	// Delete orphaned subscriptions while preserving one active app-wide
+	// user.authorization.revoke subscription.
 	deletedOrphan := false
+	hasAppRevokeSub := false
 	for _, sub := range subs {
-		if _, ok := activeSet[sub.BroadcasterID]; ok {
+		if sub.Type == EventTypeUserAuthorizationRevoke {
+			if (sub.Status == eventSubStatusEnabled || sub.Status == eventSubStatusVerificationPending) && !hasAppRevokeSub {
+				hasAppRevokeSub = true
+				continue
+			}
+		} else if _, ok := activeSet[sub.BroadcasterID]; ok {
 			continue
 		}
 		if deletedOrphan {
@@ -119,11 +134,21 @@ func (e *EventSubService) ReconcileEventSubsOnce(ctx context.Context) error {
 				return fmt.Errorf("pause orphaned eventsub deletion: %w", err)
 			}
 		}
-		e.log.Info("deleting orphaned eventsub", "sub_id", sub.ID, "broadcaster_id", sub.BroadcasterID, "type", sub.Type)
+		e.log.Info("deleting orphaned eventsub", "sub_id", sub.ID, "broadcaster_id", sub.BroadcasterID, "type", sub.Type, "status", sub.Status)
 		if err := e.twitch.DeleteEventSub(ctx, sub.ID); err != nil {
 			e.log.Warn("delete orphaned eventsub failed", "sub_id", sub.ID, "error", err)
 		}
 		deletedOrphan = true
+	}
+
+	if !hasAppRevokeSub {
+		if appCreator, ok := e.twitch.(appEventSubCreator); ok {
+			if err := appCreator.CreateAppEventSub(ctx, EventTypeUserAuthorizationRevoke, "1"); err != nil {
+				e.log.Warn("create app user.authorization.revoke eventsub failed", "error", err)
+			} else {
+				e.log.Info("created app user.authorization.revoke eventsub")
+			}
+		}
 	}
 
 	// Find active creators missing required subscriptions.
@@ -134,7 +159,7 @@ func (e *EventSubService) ReconcileEventSubsOnce(ctx context.Context) error {
 
 	enabledByCreator := make(map[string]map[string]bool, len(creators))
 	for _, sub := range subs {
-		if sub.Status != "enabled" {
+		if sub.Status != eventSubStatusEnabled {
 			continue
 		}
 		if _, ok := activeSet[sub.BroadcasterID]; !ok {
@@ -171,6 +196,67 @@ func (e *EventSubService) ReconcileEventSubsOnce(ctx context.Context) error {
 	if err := e.EnsureEventSubForCreators(ctx, inactive); err != nil {
 		return fmt.Errorf("ensure eventsubs: %w", err)
 	}
+	return nil
+}
+
+// HandleRevocation reacts immediately to a Twitch EventSub revocation webhook.
+// Authorization revocations mark the creator reconnect-required and notify the
+// owner; delivery-failure revocations trigger a best-effort recreation when
+// the subscription is still required.
+func (e *EventSubService) HandleRevocation(ctx context.Context, subType, status, broadcasterID string) error {
+	switch status {
+	case EventSubStatusAuthorizationRevoked:
+		return e.HandleUserAuthorizationRevoke(ctx, broadcasterID)
+	case EventSubStatusNotificationFailures:
+		if subType == EventTypeUserAuthorizationRevoke {
+			if appCreator, ok := e.twitch.(appEventSubCreator); ok {
+				if err := appCreator.CreateAppEventSub(ctx, EventTypeUserAuthorizationRevoke, "1"); err != nil {
+					e.log.Warn("recreate revoked app eventsub failed", "type", subType, "error", err)
+				}
+			}
+			return nil
+		}
+		if broadcasterID == "" {
+			return nil
+		}
+		creators, err := e.store.ListActiveCreators(ctx)
+		if err != nil {
+			return fmt.Errorf("list active creators for revocation: %w", err)
+		}
+		for _, creator := range creators {
+			if creator.ID != broadcasterID {
+				continue
+			}
+			if slices.Contains(requiredEventSubTypes(creator), subType) {
+				if createErr := e.twitch.CreateEventSub(ctx, broadcasterID, subType, "1"); createErr != nil {
+					e.log.Warn("recreate revoked eventsub failed", "creator_id", broadcasterID, "type", subType, "error", createErr)
+				}
+			}
+			break
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+// HandleUserAuthorizationRevoke processes a Twitch user.authorization.revoke
+// notification or authorization_revoked EventSub revocation. If twitchUserID
+// belongs to a linked creator, the creator is immediately marked
+// reconnect_required and the owner is notified. Viewer-only identities are
+// ignored so Twitch password resets or 2FA changes do not drop viewer access.
+func (e *EventSubService) HandleUserAuthorizationRevoke(ctx context.Context, twitchUserID string) error {
+	if twitchUserID == "" {
+		return nil
+	}
+	creator, ok, err := e.store.Creator(ctx, twitchUserID)
+	if err != nil {
+		return fmt.Errorf("load creator for authorization revoke: %w", err)
+	}
+	if !ok {
+		return nil
+	}
+	e.markCreatorReconnectRequired(ctx, creator, creatorAuthErrorAuthorizationRevoked)
 	return nil
 }
 

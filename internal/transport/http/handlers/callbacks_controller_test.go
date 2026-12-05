@@ -541,6 +541,75 @@ func TestEventSubWebhookUnbanFailure(t *testing.T) {
 	assertEventSubEvent(t, obs, "notification_unban_failed", "notification", "channel.unban", "c1")
 }
 
+func TestEventSubWebhookRevocationDispatchesStatus(t *testing.T) {
+	t.Parallel()
+
+	obs := &callbacksFakeObserver{}
+	var gotType, gotStatus, gotBroadcaster string
+	c := New(Dependencies{
+		Config: config.Config{TwitchEventSubSecret: "secret"},
+		Store: &callbacksFakeStore{
+			eventProcessedFn: func(_ context.Context, _ string) (bool, error) { return false, nil },
+			markEventFn:      func(context.Context, string, time.Duration) (bool, error) { return false, nil },
+		},
+		Events: obs,
+		EventSubRevocation: func(_ context.Context, subType, status, broadcasterID string) error {
+			gotType, gotStatus, gotBroadcaster = subType, status, broadcasterID
+			return nil
+		},
+	})
+
+	body := []byte(`{"subscription":{"type":"channel.subscribe","status":"authorization_revoked","condition":{"broadcaster_user_id":"c1"}}}`)
+	req := signedEventSubRequest(t, "secret", "msg-rev-1", time.Now().UTC().Format(time.RFC3339), "revocation", body)
+	rec := httptest.NewRecorder()
+
+	c.EventSubWebhook(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	if gotType != core.EventTypeChannelSubscribe || gotStatus != core.EventSubStatusAuthorizationRevoked || gotBroadcaster != "c1" {
+		t.Fatalf("revocation callback = (%q, %q, %q), want (channel.subscribe, authorization_revoked, c1)", gotType, gotStatus, gotBroadcaster)
+	}
+	assertEventSubEvent(t, obs, "revocation", "revocation", "channel.subscribe", "c1")
+}
+
+func TestEventSubWebhookUserAuthorizationRevoke(t *testing.T) {
+	t.Parallel()
+
+	obs := &callbacksFakeObserver{}
+	var revokedUser string
+	c := New(Dependencies{
+		Config: config.Config{
+			TwitchEventSubSecret: "secret",
+			TwitchClientID:       "cid-1",
+		},
+		Store: &callbacksFakeStore{
+			eventProcessedFn: func(_ context.Context, _ string) (bool, error) { return false, nil },
+			markEventFn:      func(context.Context, string, time.Duration) (bool, error) { return false, nil },
+		},
+		Events: obs,
+		UserAuthRevoke: func(_ context.Context, twitchUserID string) error {
+			revokedUser = twitchUserID
+			return nil
+		},
+	})
+
+	body := []byte(`{"subscription":{"type":"user.authorization.revoke","status":"enabled","condition":{"client_id":"cid-1"}},"event":{"client_id":"cid-1","user_id":"c1","user_login":"creator1"}}`)
+	req := signedEventSubRequest(t, "secret", "msg-auth-rev-1", time.Now().UTC().Format(time.RFC3339), "notification", body)
+	rec := httptest.NewRecorder()
+
+	c.EventSubWebhook(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	if revokedUser != "c1" {
+		t.Fatalf("UserAuthRevoke user = %q, want c1", revokedUser)
+	}
+	assertEventSubEvent(t, obs, "notification_auth_revoke", "notification", core.EventTypeUserAuthorizationRevoke, "unknown")
+}
+
 func signedEventSubRequest(t *testing.T, secret, messageID, ts, messageType string, body []byte) *http.Request {
 	t.Helper()
 	mac := hmac.New(sha256.New, []byte(secret))

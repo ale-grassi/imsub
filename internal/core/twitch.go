@@ -22,6 +22,14 @@ const (
 	EventTypeChannelBan = "channel.ban"
 	// EventTypeChannelUnban is the Twitch EventSub type for channel unbans.
 	EventTypeChannelUnban = "channel.unban"
+	// EventTypeUserAuthorizationRevoke is the app-wide Twitch EventSub type
+	// fired when a user disconnects the application or Twitch revokes their grant.
+	EventTypeUserAuthorizationRevoke = "user.authorization.revoke"
+	// EventSubStatusAuthorizationRevoked indicates the user revoked authorization.
+	EventSubStatusAuthorizationRevoked = "authorization_revoked"
+	// EventSubStatusNotificationFailures indicates Twitch disabled a webhook due
+	// to repeated delivery failures.
+	EventSubStatusNotificationFailures = "notification_failures_exceeded"
 )
 
 // ListEventSubsOpts configures the ListEventSubs query.
@@ -35,6 +43,7 @@ type EventSubSubscription struct {
 	Status        string
 	Type          string
 	BroadcasterID string
+	ClientID      string
 }
 
 // TokenResponse represents a Twitch OAuth token exchange or refresh response.

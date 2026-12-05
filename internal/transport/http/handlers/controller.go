@@ -26,35 +26,41 @@ type creatorOAuthHandler func(ctx context.Context, code string, payload core.OAu
 type subStartHandler func(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error
 type subEndHandler func(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error
 type creatorBlocklistEventHandler func(ctx context.Context, creatorID, twitchUserID string, isPermanent bool) error
+type eventSubRevocationHandler func(ctx context.Context, subType, status, broadcasterID string) error
+type userAuthRevokeHandler func(ctx context.Context, twitchUserID string) error
 
 // Dependencies configure HTTP controller construction.
 type Dependencies struct {
-	Config            config.Config
-	Store             controllerStore
-	Logger            *slog.Logger
-	Events            events.EventSink
-	TelegramUpdates   chan<- telego.Update
-	ViewerOAuth       viewerOAuthHandler
-	CreatorOAuth      creatorOAuthHandler
-	SubscriptionStart subStartHandler
-	SubscriptionEnd   subEndHandler
-	BlocklistBan      creatorBlocklistEventHandler
-	BlocklistUnban    creatorBlocklistEventHandler
+	Config             config.Config
+	Store              controllerStore
+	Logger             *slog.Logger
+	Events             events.EventSink
+	TelegramUpdates    chan<- telego.Update
+	ViewerOAuth        viewerOAuthHandler
+	CreatorOAuth       creatorOAuthHandler
+	SubscriptionStart  subStartHandler
+	SubscriptionEnd    subEndHandler
+	BlocklistBan       creatorBlocklistEventHandler
+	BlocklistUnban     creatorBlocklistEventHandler
+	EventSubRevocation eventSubRevocationHandler
+	UserAuthRevoke     userAuthRevokeHandler
 }
 
 // Controller handles OAuth start/callback, EventSub, and Telegram webhooks.
 type Controller struct {
-	cfg        config.Config
-	store      controllerStore
-	logger     *slog.Logger
-	events     events.EventSink
-	updates    chan<- telego.Update
-	viewer     viewerOAuthHandler
-	creator    creatorOAuthHandler
-	subStart   subStartHandler
-	subEnd     subEndHandler
-	blockBan   creatorBlocklistEventHandler
-	blockUnban creatorBlocklistEventHandler
+	cfg                config.Config
+	store              controllerStore
+	logger             *slog.Logger
+	events             events.EventSink
+	updates            chan<- telego.Update
+	viewer             viewerOAuthHandler
+	creator            creatorOAuthHandler
+	subStart           subStartHandler
+	subEnd             subEndHandler
+	blockBan           creatorBlocklistEventHandler
+	blockUnban         creatorBlocklistEventHandler
+	eventSubRevocation eventSubRevocationHandler
+	userAuthRevoke     userAuthRevokeHandler
 }
 
 // New creates an HTTP controller from the provided dependencies.
@@ -64,17 +70,19 @@ func New(deps Dependencies) *Controller {
 		logger = slog.Default()
 	}
 	return &Controller{
-		cfg:        deps.Config,
-		store:      deps.Store,
-		logger:     logger,
-		events:     deps.Events,
-		updates:    deps.TelegramUpdates,
-		viewer:     deps.ViewerOAuth,
-		creator:    deps.CreatorOAuth,
-		subStart:   deps.SubscriptionStart,
-		subEnd:     deps.SubscriptionEnd,
-		blockBan:   deps.BlocklistBan,
-		blockUnban: deps.BlocklistUnban,
+		cfg:                deps.Config,
+		store:              deps.Store,
+		logger:             logger,
+		events:             deps.Events,
+		updates:            deps.TelegramUpdates,
+		viewer:             deps.ViewerOAuth,
+		creator:            deps.CreatorOAuth,
+		subStart:           deps.SubscriptionStart,
+		subEnd:             deps.SubscriptionEnd,
+		blockBan:           deps.BlocklistBan,
+		blockUnban:         deps.BlocklistUnban,
+		eventSubRevocation: deps.EventSubRevocation,
+		userAuthRevoke:     deps.UserAuthRevoke,
 	}
 }
 

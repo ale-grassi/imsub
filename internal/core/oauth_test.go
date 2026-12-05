@@ -36,13 +36,13 @@ func (f *oauthFakeStore) OwnedCreatorForUser(ctx context.Context, ownerTelegramI
 }
 
 type fakeAPI struct {
-	exchangeFn  func(ctx context.Context, code string) (TokenResponse, error)
+	exchangeFn  func(ctx context.Context, code, codeVerifier string) (TokenResponse, error)
 	fetchUserFn func(ctx context.Context, token string) (id, login, displayName string, err error)
 }
 
-func (f *fakeAPI) ExchangeCode(ctx context.Context, code string) (TokenResponse, error) {
+func (f *fakeAPI) ExchangeCode(ctx context.Context, code, codeVerifier string) (TokenResponse, error) {
 	if f.exchangeFn != nil {
-		return f.exchangeFn(ctx, code)
+		return f.exchangeFn(ctx, code, codeVerifier)
 	}
 	return TokenResponse{}, nil
 }
@@ -95,7 +95,7 @@ func TestLinkViewerSuccess(t *testing.T) {
 			},
 		},
 		&fakeAPI{
-			exchangeFn: func(_ context.Context, _ string) (TokenResponse, error) {
+			exchangeFn: func(_ context.Context, _, _ string) (TokenResponse, error) {
 				return TokenResponse{AccessToken: "token"}, nil
 			},
 			fetchUserFn: func(_ context.Context, _ string) (id, login, displayName string, err error) {
@@ -128,7 +128,7 @@ func TestLinkCreatorScopeMissing(t *testing.T) {
 	svc := NewOAuthService(
 		&oauthFakeStore{},
 		&fakeAPI{
-			exchangeFn: func(_ context.Context, _ string) (TokenResponse, error) {
+			exchangeFn: func(_ context.Context, _, _ string) (TokenResponse, error) {
 				return TokenResponse{AccessToken: "token", Scope: []string{"user:read:email"}}, nil
 			},
 		},
@@ -157,7 +157,7 @@ func TestLinkCreatorUpsertSetsUpdatedAt(t *testing.T) {
 			},
 		},
 		&fakeAPI{
-			exchangeFn: func(_ context.Context, _ string) (TokenResponse, error) {
+			exchangeFn: func(_ context.Context, _, _ string) (TokenResponse, error) {
 				return TokenResponse{
 					AccessToken:  "at",
 					RefreshToken: "rt",
@@ -219,7 +219,7 @@ func TestLinkCreatorReconnectClearsAuthDegradation(t *testing.T) {
 			},
 		},
 		&fakeAPI{
-			exchangeFn: func(_ context.Context, _ string) (TokenResponse, error) {
+			exchangeFn: func(_ context.Context, _, _ string) (TokenResponse, error) {
 				return TokenResponse{
 					AccessToken:  "new-at",
 					RefreshToken: "new-rt",
@@ -254,7 +254,7 @@ func TestLinkCreatorReconnectRejectsDifferentCreator(t *testing.T) {
 			},
 		},
 		&fakeAPI{
-			exchangeFn: func(_ context.Context, _ string) (TokenResponse, error) {
+			exchangeFn: func(_ context.Context, _, _ string) (TokenResponse, error) {
 				return TokenResponse{
 					AccessToken:  "new-at",
 					RefreshToken: "new-rt",
@@ -274,5 +274,36 @@ func TestLinkCreatorReconnectRejectsDifferentCreator(t *testing.T) {
 	}
 	if flowErr.Kind != KindCreatorMismatch {
 		t.Fatalf("LinkCreator reconnect mismatch kind = %q, want %q", flowErr.Kind, KindCreatorMismatch)
+	}
+}
+
+func TestOAuthServiceForwardsPKCECodeVerifier(t *testing.T) {
+	t.Parallel()
+
+	var gotVerifier string
+	svc := NewOAuthService(
+		&oauthFakeStore{},
+		&fakeAPI{
+			exchangeFn: func(_ context.Context, code, verifier string) (TokenResponse, error) {
+				if code != "code-pkce" {
+					t.Fatalf("code = %q, want code-pkce", code)
+				}
+				gotVerifier = verifier
+				return TokenResponse{AccessToken: "at"}, nil
+			},
+			fetchUserFn: func(_ context.Context, _ string) (string, string, string, error) {
+				return "tw-1", "alice", "Alice", nil
+			},
+		},
+	)
+
+	if _, err := svc.LinkViewer(t.Context(), "code-pkce", OAuthStatePayload{
+		TelegramUserID: 7,
+		CodeVerifier:   "verifier-xyz",
+	}, "en"); err != nil {
+		t.Fatalf("LinkViewer() error = %v, want nil", err)
+	}
+	if gotVerifier != "verifier-xyz" {
+		t.Fatalf("ExchangeCode verifier = %q, want verifier-xyz", gotVerifier)
 	}
 }

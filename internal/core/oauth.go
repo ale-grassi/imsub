@@ -96,7 +96,7 @@ func NewOAuthService(store oauthStore, api TwitchAPI) *OAuthService {
 
 // LinkViewer completes viewer OAuth linking and persists viewer identity.
 func (o *OAuthService) LinkViewer(ctx context.Context, code string, payload OAuthStatePayload, lang string) (ViewerResult, error) {
-	tok, err := o.api.ExchangeCode(ctx, code)
+	tok, err := o.api.ExchangeCode(ctx, code, payload.CodeVerifier)
 	if err != nil {
 		return ViewerResult{}, &FlowError{Kind: KindTokenExchange, Cause: err}
 	}
@@ -121,7 +121,7 @@ func (o *OAuthService) LinkViewer(ctx context.Context, code string, payload OAut
 
 // LinkCreator completes creator OAuth linking and upserts creator data.
 func (o *OAuthService) LinkCreator(ctx context.Context, code string, payload OAuthStatePayload) (CreatorResult, error) {
-	tok, err := o.api.ExchangeCode(ctx, code)
+	tok, err := o.api.ExchangeCode(ctx, code, payload.CodeVerifier)
 	if err != nil {
 		return CreatorResult{}, &FlowError{Kind: KindTokenExchange, Cause: err}
 	}

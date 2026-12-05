@@ -7,7 +7,7 @@ import (
 // TwitchAPI abstracts Twitch HTTP API calls, enabling mock-based testing
 // without real network requests.
 type TwitchAPI interface {
-	ExchangeCode(ctx context.Context, code string) (TokenResponse, error)
+	ExchangeCode(ctx context.Context, code, codeVerifier string) (TokenResponse, error)
 	RefreshToken(ctx context.Context, refreshToken string) (TokenResponse, error)
 	FetchUser(ctx context.Context, userToken string) (id, login, displayName string, err error)
 	CreateEventSub(ctx context.Context, broadcasterID, eventType, version string) error

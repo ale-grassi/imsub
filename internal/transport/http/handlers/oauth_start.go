@@ -61,7 +61,11 @@ func (c *Controller) OAuthStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	oauthURL := twitch.OAuthURL(c.cfg.TwitchClientID, c.cfg.PublicBaseURL+"/auth/callback", state, scope)
+	codeChallenge := ""
+	if payload.CodeVerifier != "" {
+		codeChallenge = twitch.PKCEChallengeS256(payload.CodeVerifier)
+	}
+	oauthURL := twitch.OAuthURLWithPKCE(c.cfg.TwitchClientID, c.cfg.PublicBaseURL+"/auth/callback", state, scope, codeChallenge)
 	resultLabel = oauthStartResultOK
 	pages.RenderOAuthLaunch(w, oauthLaunchPage(lang, role, oauthURL))
 }
