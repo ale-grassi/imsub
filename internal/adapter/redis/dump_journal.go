@@ -71,6 +71,13 @@ func (j *dumpJournal) peekUnmodified(tmpKey string) (uint64, bool) {
 	return log.startGen, true
 }
 
+// hasActive reports whether a full dump is currently in flight for destKey.
+func (j *dumpJournal) hasActive(destKey string) bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.active != nil && j.active[destKey] != nil
+}
+
 // record notes a live mutation of destKey; a no-op unless a dump is in flight.
 func (j *dumpJournal) record(destKey, member string, add bool) {
 	j.mu.Lock()

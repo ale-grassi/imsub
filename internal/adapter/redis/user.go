@@ -134,16 +134,9 @@ func (s *Store) SaveUserIdentityOnly(ctx context.Context, telegramUserID int64, 
 
 // RemoveUserCreatorByTwitch resolves a Twitch user to Telegram and removes their creator membership.
 func (s *Store) RemoveUserCreatorByTwitch(ctx context.Context, twitchUserID, creatorID string) (telegramUserID int64, found bool, err error) {
-	tgStr, err := s.rdb.Get(ctx, keyTwitchToTelegram(twitchUserID)).Result()
-	if err != nil {
-		if errors.Is(err, redis.Nil) {
-			return 0, false, nil
-		}
-		return 0, false, fmt.Errorf("redis get twitch mapping: %w", err)
-	}
-	tgID, err := strconv.ParseInt(tgStr, 10, 64)
-	if err != nil {
-		return 0, false, fmt.Errorf("parse telegram user id: %w", err)
+	tgID, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, twitchUserID)
+	if err != nil || !ok {
+		return 0, false, err
 	}
 	groups, err := s.ListManagedGroupsByCreator(ctx, creatorID)
 	if err != nil {

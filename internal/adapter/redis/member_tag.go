@@ -40,6 +40,20 @@ func (s *Store) UpsertManagedMemberTag(ctx context.Context, item core.ManagedMem
 
 // RemoveManagedMemberTag removes ImSub ownership metadata for a member tag.
 func (s *Store) RemoveManagedMemberTag(ctx context.Context, chatID, telegramUserID int64) error {
+	tags, err := s.ListManagedMemberTags(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, tag := range tags {
+		if tag.TelegramUserID == telegramUserID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil
+	}
 	writeCtx := skipReadCacheInvalidation(ctx)
 	pipe := s.rdb.Pipeline()
 	pipe.SRem(writeCtx, keyManagedMemberTags(chatID), strconv.FormatInt(telegramUserID, 10))

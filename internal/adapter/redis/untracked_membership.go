@@ -11,6 +11,24 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+func (s *Store) loadUntrackedGroupMembersSet(ctx context.Context, chatID int64, gen uint64) (map[int64]struct{}, error) {
+	rawIDs, err := s.rdb.SMembers(ctx, keyUntrackedGroupMembers(chatID)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redis smembers untracked group members: %w", err)
+	}
+	set := make(map[int64]struct{}, len(rawIDs))
+	for _, rawID := range rawIDs {
+		telegramUserID, parseErr := strconv.ParseInt(rawID, 10, 64)
+		if parseErr != nil {
+			s.log().Warn("loadUntrackedGroupMembersSet invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", rawID, "error", parseErr)
+			continue
+		}
+		set[telegramUserID] = struct{}{}
+	}
+	s.reads.untrackedMembers.store(chatID, gen, set, s.reads.clock())
+	return set, nil
+}
+
 // UpsertUntrackedGroupMember records telegramUserID as observed but untracked in chatID.
 func (s *Store) UpsertUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64, source, status string, at time.Time) error {
 	if at.IsZero() {
@@ -18,13 +36,14 @@ func (s *Store) UpsertUntrackedGroupMember(ctx context.Context, chatID, telegram
 	}
 	tgStr := strconv.FormatInt(telegramUserID, 10)
 	metaKey := keyTrackedGroupMemberMeta(chatID, telegramUserID)
+	writeCtx := skipReadCacheInvalidation(ctx)
 
 	pipe := s.rdb.Pipeline()
-	pipe.SAdd(ctx, keyUntrackedGroupMembers(chatID), tgStr)
+	pipe.SAdd(writeCtx, keyUntrackedGroupMembers(chatID), tgStr)
 	// HSETNX keeps the original first_seen_at without a read round trip and
 	// without a read-modify-write race between concurrent upserts.
-	pipe.HSetNX(ctx, metaKey, "first_seen_at", at.UTC().Format(time.RFC3339))
-	pipe.HSet(ctx, metaKey, map[string]string{
+	pipe.HSetNX(writeCtx, metaKey, "first_seen_at", at.UTC().Format(time.RFC3339))
+	pipe.HSet(writeCtx, metaKey, map[string]string{
 		"state":         "untracked",
 		"source":        source,
 		"last_seen_at":  at.UTC().Format(time.RFC3339),
@@ -32,49 +51,85 @@ func (s *Store) UpsertUntrackedGroupMember(ctx context.Context, chatID, telegram
 		"telegram_user": tgStr,
 		"group_chat_id": strconv.FormatInt(chatID, 10),
 	})
-	if _, err := pipe.Exec(ctx); err != nil {
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.untrackedMembers.invalidate(chatID)
 		return fmt.Errorf("redis exec upsert untracked group member: %w", err)
 	}
+	s.reads.untrackedMembers.add(chatID, telegramUserID, s.reads.clock())
 	return nil
 }
 
 // RemoveUntrackedGroupMember removes telegramUserID from the untracked set for chatID.
 func (s *Store) RemoveUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error {
+	present, gen, cached, oversized := s.reads.untrackedMembers.contains(chatID, telegramUserID, s.reads.clock())
+	if cached {
+		s.emitReadCache(ctx, "untracked_members", "hit")
+		if !present {
+			return nil
+		}
+	} else if !oversized {
+		s.emitReadCache(ctx, "untracked_members", "miss")
+		set, err := s.loadUntrackedGroupMembersSet(ctx, chatID, gen)
+		if err != nil {
+			return err
+		}
+		if _, exists := set[telegramUserID]; !exists {
+			return nil
+		}
+	}
+
+	writeCtx := skipReadCacheInvalidation(ctx)
 	pipe := s.rdb.Pipeline()
-	pipe.SRem(ctx, keyUntrackedGroupMembers(chatID), strconv.FormatInt(telegramUserID, 10))
-	pipe.Del(ctx, keyTrackedGroupMemberMeta(chatID, telegramUserID))
-	if _, err := pipe.Exec(ctx); err != nil {
+	pipe.SRem(writeCtx, keyUntrackedGroupMembers(chatID), strconv.FormatInt(telegramUserID, 10))
+	pipe.Del(writeCtx, keyTrackedGroupMemberMeta(chatID, telegramUserID))
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.untrackedMembers.invalidate(chatID)
 		return fmt.Errorf("redis exec remove untracked group member: %w", err)
 	}
+	s.reads.untrackedMembers.remove(chatID, telegramUserID, s.reads.clock())
 	return nil
 }
 
 // CountUntrackedGroupMembers returns the number of untracked users seen in chatID.
 func (s *Store) CountUntrackedGroupMembers(ctx context.Context, chatID int64) (int, error) {
-	count, err := s.rdb.SCard(ctx, keyUntrackedGroupMembers(chatID)).Result()
-	if err != nil {
-		return 0, fmt.Errorf("redis scard untracked group members: %w", err)
+	n, gen, cached, oversized := s.reads.untrackedMembers.count(chatID, s.reads.clock())
+	if cached {
+		s.emitReadCache(ctx, "untracked_members", "hit")
+		return n, nil
 	}
-	return int(count), nil
+	s.emitReadCache(ctx, "untracked_members", "miss")
+	if oversized {
+		count, err := s.rdb.SCard(ctx, keyUntrackedGroupMembers(chatID)).Result()
+		if err != nil {
+			return 0, fmt.Errorf("redis scard untracked group members: %w", err)
+		}
+		return int(count), nil
+	}
+	set, err := s.loadUntrackedGroupMembersSet(ctx, chatID, gen)
+	if err != nil {
+		return 0, err
+	}
+	return len(set), nil
 }
 
 // ListUntrackedGroupMemberIDs returns untracked Telegram user IDs for chatID
 // without fetching per-member metadata hashes.
 func (s *Store) ListUntrackedGroupMemberIDs(ctx context.Context, chatID int64) ([]int64, error) {
-	rawIDs, err := s.rdb.SMembers(ctx, keyUntrackedGroupMembers(chatID)).Result()
-	if err != nil {
-		return nil, fmt.Errorf("redis smembers untracked group member ids: %w", err)
+	items, gen, cached, _ := s.reads.untrackedMembers.list(chatID, s.reads.clock())
+	if cached {
+		s.emitReadCache(ctx, "untracked_members", "hit")
+		return items, nil
 	}
-	if len(rawIDs) == 0 {
+	s.emitReadCache(ctx, "untracked_members", "miss")
+	set, err := s.loadUntrackedGroupMembersSet(ctx, chatID, gen)
+	if err != nil {
+		return nil, err
+	}
+	if len(set) == 0 {
 		return nil, nil
 	}
-	out := make([]int64, 0, len(rawIDs))
-	for _, rawID := range rawIDs {
-		telegramUserID, parseErr := strconv.ParseInt(rawID, 10, 64)
-		if parseErr != nil {
-			s.log().Warn("ListUntrackedGroupMemberIDs invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", rawID, "error", parseErr)
-			continue
-		}
+	out := make([]int64, 0, len(set))
+	for telegramUserID := range set {
 		out = append(out, telegramUserID)
 	}
 	return out, nil
@@ -82,22 +137,9 @@ func (s *Store) ListUntrackedGroupMemberIDs(ctx context.Context, chatID int64) (
 
 // ListUntrackedGroupMembers returns the observed-but-untracked users for chatID.
 func (s *Store) ListUntrackedGroupMembers(ctx context.Context, chatID int64) ([]core.UntrackedGroupMember, error) {
-	rawIDs, err := s.rdb.SMembers(ctx, keyUntrackedGroupMembers(chatID)).Result()
+	telegramUserIDs, err := s.ListUntrackedGroupMemberIDs(ctx, chatID)
 	if err != nil {
-		return nil, fmt.Errorf("redis smembers untracked group members: %w", err)
-	}
-	if len(rawIDs) == 0 {
-		return nil, nil
-	}
-
-	telegramUserIDs := make([]int64, 0, len(rawIDs))
-	for _, rawID := range rawIDs {
-		telegramUserID, parseErr := strconv.ParseInt(rawID, 10, 64)
-		if parseErr != nil {
-			s.log().Warn("ListUntrackedGroupMembers invalid telegram user id, skipping", "chat_id", chatID, "telegram_user_id_raw", rawID, "error", parseErr)
-			continue
-		}
-		telegramUserIDs = append(telegramUserIDs, telegramUserID)
+		return nil, err
 	}
 	if len(telegramUserIDs) == 0 {
 		return nil, nil

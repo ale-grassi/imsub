@@ -45,11 +45,18 @@ func (s *Store) CountTelegramActiveUsersSince(ctx context.Context, since time.Ti
 
 // CountLinkedViewerAccounts returns the current number of linked viewer identities.
 func (s *Store) CountLinkedViewerAccounts(ctx context.Context) (int, error) {
-	count, err := s.rdb.SCard(ctx, keyUsersSet()).Result()
+	count, gen, ok := s.reads.cachedUsersCount()
+	if ok {
+		s.emitReadCache(ctx, "users_count", "hit")
+		return count, nil
+	}
+	s.emitReadCache(ctx, "users_count", "miss")
+	rawCount, err := s.rdb.SCard(ctx, keyUsersSet()).Result()
 	if err != nil {
 		return 0, fmt.Errorf("redis scard users set: %w", err)
 	}
-	return int(count), nil
+	s.reads.storeUsersCount(gen, int(rawCount))
+	return int(rawCount), nil
 }
 
 // CountLinkedCreatorAccounts returns the current number of linked creator accounts.

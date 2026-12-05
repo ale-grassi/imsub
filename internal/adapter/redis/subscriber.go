@@ -8,40 +8,100 @@ import (
 
 // --- Subscriber cache ---
 
+func (s *Store) loadCreatorSubscribersSet(ctx context.Context, creatorID string, gen uint64) (map[string]struct{}, error) {
+	rawIDs, err := s.rdb.SMembers(ctx, keyCreatorSubscribers(creatorID)).Result()
+	if err != nil {
+		return nil, fmt.Errorf("redis smembers subscriber cache: %w", err)
+	}
+	set := make(map[string]struct{}, len(rawIDs))
+	for _, id := range rawIDs {
+		set[id] = struct{}{}
+	}
+	s.reads.creatorSubscribers.store(creatorID, gen, set, s.reads.clock())
+	return set, nil
+}
+
 // IsCreatorSubscriber reports whether a Twitch user is in the creator's subscriber set.
 func (s *Store) IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
-	res, err := s.rdb.SIsMember(ctx, keyCreatorSubscribers(creatorID), twitchUserID).Result()
-	if err != nil {
-		return false, fmt.Errorf("redis sismember subscriber cache: %w", err)
+	present, gen, cached, oversized := s.reads.creatorSubscribers.contains(creatorID, twitchUserID, s.reads.clock())
+	if cached {
+		s.emitReadCache(ctx, "creator_subscribers", "hit")
+		return present, nil
 	}
-	return res, nil
+	s.emitReadCache(ctx, "creator_subscribers", "miss")
+	if oversized {
+		res, err := s.rdb.SIsMember(ctx, keyCreatorSubscribers(creatorID), twitchUserID).Result()
+		if err != nil {
+			return false, fmt.Errorf("redis sismember subscriber cache: %w", err)
+		}
+		return res, nil
+	}
+	set, err := s.loadCreatorSubscribersSet(ctx, creatorID, gen)
+	if err != nil {
+		return false, err
+	}
+	_, ok := set[twitchUserID]
+	return ok, nil
 }
 
 // AddCreatorSubscriber adds a Twitch user to the creator's subscriber set.
 func (s *Store) AddCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) error {
-	if err := s.rdb.SAdd(ctx, keyCreatorSubscribers(creatorID), twitchUserID).Err(); err != nil {
+	destKey := keyCreatorSubscribers(creatorID)
+	if !s.dumps.hasActive(destKey) {
+		if present, _, cached, oversized := s.reads.creatorSubscribers.contains(creatorID, twitchUserID, s.reads.clock()); cached && !oversized && present {
+			return nil
+		}
+	}
+	if err := s.rdb.SAdd(skipReadCacheInvalidation(ctx), destKey, twitchUserID).Err(); err != nil {
+		s.reads.invalidateSubscriberDigest(creatorID)
+		s.reads.creatorSubscribers.invalidate(creatorID)
 		return fmt.Errorf("redis sadd creator subscriber: %w", err)
 	}
-	s.dumps.record(keyCreatorSubscribers(creatorID), twitchUserID, true)
+	s.reads.invalidateSubscriberDigest(creatorID)
+	s.reads.creatorSubscribers.add(creatorID, twitchUserID, s.reads.clock())
+	s.dumps.record(destKey, twitchUserID, true)
 	return nil
 }
 
 // RemoveCreatorSubscriber removes a Twitch user from the creator's subscriber set.
 func (s *Store) RemoveCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) error {
-	if err := s.rdb.SRem(ctx, keyCreatorSubscribers(creatorID), twitchUserID).Err(); err != nil {
+	destKey := keyCreatorSubscribers(creatorID)
+	if !s.dumps.hasActive(destKey) {
+		if present, _, cached, oversized := s.reads.creatorSubscribers.contains(creatorID, twitchUserID, s.reads.clock()); cached && !oversized && !present {
+			return nil
+		}
+	}
+	if err := s.rdb.SRem(skipReadCacheInvalidation(ctx), destKey, twitchUserID).Err(); err != nil {
+		s.reads.invalidateSubscriberDigest(creatorID)
+		s.reads.creatorSubscribers.invalidate(creatorID)
 		return fmt.Errorf("redis srem creator subscriber: %w", err)
 	}
-	s.dumps.record(keyCreatorSubscribers(creatorID), twitchUserID, false)
+	s.reads.invalidateSubscriberDigest(creatorID)
+	s.reads.creatorSubscribers.remove(creatorID, twitchUserID, s.reads.clock())
+	s.dumps.record(destKey, twitchUserID, false)
 	return nil
 }
 
 // CreatorSubscriberCount returns the number of cached subscribers for a creator.
 func (s *Store) CreatorSubscriberCount(ctx context.Context, creatorID string) (int64, error) {
-	count, err := s.rdb.SCard(ctx, keyCreatorSubscribers(creatorID)).Result()
-	if err != nil {
-		return 0, fmt.Errorf("redis scard subscriber cache: %w", err)
+	n, gen, cached, oversized := s.reads.creatorSubscribers.count(creatorID, s.reads.clock())
+	if cached {
+		s.emitReadCache(ctx, "creator_subscribers", "hit")
+		return int64(n), nil
 	}
-	return count, nil
+	s.emitReadCache(ctx, "creator_subscribers", "miss")
+	if oversized {
+		count, err := s.rdb.SCard(ctx, keyCreatorSubscribers(creatorID)).Result()
+		if err != nil {
+			return 0, fmt.Errorf("redis scard subscriber cache: %w", err)
+		}
+		return count, nil
+	}
+	set, err := s.loadCreatorSubscribersSet(ctx, creatorID, gen)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(set)), nil
 }
 
 // --- Subscriber dump ---
@@ -70,6 +130,7 @@ func (s *Store) MatchSubscriberDumpDigest(ctx context.Context, creatorID, tmpKey
 	card, err := s.rdb.SCard(ctx, keyCreatorSubscribers(creatorID)).Result()
 	if err != nil || card != int64(expectedCount) {
 		s.reads.invalidateSubscriberDigest(creatorID)
+		s.reads.creatorSubscribers.invalidate(creatorID)
 		s.emitReadCache(ctx, "subscriber_dump", "miss")
 		return false
 	}
@@ -124,14 +185,17 @@ func (s *Store) FinalizeSubscriberDumpWithDigest(ctx context.Context, creatorID,
 	if !hasData {
 		if err := s.rdb.Del(writeCtx, destKey).Err(); err != nil {
 			s.reads.invalidateSubscriberDigest(creatorID)
+			s.reads.creatorSubscribers.invalidate(creatorID)
 			return fmt.Errorf("redis del subscriber dest: %w", err)
 		}
 	} else {
 		if err := s.rdb.Rename(writeCtx, tmpKey, destKey).Err(); err != nil {
 			s.reads.invalidateSubscriberDigest(creatorID)
+			s.reads.creatorSubscribers.invalidate(creatorID)
 			return fmt.Errorf("redis rename subscriber tmp to dest: %w", err)
 		}
 	}
+	s.reads.creatorSubscribers.invalidate(creatorID)
 	if replayed := s.replayDumpJournal(ctx, tmpKey); replayed == 0 {
 		s.reads.storeSubscriberDigest(beforeGen, creatorID, digest)
 	} else {
