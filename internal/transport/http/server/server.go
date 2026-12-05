@@ -83,11 +83,26 @@ func newMux(deps Dependencies) *http.ServeMux {
 	if deps.Config.TelegramWebhookSecret != "" {
 		mux.Handle("POST "+deps.Config.TelegramWebhookPath, httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_telegram_webhook", deps.Handlers.TelegramWebhook)))
 	}
-	if deps.Config.MetricsEnabled && deps.Metrics != nil {
+	if deps.Config.MetricsEnabled && deps.Metrics != nil && !useDedicatedMetricsServer(deps.Config, deps.Metrics) {
 		mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
 	}
 
 	return mux
+}
+
+func useDedicatedMetricsServer(cfg config.Config, metrics *observability.Metrics) bool {
+	return cfg.MetricsEnabled &&
+		metrics != nil &&
+		cfg.MetricsListenAddr != "" &&
+		cfg.MetricsListenAddr != cfg.ListenAddr
+}
+
+func newMetricsHandler(deps Dependencies) http.Handler {
+	mux := http.NewServeMux()
+	if deps.Metrics != nil {
+		mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
+	}
+	return httphandlers.RequestIDMiddleware(httphandlers.SecurityHeaders(mux))
 }
 
 func withForegroundOperation(operation string, next http.Handler) http.Handler {
@@ -107,42 +122,76 @@ func newHandler(deps Dependencies, logger *slog.Logger) http.Handler {
 	return httphandlers.RequestIDMiddleware(handler)
 }
 
-// Run starts the HTTP server and shuts it down when ctx is canceled.
-func Run(ctx context.Context, deps Dependencies) error {
-	logger := loggerOrDefault(deps.Logger)
-
-	srv := &http.Server{
-		Addr:              deps.Config.ListenAddr,
-		Handler:           newHandler(deps, logger),
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	serveErrCh := make(chan error, 1)
-	go func() {
-		serveErrCh <- srv.ListenAndServe()
-	}()
+}
 
-	logger.Info("http server listening", "addr", deps.Config.ListenAddr)
+// Run starts the HTTP server (and optional internal metrics server) and shuts
+// them down when ctx is canceled.
+func Run(ctx context.Context, deps Dependencies) error {
+	logger := loggerOrDefault(deps.Logger)
 
-	select {
-	case err := <-serveErrCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("listen and serve: %w", err)
-		}
-		return nil
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		shutdownErr := srv.Shutdown(shutdownCtx)
-		serveErr := <-serveErrCh
-		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			return fmt.Errorf("listen and serve on shutdown: %w", serveErr)
-		}
-		if shutdownErr != nil {
-			return fmt.Errorf("shutdown server: %w", shutdownErr)
-		}
-		return nil
+	mainSrv := newHTTPServer(deps.Config.ListenAddr, newHandler(deps, logger))
+	servers := []*http.Server{mainSrv}
+	names := []string{"http server"}
+	if useDedicatedMetricsServer(deps.Config, deps.Metrics) {
+		metricsSrv := newHTTPServer(deps.Config.MetricsListenAddr, newMetricsHandler(deps))
+		servers = append(servers, metricsSrv)
+		names = append(names, "metrics http server")
 	}
+
+	type serveResult struct {
+		name string
+		err  error
+	}
+	errCh := make(chan serveResult, len(servers))
+	for i, srv := range servers {
+		name := names[i]
+		logger.Info(name+" listening", "addr", srv.Addr)
+		go func() {
+			errCh <- serveResult{name: name, err: srv.ListenAndServe()}
+		}()
+	}
+
+	var triggerErr error
+	exited := 0
+	select {
+	case res := <-errCh:
+		exited++
+		if res.err != nil && !errors.Is(res.err, http.ErrServerClosed) {
+			triggerErr = fmt.Errorf("%s listen and serve: %w", res.name, res.err)
+		}
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	var shutdownErrs []error
+	for i, srv := range servers {
+		if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			shutdownErrs = append(shutdownErrs, fmt.Errorf("shutdown %s: %w", names[i], err))
+		}
+	}
+	for exited < len(servers) {
+		res := <-errCh
+		exited++
+		if res.err != nil && !errors.Is(res.err, http.ErrServerClosed) && triggerErr == nil {
+			triggerErr = fmt.Errorf("%s listen and serve on shutdown: %w", res.name, res.err)
+		}
+	}
+	if triggerErr != nil {
+		return triggerErr
+	}
+	if len(shutdownErrs) > 0 {
+		return errors.Join(shutdownErrs...)
+	}
+	return nil
 }

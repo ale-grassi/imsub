@@ -101,6 +101,7 @@ const (
 
 // Button styles forwarded to Telegram inline-keyboard buttons via WithStyle.
 const (
+	StylePrimary = "primary"
 	StyleSuccess = "success"
 	StyleDanger  = "danger"
 )

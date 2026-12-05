@@ -4,18 +4,19 @@ primary_region = "fra"
 [build]
 
 [metrics]
-  port = 8080
+  port = 9091
   path = "/metrics"
 
 [env]
   IMSUB_LISTEN_ADDR = ":8080"
+  IMSUB_METRICS_LISTEN_ADDR = ":9091"
   IMSUB_TWITCH_WEBHOOK_PATH = "/webhooks/twitch"
   GOMEMLIMIT = "200MiB"
 
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  auto_stop_machines = "off"
   auto_start_machines = true
   min_machines_running = 1
   processes = ["app"]

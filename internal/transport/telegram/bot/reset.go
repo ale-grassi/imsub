@@ -357,7 +357,7 @@ func buildResetConfirmReplyView(lang string, view resetConfirmView, origin reset
 			Label:       i18n.Translate(lang, btnResetConfirm),
 			Target:      confirmCallback,
 			IconEmojiID: "5258130763148172425",
-			Style:       "danger",
+			Style:       ui.StyleDanger,
 			Available:   true,
 		}},
 	}}, []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: backCallback}}, false)
@@ -407,7 +407,7 @@ func resetDeleteActionGroup(label, target string) ui.ActionGroup {
 		Label:       label,
 		Target:      target,
 		IconEmojiID: "5258130763148172425",
-		Style:       "danger",
+		Style:       ui.StyleDanger,
 		Available:   true,
 	}}}
 }
@@ -447,7 +447,7 @@ func buildResetCreatorActionView(lang string, origin resetOrigin, scope resetSco
 			Label:       i18n.Translate(lang, btnResetKickTrackedMembers),
 			Target:      resetActionPickCallback(origin, scope, core.CreatorResetKickTrackedMembers),
 			IconEmojiID: "5258318620722733379",
-			Style:       "danger",
+			Style:       ui.StyleDanger,
 			Available:   true,
 		}}},
 	}, []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: resetBackCallback(origin)}}, false)

@@ -158,6 +158,25 @@ jobs:
       - name: Format check
         run: make fmt-check
 
+  vulncheck:
+    name: Vulnerability check
+    needs: changes
+    if: needs.changes.outputs.go_ci == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Run govulncheck
+        run: make vuln
+
   actionlint:
     name: Workflow lint
     needs: changes

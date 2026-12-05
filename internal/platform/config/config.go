@@ -39,6 +39,7 @@ type Config struct {
 	DebugLogs              bool
 	MetricsEnabled         bool
 	MetricsPath            string
+	MetricsListenAddr      string
 	S3Endpoint             string
 	S3Bucket               string
 	S3AccessKeyID          string
@@ -78,6 +79,7 @@ func Load() (Config, error) {
 		DebugLogs:              IsTrueEnv(os.Getenv("IMSUB_DEBUG_LOGS")),
 		MetricsEnabled:         !IsFalseEnv(os.Getenv("IMSUB_METRICS_ENABLED")),
 		MetricsPath:            os.Getenv("IMSUB_METRICS_PATH"),
+		MetricsListenAddr:      strings.TrimSpace(os.Getenv("IMSUB_METRICS_LISTEN_ADDR")),
 		S3Endpoint:             strings.TrimSpace(os.Getenv("IMSUB_S3_ENDPOINT")),
 		S3Bucket:               strings.TrimSpace(os.Getenv("IMSUB_S3_BUCKET")),
 		S3AccessKeyID:          strings.TrimSpace(os.Getenv("IMSUB_S3_ACCESS_KEY_ID")),

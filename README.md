@@ -148,6 +148,7 @@ All configuration is done through environment variables. See `.env.example` for 
 | `IMSUB_DEBUG_LOGS` | `false` | Enable debug logging (`true`, `1`, `yes`, `on`, `debug`) |
 | `IMSUB_METRICS_ENABLED` | `true` | Enable Prometheus metrics endpoint |
 | `IMSUB_METRICS_PATH` | `/metrics` | Path for the metrics endpoint |
+| `IMSUB_METRICS_LISTEN_ADDR` | — | Optional dedicated listen address for `/metrics` (e.g. `:9091`) to keep metrics off the public HTTP listener |
 | `IMSUB_S3_ENDPOINT` | — | S3-compatible endpoint for periodic Redis backups, such as `fly.storage.tigris.dev` |
 | `IMSUB_S3_BUCKET` | — | Dedicated Tigris/S3 bucket used only for backup objects |
 | `IMSUB_S3_ACCESS_KEY_ID` | — | Access key for the backup bucket |
@@ -364,7 +365,7 @@ In the devcontainer, `pre-commit` is installed in the image and the git hook is 
 
 ### Metrics
 
-Prometheus metrics are exposed at `GET /metrics` when `IMSUB_METRICS_ENABLED=true` (default). The path is configurable via `IMSUB_METRICS_PATH`.
+Prometheus metrics are exposed at `GET /metrics` when `IMSUB_METRICS_ENABLED=true` (default). The path is configurable via `IMSUB_METRICS_PATH`, and setting `IMSUB_METRICS_LISTEN_ADDR` (for example `:9091` in `fly.toml`) serves metrics on a dedicated internal-only listener instead of the public HTTP port.
 
 The app exposes Prometheus metrics for:
 
@@ -440,7 +441,7 @@ The bot is mostly state-driven. User actions from Telegram callbacks/commands re
 |--------|------|-------------|
 | `GET` | `/` | Redirects to the GitHub repository homepage |
 | `GET` | `/healthz` | Liveness/readiness check (includes Redis ping) |
-| `GET` | `/metrics` | Prometheus metrics when `IMSUB_METRICS_ENABLED=true` |
+| `GET` | `/metrics` | Prometheus metrics when `IMSUB_METRICS_ENABLED=true` (served on `IMSUB_METRICS_LISTEN_ADDR` when set) |
 | `GET` | `/auth/start/{state}` | Validates OAuth state, serves Twitch auth launch page |
 | `GET` | `/auth/callback` | Completes viewer or creator OAuth based on stored state |
 | `POST` | `/webhooks/twitch` | EventSub verification + notification intake |

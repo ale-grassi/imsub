@@ -4,6 +4,7 @@ GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 GOLANGCI_LINT_VERSION ?= 2.10.1
 GOVULNCHECK ?= govulncheck
+GOVULNCHECK_VERSION ?= v1.10.0
 GITLEAKS ?= gitleaks
 CACHE_HOME ?= $(HOME)/.cache
 CI_CHECK_JOBS ?= 4
@@ -250,7 +251,7 @@ vuln:
 	@if command -v $(GOVULNCHECK) >/dev/null 2>&1; then \
 		$(GOVULNCHECK) ./...; \
 	else \
-		$(GO) run golang.org/x/vuln/cmd/govulncheck@latest ./...; \
+		$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...; \
 	fi
 
 fly-config-validate:

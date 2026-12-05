@@ -49,10 +49,10 @@ jobs:
         if: needs.changes.outputs.fly != 'true'
         run: echo "No Fly or deploy-related changes; skipping Fly config validation."
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200 # master (2026-10-30)
         if: needs.changes.outputs.fly == 'true'
         with:
-          version: v0.4.19
+          version: v0.4.123
 
       - name: Validate Fly config
         if: needs.changes.outputs.fly == 'true'
@@ -243,9 +243,9 @@ jobs:
         with:
           fetch-depth: 1
 
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@98172f70657cb3e15db199af139be99bd3e61200 # master (2026-10-30)
         with:
-          version: v0.4.19
+          version: v0.4.123
 
       - name: Deploy to Fly.io
         run: flyctl deploy
