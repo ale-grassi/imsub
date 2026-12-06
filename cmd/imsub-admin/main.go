@@ -205,11 +205,10 @@ func runQRLogin(ctx context.Context, client *telegram.Client, loggedIn qrlogin.L
 		return fmt.Errorf("create login qr temp file: %w", err)
 	}
 	pngPath := tmpFile.Name()
+	defer func() { _ = os.Remove(pngPath) }() // #nosec G703 -- path created by os.CreateTemp above
 	if closeErr := tmpFile.Close(); closeErr != nil {
-		_ = os.Remove(pngPath)
 		return fmt.Errorf("close login qr temp file: %w", closeErr)
 	}
-	defer func() { _ = os.Remove(pngPath) }()
 
 	_, err = client.QR().Auth(ctx, loggedIn, func(_ context.Context, token qrlogin.Token) error {
 		return showLoginQR(prompter.writer, token, pngPath)

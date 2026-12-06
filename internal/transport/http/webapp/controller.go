@@ -19,16 +19,16 @@ type oauthStateStore interface {
 
 // Dependencies configure webapp.Controller construction.
 type Dependencies struct {
-	Config          config.Config
-	Logger          *slog.Logger
-	Events          events.EventSink
-	OAuthStateStore oauthStateStore
-	CreatorStatus   *usecase.CreatorStatusUseCase
-	GroupPolicy     *usecase.GroupPolicyUpdateUseCase
-	GroupLanguage   *usecase.GroupLanguageUpdateUseCase
-	GroupMemberTags *usecase.GroupMemberTagUpdateUseCase
-	GroupGrace      *usecase.GroupGraceUpdateUseCase
-	GroupUnregister *usecase.GroupUnregistrationUseCase
+	Config              config.Config
+	Logger              *slog.Logger
+	Events              events.EventSink
+	OAuthStateStore     oauthStateStore
+	CreatorStatus       *usecase.CreatorStatusUseCase
+	GroupPolicy         *usecase.GroupPolicyUpdateUseCase
+	GroupLanguage       *usecase.GroupLanguageUpdateUseCase
+	GroupMemberTags     *usecase.GroupMemberTagUpdateUseCase
+	GroupGrace          *usecase.GroupGraceUpdateUseCase
+	GroupUnregister     *usecase.GroupUnregistrationUseCase
 	Grace               *usecase.CreatorGraceUpdateUseCase
 	Blocklist           *usecase.CreatorBlocklistUpdateUseCase
 	CanManageTags       func(ctx context.Context, chatID int64) (bool, error)
@@ -42,13 +42,13 @@ type Controller struct {
 	logger *slog.Logger
 	events events.EventSink
 
-	oauthStore        oauthStateStore
-	creatorStatusUC   *usecase.CreatorStatusUseCase
-	groupPolicyUC     *usecase.GroupPolicyUpdateUseCase
-	groupLanguageUC   *usecase.GroupLanguageUpdateUseCase
-	groupMemberTagsUC *usecase.GroupMemberTagUpdateUseCase
-	groupGraceUC      *usecase.GroupGraceUpdateUseCase
-	groupUnregisterUC *usecase.GroupUnregistrationUseCase
+	oauthStore          oauthStateStore
+	creatorStatusUC     *usecase.CreatorStatusUseCase
+	groupPolicyUC       *usecase.GroupPolicyUpdateUseCase
+	groupLanguageUC     *usecase.GroupLanguageUpdateUseCase
+	groupMemberTagsUC   *usecase.GroupMemberTagUpdateUseCase
+	groupGraceUC        *usecase.GroupGraceUpdateUseCase
+	groupUnregisterUC   *usecase.GroupUnregistrationUseCase
 	graceUC             *usecase.CreatorGraceUpdateUseCase
 	blocklistUC         *usecase.CreatorBlocklistUpdateUseCase
 	canManageTags       func(ctx context.Context, chatID int64) (bool, error)
@@ -72,16 +72,16 @@ func New(deps Dependencies) *Controller {
 		logger = slog.Default()
 	}
 	c := &Controller{
-		cfg:               deps.Config,
-		logger:            logger,
-		events:            events.EnsureSink(deps.Events),
-		oauthStore:        deps.OAuthStateStore,
-		creatorStatusUC:   deps.CreatorStatus,
-		groupPolicyUC:     deps.GroupPolicy,
-		groupLanguageUC:   deps.GroupLanguage,
-		groupMemberTagsUC: deps.GroupMemberTags,
-		groupGraceUC:      deps.GroupGrace,
-		groupUnregisterUC: deps.GroupUnregister,
+		cfg:                 deps.Config,
+		logger:              logger,
+		events:              events.EnsureSink(deps.Events),
+		oauthStore:          deps.OAuthStateStore,
+		creatorStatusUC:     deps.CreatorStatus,
+		groupPolicyUC:       deps.GroupPolicy,
+		groupLanguageUC:     deps.GroupLanguage,
+		groupMemberTagsUC:   deps.GroupMemberTags,
+		groupGraceUC:        deps.GroupGrace,
+		groupUnregisterUC:   deps.GroupUnregister,
 		graceUC:             deps.Grace,
 		blocklistUC:         deps.Blocklist,
 		canManageTags:       deps.CanManageTags,

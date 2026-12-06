@@ -912,9 +912,15 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 
 func (t subscriptionGraceTask) deleteJob(ctx context.Context, job core.PendingSubscriptionEndGrace) error {
 	if job.ID != "" {
-		return t.store.DeleteSubscriptionEndGraceByID(ctx, job.ID)
+		if err := t.store.DeleteSubscriptionEndGraceByID(ctx, job.ID); err != nil {
+			return fmt.Errorf("delete subscription-end grace job %s: %w", job.ID, err)
+		}
+		return nil
 	}
-	return t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace)
+	if err := t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace); err != nil {
+		return fmt.Errorf("delete subscription-end grace bucket: %w", err)
+	}
+	return nil
 }
 
 func (t subscriptionGraceTask) Classify(err error) string {

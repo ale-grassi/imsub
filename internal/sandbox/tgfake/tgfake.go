@@ -820,16 +820,16 @@ func (c *Client) handleSendMessageLocked(data *telegoapi.RequestData) (*telegoap
 
 func (c *Client) handleSendRichMessageLocked(data *telegoapi.RequestData) (*telegoapi.Response, error) {
 	var (
-		chatID          int64
-		threadID        int
-		replyToID       int
-		ephemeralUID    int64
-		hasEphemeral    bool
-		rawRichMessage  json.RawMessage
-		rawReplyMarkup  json.RawMessage
-		attachedFiles   = make(map[string]string)
-		firstFileName   string
-		firstFileBody   string
+		chatID         int64
+		threadID       int
+		replyToID      int
+		ephemeralUID   int64
+		hasEphemeral   bool
+		rawRichMessage json.RawMessage
+		rawReplyMarkup json.RawMessage
+		attachedFiles  = make(map[string]string)
+		firstFileName  string
+		firstFileBody  string
 	)
 
 	if mediaType, mediaParams, parseErr := mime.ParseMediaType(data.ContentType); parseErr == nil && strings.HasPrefix(mediaType, "multipart/") {
@@ -952,7 +952,7 @@ func (c *Client) handleSendRichMessageLocked(data *telegoapi.RequestData) (*tele
 		summary += fmt.Sprintf(" ephemeral=%d", ephemeralUID)
 	}
 	if docName != "" {
-		summary += fmt.Sprintf(" file=%s", docName)
+		summary += " file=" + docName
 	}
 	c.logCallLocked("sendRichMessage", summary, true, "", false)
 
@@ -1606,7 +1606,7 @@ func parseReplyMarkup(raw json.RawMessage) ([][]InlineButton, []RequestChatSpec,
 			Style             string    `json:"style"`
 			IconCustomEmojiID string    `json:"icon_custom_emoji_id"`
 			Disabled          *struct{} `json:"disabled"`
-			CopyText *struct {
+			CopyText          *struct {
 				Text string `json:"text"`
 			} `json:"copy_text"`
 			WebApp *struct {

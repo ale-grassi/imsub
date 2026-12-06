@@ -97,14 +97,14 @@ const (
 
 // Dependencies configure Telegram bot construction.
 type Dependencies struct {
-	Config              config.Config
-	Store               controllerStore
-	TelegramLimiter     *ratelimit.RateLimiter
-	Logger              *slog.Logger
-	TelegramBot         *telego.Bot
-	TelegramHandler     *tghandler.BotHandler
-	TelegramClient      *client.Client
-	TelegramGroups      *telegramgroups.Client
+	Config                 config.Config
+	Store                  controllerStore
+	TelegramLimiter        *ratelimit.RateLimiter
+	Logger                 *slog.Logger
+	TelegramBot            *telego.Bot
+	TelegramHandler        *tghandler.BotHandler
+	TelegramClient         *client.Client
+	TelegramGroups         *telegramgroups.Client
 	CreatorStatus          *usecase.CreatorStatusUseCase
 	CreatorBlocklist       *core.CreatorBlocklistService
 	CreatorBlocklistUpdate *usecase.CreatorBlocklistUpdateUseCase
@@ -119,13 +119,13 @@ type Dependencies struct {
 	GroupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
 	GroupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
 	GroupGraceUpdate       *usecase.GroupGraceUpdateUseCase
-	GroupBootstrap      *core.GroupBootstrapService
-	CreatorActivation   *usecase.CreatorActivationUseCase
-	SubscriptionEnd     *usecase.SubscriptionEndUseCase
-	Reset               *usecase.ResetUseCase
-	Privacy             *usecase.PrivacyUseCase
-	MemberTagSync       *core.MemberTagSyncService
-	Events              events.EventSink
+	GroupBootstrap         *core.GroupBootstrapService
+	CreatorActivation      *usecase.CreatorActivationUseCase
+	SubscriptionEnd        *usecase.SubscriptionEndUseCase
+	Reset                  *usecase.ResetUseCase
+	Privacy                *usecase.PrivacyUseCase
+	MemberTagSync          *core.MemberTagSyncService
+	Events                 events.EventSink
 }
 
 type controllerStore interface {
@@ -181,13 +181,13 @@ type Bot struct {
 	groupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
 	groupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
 	groupGraceUpdate       *usecase.GroupGraceUpdateUseCase
-	groupBootstrap      *core.GroupBootstrapService
-	creatorActivation   *usecase.CreatorActivationUseCase
-	subscriptionEnd     *usecase.SubscriptionEndUseCase
-	reset               *usecase.ResetUseCase
-	privacy             *usecase.PrivacyUseCase
-	memberTagSync       *core.MemberTagSyncService
-	events              events.EventSink
+	groupBootstrap         *core.GroupBootstrapService
+	creatorActivation      *usecase.CreatorActivationUseCase
+	subscriptionEnd        *usecase.SubscriptionEndUseCase
+	reset                  *usecase.ResetUseCase
+	privacy                *usecase.PrivacyUseCase
+	memberTagSync          *core.MemberTagSyncService
+	events                 events.EventSink
 
 	backgroundWG sync.WaitGroup
 
@@ -215,14 +215,14 @@ func New(deps Dependencies) *Bot {
 		logger = slog.Default()
 	}
 	c := &Bot{
-		cfg:                 deps.Config,
-		store:               deps.Store,
-		tgLimiter:           deps.TelegramLimiter,
-		logger:              logger,
-		tg:                  deps.TelegramBot,
-		tgHandler:           deps.TelegramHandler,
-		telegramClient:      deps.TelegramClient,
-		telegramGroups:      deps.TelegramGroups,
+		cfg:                    deps.Config,
+		store:                  deps.Store,
+		tgLimiter:              deps.TelegramLimiter,
+		logger:                 logger,
+		tg:                     deps.TelegramBot,
+		tgHandler:              deps.TelegramHandler,
+		telegramClient:         deps.TelegramClient,
+		telegramGroups:         deps.TelegramGroups,
 		creatorStatus:          deps.CreatorStatus,
 		creatorBlocklist:       deps.CreatorBlocklist,
 		creatorBlocklistUpdate: deps.CreatorBlocklistUpdate,
@@ -237,13 +237,13 @@ func New(deps Dependencies) *Bot {
 		groupLanguageUpdate:    deps.GroupLanguageUpdate,
 		groupMemberTagSync:     deps.GroupMemberTagSync,
 		groupGraceUpdate:       deps.GroupGraceUpdate,
-		groupBootstrap:      deps.GroupBootstrap,
-		creatorActivation:   deps.CreatorActivation,
-		subscriptionEnd:     deps.SubscriptionEnd,
-		reset:               deps.Reset,
-		privacy:             deps.Privacy,
-		memberTagSync:       deps.MemberTagSync,
-		events:              events.EnsureSink(deps.Events),
+		groupBootstrap:         deps.GroupBootstrap,
+		creatorActivation:      deps.CreatorActivation,
+		subscriptionEnd:        deps.SubscriptionEnd,
+		reset:                  deps.Reset,
+		privacy:                deps.Privacy,
+		memberTagSync:          deps.MemberTagSync,
+		events:                 events.EnsureSink(deps.Events),
 	}
 	return c
 }

@@ -224,14 +224,14 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	memberTagSyncTask := jobs.NewMemberTagSyncTask(memberTagSyncSvc)
 
 	flowController := telegrambot.New(telegrambot.Dependencies{
-		Config:              cfg,
-		Store:               s,
-		TelegramLimiter:     tgLimiter,
-		Logger:              logger,
-		TelegramBot:         tgBot,
-		TelegramHandler:     tgHandler,
-		TelegramClient:      tgClient,
-		TelegramGroups:      tgGroups,
+		Config:                 cfg,
+		Store:                  s,
+		TelegramLimiter:        tgLimiter,
+		Logger:                 logger,
+		TelegramBot:            tgBot,
+		TelegramHandler:        tgHandler,
+		TelegramClient:         tgClient,
+		TelegramGroups:         tgGroups,
 		CreatorStatus:          creatorStatusUC,
 		CreatorBlocklist:       blocklistSvc,
 		CreatorBlocklistUpdate: creatorBlocklistUpdateUC,
@@ -245,12 +245,12 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		GroupLanguageUpdate:    groupLanguageUpdateUC,
 		GroupMemberTagSync:     groupMemberTagUpdateUC,
 		GroupGraceUpdate:       groupGraceUpdateUC,
-		GroupBootstrap:      groupBootstrapSvc,
-		CreatorActivation:   creatorActivationUC,
-		SubscriptionEnd:     subscriptionEndUC,
-		Privacy:             privacyUC,
-		MemberTagSync:       memberTagSyncSvc,
-		Events:              eventSink,
+		GroupBootstrap:         groupBootstrapSvc,
+		CreatorActivation:      creatorActivationUC,
+		SubscriptionEnd:        subscriptionEndUC,
+		Privacy:                privacyUC,
+		MemberTagSync:          memberTagSyncSvc,
+		Events:                 eventSink,
 	})
 	viewerAccessUC := usecase.NewViewerAccessUseCase(core.NewViewerService(s, flowController.ViewerGroupOps(), godAccess, logger, eventSink), godAccess, eventSink)
 	resetSvc := core.NewResetService(s, flowController.KickFromGroup, godAccess, logger)

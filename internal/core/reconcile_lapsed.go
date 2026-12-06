@@ -133,7 +133,11 @@ func allTrackedGroupsCoveredByGrace(
 	groups []ManagedGroup,
 ) (bool, error) {
 	if !hasBucketChecker {
-		return store.HasSubscriptionEndGraceJob(ctx, creator.ID, twitchUserID)
+		hasJob, err := store.HasSubscriptionEndGraceJob(ctx, creator.ID, twitchUserID)
+		if err != nil {
+			return false, fmt.Errorf("check grace job: %w", err)
+		}
+		return hasJob, nil
 	}
 	checked := make(map[SubscriptionEndGrace]bool, len(groups))
 	for _, group := range groups {
