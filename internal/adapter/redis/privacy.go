@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"strconv"
 	"time"
 
@@ -34,7 +35,7 @@ func (s *Store) ConsentRecord(ctx context.Context, telegramUserID int64) (core.C
 // SaveConsentRecord persists explicit user consent.
 func (s *Store) SaveConsentRecord(ctx context.Context, record core.ConsentRecord) error {
 	if record.GrantedAt.IsZero() {
-		record.GrantedAt = time.Now().UTC()
+		record.GrantedAt = clock.Now()
 	}
 	if err := s.rdb.HSet(ctx, keyConsentRecord(record.TelegramUserID), map[string]string{
 		"telegram_user_id": strconv.FormatInt(record.TelegramUserID, 10),
@@ -196,7 +197,7 @@ func (s *Store) DeletePrivacyArtifacts(ctx context.Context, telegramUserID int64
 func (s *Store) PurgeExpiredPrivacyData(ctx context.Context, untrackedRetention time.Duration) (int, error) {
 	purged := 0
 	if untrackedRetention > 0 {
-		deadline := time.Now().UTC().Add(-untrackedRetention)
+		deadline := clock.Now().Add(-untrackedRetention)
 		groups, err := s.ListManagedGroups(ctx)
 		if err != nil {
 			return 0, fmt.Errorf("list managed groups: %w", err)

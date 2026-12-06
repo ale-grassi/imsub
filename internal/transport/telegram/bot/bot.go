@@ -15,6 +15,7 @@ import (
 	"imsub/internal/events"
 	"imsub/internal/platform/i18n"
 	"imsub/internal/transport/telegram/client"
+	"imsub/internal/usecase"
 
 	"github.com/mymmrac/telego"
 	tghandler "github.com/mymmrac/telego/telegohandler"
@@ -94,13 +95,63 @@ func (c *Bot) oauthStartURL(state string) string {
 	return c.cfg.PublicBaseURL + "/auth/start/" + url.PathEscape(state)
 }
 
-// sendMsg sends a Telegram message and returns its message ID, or 0 on failure.
+// webAppURL returns the public URL for the creator settings Mini App,
+// or empty when either PublicBaseURL or WebAppPath is unconfigured.
+func (c *Bot) webAppURL() string {
+	return c.cfg.WebAppURL()
+}
+
+// syncCreatorMenuButton sets the private-chat menu button to the Creator
+// Settings Mini App for registered creators, or restores the default Commands
+// menu button when a creator unlinks via /reset. Global viewers keep the
+// standard Commands menu button.
+func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, enabled bool) {
+	if c == nil || c.tg == nil || telegramUserID <= 0 {
+		return
+	}
+	webAppURL := c.webAppURL()
+	if enabled && webAppURL == "" {
+		return
+	}
+	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
+		menuCtx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
+		defer cancel()
+		if c.tgLimiter != nil {
+			if err := c.tgLimiter.Wait(menuCtx, telegramUserID); err != nil {
+				return
+			}
+		}
+		var button telego.MenuButton
+		if enabled {
+			button = &telego.MenuButtonWebApp{
+				Type: telego.ButtonTypeWebApp,
+				Text: "Settings",
+				WebApp: telego.WebAppInfo{
+					URL: webAppURL,
+				},
+			}
+		} else {
+			button = &telego.MenuButtonCommands{
+				Type: telego.ButtonTypeCommands,
+			}
+		}
+		if err := c.tg.SetChatMenuButton(menuCtx, &telego.SetChatMenuButtonParams{
+			ChatID:     telegramUserID,
+			MenuButton: button,
+		}); err != nil {
+			c.log().Debug("set creator chat menu button failed", "telegram_user_id", telegramUserID, "enabled", enabled, "error", err)
+		}
+	})
+}
+
+// sendMsg sends a Telegram message and returns its editable message ID, or 0
+// on failure or when sending a Bot API 10.2 ephemeral message.
 func (c *Bot) sendMsg(ctx context.Context, chatID int64, text string, opts *client.MessageOptions) int {
 	if c == nil || c.telegramClient == nil {
 		return 0
 	}
-	messageID := c.telegramClient.Send(ctx, chatID, text, opts)
-	if messageID != 0 {
+	messageID, ok := c.telegramClient.SendWithStatus(ctx, chatID, text, opts)
+	if ok {
 		c.observeTelegramCommandResponse(ctx, "ok")
 		c.observeTelegramCallbackResponse(ctx, "ok")
 		return messageID
@@ -114,8 +165,8 @@ func (c *Bot) reply(ctx context.Context, chatID int64, messageID int, text strin
 	if c == nil || c.telegramClient == nil {
 		return
 	}
-	replyID := c.telegramClient.Reply(ctx, chatID, messageID, text, opts)
-	if replyID != 0 {
+	_, ok := c.telegramClient.ReplyWithStatus(ctx, chatID, messageID, text, opts)
+	if ok {
 		c.observeTelegramCommandResponse(ctx, "ok")
 		c.observeTelegramCallbackResponse(ctx, "ok")
 		return
@@ -147,17 +198,21 @@ func (c *Bot) botUsername(ctx context.Context) string {
 		return ""
 	}
 	c.botUsernameMu.Lock()
-	defer c.botUsernameMu.Unlock()
-	if c.botUsernameCached != "" {
-		return c.botUsernameCached
+	cached := c.botUsernameCached
+	c.botUsernameMu.Unlock()
+	if cached != "" {
+		return cached
 	}
 	me, err := c.tg.GetMe(ctx)
 	if err != nil {
 		c.log().Warn("GetMe failed while resolving bot username", "error", err)
 		return ""
 	}
-	c.botUsernameCached = strings.TrimSpace(me.Username)
-	return c.botUsernameCached
+	username := strings.TrimSpace(me.Username)
+	c.botUsernameMu.Lock()
+	c.botUsernameCached = username
+	c.botUsernameMu.Unlock()
+	return username
 }
 
 func (c *Bot) kickDisplacedUser(ctx context.Context, telegramUserID int64) {
@@ -410,7 +465,7 @@ func (c *Bot) RegisterTelegramHandlers() {
 	trackedCommand := func(command, chatType string, handler func(*tghandler.Context, telego.Message) error) func(*tghandler.Context, telego.Message) error {
 		return func(ctx *tghandler.Context, msg telego.Message) error {
 			baseCtx := events.WithForegroundOperationContext(ctx, "telegram_command_"+strings.TrimSpace(command))
-			ctx = ctx.WithContext(withTelegramCommandResponse(baseCtx, command, chatType, time.Now()))
+			ctx = ctx.WithContext(withTelegramCommandResponse(baseCtx, command, chatType, time.Now())) //nolint:forbidigo // Wall-clock latency measurement.
 			if msg.From != nil {
 				c.recordTelegramCommand(ctx, msg.From.ID, command, chatType)
 			}
@@ -447,8 +502,18 @@ func (c *Bot) RegisterTelegramHandlers() {
 		return c.onMyChatMemberUpdated(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_my_chat_member_update")), update)
 	})
 	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
+		return c.onGroupMigrated(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_group_migrated")), msg)
+	}, func(_ context.Context, update telego.Update) bool {
+		return update.Message != nil && (update.Message.MigrateToChatID != 0 || update.Message.MigrateFromChatID != 0)
+	})
+	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
 		return c.onGroupMessage(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_group_message")), msg)
 	}, tghandler.And(tghandler.AnyMessage(), groupOnly))
+	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
+		return c.onCreatorChatShared(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_chat_shared")), msg)
+	}, tghandler.And(func(_ context.Context, update telego.Update) bool {
+		return update.Message != nil && update.Message.ChatShared != nil
+	}, privateOnly))
 	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
 		return c.onUnknownMessage(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_private_message")), msg)
 	}, tghandler.And(tghandler.AnyMessage(), privateOnly))
@@ -477,7 +542,7 @@ func (c *Bot) onCallbackQuery(ctx context.Context, q telego.CallbackQuery) {
 
 	exec.action = action
 	ctx = events.WithForegroundOperationContext(ctx, "telegram_callback_"+string(action.domain)+"_"+string(action.verb))
-	ctx = withTelegramCallbackResponse(ctx, string(action.domain), string(action.verb), time.Now())
+	ctx = withTelegramCallbackResponse(ctx, string(action.domain), string(action.verb), time.Now()) //nolint:forbidigo // Wall-clock latency measurement.
 	c.recordTelegramCallback(ctx, q.From.ID, action)
 	feedback := c.dispatchCallbackAction(ctx, exec)
 	if feedback.ackText == "" && action.verb == callbackVerbRefresh {
@@ -572,7 +637,11 @@ func (c *Bot) onChatJoinRequest(ctx *tghandler.Context, req telego.ChatJoinReque
 	}
 	linkUserID, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil || linkUserID != req.From.ID {
-		c.log().Info("join request denied", "link_user", parts[1], "requester_id", req.From.ID, "chat_id", req.Chat.ID)
+		linkUserLabel := "invalid"
+		if err == nil {
+			linkUserLabel = strconv.FormatInt(linkUserID, 10)
+		}
+		c.log().Info("join request denied", "link_user", linkUserLabel, "requester_id", req.From.ID, "chat_id", req.Chat.ID)
 		if waitErr := c.tgLimiter.Wait(ctx, req.Chat.ID); waitErr != nil {
 			c.log().Warn("Decline join request rate limit wait failed", "error", waitErr)
 			return nil
@@ -756,10 +825,33 @@ func (c *Bot) sendSubscriptionStartDM(ctx context.Context, broadcasterID, broadc
 // dropped during deploy shutdown), while dispatching best-effort Telegram DMs
 // in the background so EventSub webhook replies stay fast.
 func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error {
-	ctx = events.WithForegroundOperationContext(ctx, "eventsub_subscription_end")
-	res, err := c.subscriptionEnd.Prepare(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	return c.runSubscriptionEnd(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin, false)
+}
+
+// HandleReconciledSubscriptionEnd enforces a lapsed subscriber detected during
+// periodic reconciliation without mutating the subscriber set (preventing races
+// with concurrent channel.subscribe events) and returns any kick/untrack errors.
+func (c *Bot) HandleReconciledSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error {
+	return c.runSubscriptionEnd(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin, true)
+}
+
+func (c *Bot) runSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string, fromReconcile bool) error {
+	op := "eventsub_subscription_end"
+	if fromReconcile {
+		op = "reconcile_subscription_end"
+	}
+	ctx = events.WithForegroundOperationContext(ctx, op)
+	var (
+		res usecase.SubscriptionEndResult
+		err error
+	)
+	if fromReconcile {
+		res, err = c.subscriptionEnd.PrepareFromReconcile(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	} else {
+		res, err = c.subscriptionEnd.Prepare(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	}
 	if err != nil {
-		c.log().Warn("process subscription end failed", "error", err)
+		c.log().Warn("process subscription end failed", "from_reconcile", fromReconcile, "error", err)
 		return fmt.Errorf("prepare subscription end: %w", err)
 	}
 	if !res.Prepared.Found {
@@ -767,12 +859,35 @@ func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcas
 	}
 
 	prepared := res.Prepared
-	if prepared.Mode != core.SubscriptionEndModeGrace {
-		for _, groupChatID := range prepared.GroupChatIDs {
+	if len(prepared.ImmediateGroupChatIDs) > 0 {
+		var kickErrs []error
+		for _, groupChatID := range prepared.ImmediateGroupChatIDs {
 			if err := c.KickFromGroup(ctx, groupChatID, prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
 				c.log().Warn("kickFromGroup failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
+				kickErrs = append(kickErrs, fmt.Errorf("kick group %d: %w", groupChatID, err))
+				continue
+			}
+			if c.store != nil {
+				if err := c.store.RemoveTrackedGroupMember(ctx, groupChatID, prepared.TelegramUserID); err != nil {
+					c.log().Warn("remove tracked member after immediate sub-end kick failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
+					kickErrs = append(kickErrs, fmt.Errorf("untrack group %d: %w", groupChatID, err))
+				}
 			}
 		}
+		if len(kickErrs) > 0 {
+			if fromReconcile {
+				return errors.Join(kickErrs...)
+			}
+			// If no grace buckets were scheduled either, avoid sending a
+			// misleading immediate-revocation DM when every kick failed.
+			if len(prepared.GraceBuckets) == 0 {
+				return nil
+			}
+		}
+	}
+
+	if len(prepared.ImmediateGroupChatIDs) == 0 && len(prepared.GraceBuckets) == 0 {
+		return nil
 	}
 
 	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
@@ -784,8 +899,14 @@ func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcas
 }
 
 func (c *Bot) sendSubscriptionEndDM(ctx context.Context, prepared core.PreparedEnd) {
-	if prepared.Mode == core.SubscriptionEndModeGrace {
-		view := buildSubscriptionGraceStartView(prepared.Language, prepared.BroadcasterLogin, prepared.GraceUntil)
+	if len(prepared.GraceBuckets) > 0 {
+		graceUntil := prepared.GraceBuckets[0].DueAt
+		for _, bucket := range prepared.GraceBuckets[1:] {
+			if bucket.DueAt.Before(graceUntil) {
+				graceUntil = bucket.DueAt
+			}
+		}
+		view := buildSubscriptionGraceStartView(prepared.Language, prepared.BroadcasterLogin, graceUntil)
 		c.sendMsg(ctx, prepared.TelegramUserID, view.text, &view.opts)
 		return
 	}

@@ -22,19 +22,26 @@ func buildGroupReplyView(lang, key string, replyToMessageID int) sharedView {
 
 func buildGroupRegistrationPolicyPromptView(lang string, replyToMessageID int, chatID int64, threadID int, estimatedMembers int) sharedView {
 	text := i18n.Translate(lang, msgGroupPolicyPrompt)
+	var quotes []telegramui.ExpandableQuote
 	if estimatedMembers > 0 {
 		text = joinNonEmptySections(
 			textSection{text: text},
-			textSection{text: fmt.Sprintf(i18n.Translate(lang, msgGroupPolicyExistingMembers), estimatedMembers)},
+			textSection{text: fmt.Sprintf(i18n.Translate(lang, msgGroupPolicyExistingTitle), estimatedMembers)},
 		)
+		quotes = []telegramui.ExpandableQuote{{Text: i18n.Translate(lang, msgGroupPolicyExistingDetail)}}
 	}
 
-	view := sharedScreenViewFromHTML(telegramui.TrustedHTML(text), []telegramui.ActionGroup{
-		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyObserve), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyObserve), "5253959125838090076", ""),
-		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyObserveWarn), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyObserveWarn), "5253959125838090076", ""),
-		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyKick), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyKick), "5258318620722733379", "danger"),
-		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyGrace), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyGraceWeek), "5258123337149717894", "danger"),
-	}, nil, false)
+	emoji, title, body := splitScreenText(text)
+	view := sharedViewFromRendered(telegramui.RenderScreen(telegramui.Screen{
+		Rich:   true,
+		Header: telegramui.HeaderSection{Emoji: emoji, Title: title, BodyHTML: telegramui.TrustedHTML(body)},
+		Quotes: quotes,
+		Actions: []telegramui.ActionGroup{
+			groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyObserve), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyObserve), iconPolicyAllow, ""),
+			groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyGrace), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyGraceWeek), iconPolicyGrace, telegramui.StyleDanger),
+			groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyKick), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyKick), iconPolicyShield, telegramui.StyleDanger),
+		},
+	}))
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }
@@ -98,51 +105,84 @@ func permissionShortLabel(lang, key string) string {
 	return text
 }
 
-func buildGroupUntrackedJoinWarningView(lang string, memberUserID int64, memberLabel string) sharedView {
+func buildGroupJoinNoticeUserView(lang string, policy core.GroupPolicy, botUsername string) sharedView {
+	key := msgGroupJoinNoticeUserAllow
+	if policy == core.GroupPolicyGraceWeek {
+		key = msgGroupJoinNoticeUserGrace
+	}
+	var actions []telegramui.ActionGroup
+	if _, link := botEntryLinks(botUsername); link != "" {
+		actions = []telegramui.ActionGroup{{Items: []telegramui.ActionItem{{
+			Kind:        telegramui.ActionKindURL,
+			Label:       i18n.Translate(lang, btnVerifySubscription),
+			Target:      "https://" + link + "?start=verify",
+			IconEmojiID: iconExternalLink,
+			Style:       telegramui.StylePrimary,
+			Available:   true,
+		}}}}
+	}
+	return sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, key)), actions, nil, true)
+}
+
+func buildGroupJoinNoticeUserKickDMView(lang, groupName string) sharedView {
+	groupName = strings.TrimSpace(groupName)
+	if groupName == "" {
+		groupName = "-"
+	}
+	return sharedScreenViewFromHTML(telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupJoinNoticeUserKickDM), html.EscapeString(groupName))), nil, nil, true)
+}
+
+func buildGroupJoinNoticeAdminView(lang string, policy core.GroupPolicy, memberUserID int64, memberLabel string) sharedView {
 	memberLabel = strings.TrimSpace(memberLabel)
 	if memberLabel == "" {
 		memberLabel = i18n.Translate(lang, msgUserGenericName)
 	}
-	return sharedScreenViewFromHTML(telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupUntrackedJoinWarning), telegramUserMentionHTML(memberUserID, memberLabel))), nil, nil, false)
+	key := msgGroupUntrackedJoinWarning
+	switch policy {
+	case core.GroupPolicyGraceWeek:
+		key = msgGroupJoinNoticeAdminGrace
+	case core.GroupPolicyKick:
+		key = msgGroupJoinNoticeAdminKick
+	case core.GroupPolicyObserve, core.GroupPolicyObserveWarn:
+		key = msgGroupUntrackedJoinWarning
+	}
+	return sharedScreenViewFromHTML(telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, key), telegramUserMentionHTML(memberUserID, memberLabel))), nil, nil, true)
 }
 
 func telegramUserMentionHTML(userID int64, label string) string {
 	return fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, userID, html.EscapeString(label))
 }
 
-func buildGroupUnregisterPromptView(lang string, replyToMessageID int, chatID int64) sharedView {
-	view := sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, msgGroupUnregisterPrompt)), []telegramui.ActionGroup{
-		{Items: []telegramui.ActionItem{{
-			Kind:      telegramui.ActionKindCallback,
-			Label:     i18n.Translate(lang, btnResetKeepMembers),
-			Target:    groupUnregisterExecuteCallback(chatID, core.CreatorResetKeepMembers),
-			Available: true,
-		}}},
-		{Items: []telegramui.ActionItem{{
-			Kind:        telegramui.ActionKindCallback,
-			Label:       i18n.Translate(lang, btnResetKickTrackedMembers),
-			Target:      groupUnregisterExecuteCallback(chatID, core.CreatorResetKickTrackedMembers),
-			IconEmojiID: "5258318620722733379",
+func buildGroupUnlinkDMPromptView(lang string, replyToMessageID int, chatID int64, groupName, botUsername string) sharedView {
+	groupName = strings.TrimSpace(groupName)
+	if groupName == "" {
+		groupName = "-"
+	}
+	var actions []telegramui.ActionGroup
+	if _, link := botEntryLinks(botUsername); link != "" {
+		actions = []telegramui.ActionGroup{{Items: []telegramui.ActionItem{{
+			Kind:        telegramui.ActionKindURL,
+			Label:       i18n.Translate(lang, btnOpenUnlinkDM),
+			Target:      fmt.Sprintf("https://%s?start=unlink_%d", link, chatID),
+			IconEmojiID: iconUnlink,
 			Style:       telegramui.StyleDanger,
 			Available:   true,
-		}}},
-	}, nil, false)
-	view.opts.ReplyToMessageID = replyToMessageID
-	return view
-}
-
-func buildGroupUnregisteredView(lang string, replyToMessageID int) sharedView {
-	view := buildTextView(lang, msgGroupUnregistered)
+		}}}}
+	}
+	view := sharedScreenViewFromHTML(
+		telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupUnlinkDMPrompt), html.EscapeString(groupName))),
+		actions,
+		nil,
+		true,
+	)
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }
 
 func formatGroupPolicyLine(lang string, policy core.GroupPolicy) string {
 	switch policy {
-	case core.GroupPolicyObserve:
+	case core.GroupPolicyObserve, core.GroupPolicyObserveWarn:
 		return i18n.Translate(lang, msgGroupPolicyObserveLine)
-	case core.GroupPolicyObserveWarn:
-		return i18n.Translate(lang, msgGroupPolicyObserveWarnLine)
 	case core.GroupPolicyKick:
 		return i18n.Translate(lang, msgGroupPolicyKickLine)
 	case core.GroupPolicyGraceWeek:

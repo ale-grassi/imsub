@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"imsub/internal/events"
-	"imsub/internal/transport/telegram/mtproto"
 )
 
 type bootstrapStoreStub struct {
@@ -78,12 +77,12 @@ func (s *bootstrapGroupOpsStub) KickFromGroup(_ context.Context, _ int64, telegr
 
 type bootstrapMTProtoStub struct {
 	selfID int64
-	dumps  [][]mtproto.Member
+	dumps  [][]TelegramMember
 	errs   []error
 	calls  int
 }
 
-func (s *bootstrapMTProtoStub) DumpMembersViaInvite(context.Context, string) ([]mtproto.Member, error) {
+func (s *bootstrapMTProtoStub) DumpMembersViaInvite(context.Context, string) ([]TelegramMember, error) {
 	idx := s.calls
 	s.calls++
 	if idx < len(s.errs) && s.errs[idx] != nil {
@@ -127,12 +126,12 @@ func TestGroupBootstrapTracksEligibleAndObservesUnknownMembers(t *testing.T) {
 	groupOps := &bootstrapGroupOpsStub{}
 	mt := &bootstrapMTProtoStub{
 		selfID: 999,
-		dumps: [][]mtproto.Member{{
-			{TelegramUserID: 10, Role: mtproto.MemberRoleMember},
-			{TelegramUserID: 20, Role: mtproto.MemberRoleMember},
-			{TelegramUserID: 30, Role: mtproto.MemberRoleAdmin},
-			{TelegramUserID: 40, Role: mtproto.MemberRoleMember, IsBot: true},
-			{TelegramUserID: 999, Role: mtproto.MemberRoleMember},
+		dumps: [][]TelegramMember{{
+			{TelegramUserID: 10, Role: MemberRoleMember},
+			{TelegramUserID: 20, Role: MemberRoleMember},
+			{TelegramUserID: 30, Role: MemberRoleAdmin},
+			{TelegramUserID: 40, Role: MemberRoleMember, IsBot: true},
+			{TelegramUserID: 999, Role: MemberRoleMember},
 		}},
 	}
 	eventsSink := &bootstrapEventSink{}
@@ -169,7 +168,7 @@ func TestGroupBootstrapKickPolicyRemovesUnknownMembers(t *testing.T) {
 	groupOps := &bootstrapGroupOpsStub{}
 	mt := &bootstrapMTProtoStub{
 		selfID: 999,
-		dumps:  [][]mtproto.Member{{{TelegramUserID: 20, Role: mtproto.MemberRoleMember}}},
+		dumps:  [][]TelegramMember{{{TelegramUserID: 20, Role: MemberRoleMember}}},
 	}
 	svc := NewGroupBootstrapService(store, groupOps, mt, nil, nil, nil)
 
@@ -205,7 +204,7 @@ func TestGroupBootstrapBlockedSubscriberStaysUntracked(t *testing.T) {
 	groupOps := &bootstrapGroupOpsStub{}
 	mt := &bootstrapMTProtoStub{
 		selfID: 999,
-		dumps:  [][]mtproto.Member{{{TelegramUserID: 10, Role: mtproto.MemberRoleMember}}},
+		dumps:  [][]TelegramMember{{{TelegramUserID: 10, Role: MemberRoleMember}}},
 	}
 	svc := NewGroupBootstrapService(store, groupOps, mt, nil, nil, nil)
 
@@ -234,9 +233,9 @@ func TestGroupBootstrapRetriesAndThenFailsSilently(t *testing.T) {
 	mt := &bootstrapMTProtoStub{
 		selfID: 999,
 		errs: []error{
-			mtproto.StageError{Stage: "join_failed", Err: errors.New("boom")},
-			mtproto.StageError{Stage: "join_failed", Err: errors.New("boom")},
-			mtproto.StageError{Stage: "join_failed", Err: errors.New("boom")},
+			BootstrapStageError{Stage: "join_failed", Err: errors.New("boom")},
+			BootstrapStageError{Stage: "join_failed", Err: errors.New("boom")},
+			BootstrapStageError{Stage: "join_failed", Err: errors.New("boom")},
 		},
 	}
 	eventsSink := &bootstrapEventSink{}
@@ -279,7 +278,7 @@ func TestGroupBootstrapListFailureDoesNotCleanupKickMTProtoUser(t *testing.T) {
 	mt := &bootstrapMTProtoStub{
 		selfID: 999,
 		errs: []error{
-			mtproto.StageError{Stage: "list_failed", Err: errors.New("boom")},
+			BootstrapStageError{Stage: "list_failed", Err: errors.New("boom")},
 		},
 	}
 	svc := NewGroupBootstrapService(store, groupOps, mt, nil, nil, nil)
@@ -306,7 +305,7 @@ func TestGroupBootstrapGodMemberEligibleWhenCreatorMissing(t *testing.T) {
 	groupOps := &bootstrapGroupOpsStub{}
 	mt := &bootstrapMTProtoStub{
 		selfID: 999,
-		dumps:  [][]mtproto.Member{{{TelegramUserID: 42, Role: mtproto.MemberRoleMember}}},
+		dumps:  [][]TelegramMember{{{TelegramUserID: 42, Role: MemberRoleMember}}},
 	}
 	svc := NewGroupBootstrapService(store, groupOps, mt, NewGodAccessChecker(42), nil, nil)
 

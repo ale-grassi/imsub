@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"strconv"
 	"time"
 
@@ -20,7 +21,7 @@ func (s *Store) UpsertManagedMemberTag(ctx context.Context, item core.ManagedMem
 	defer unlock()
 
 	if item.UpdatedAt.IsZero() {
-		item.UpdatedAt = time.Now().UTC()
+		item.UpdatedAt = clock.Now()
 	}
 	item.UpdatedAt = item.UpdatedAt.UTC().Truncate(time.Second)
 	tgStr := strconv.FormatInt(item.TelegramUserID, 10)

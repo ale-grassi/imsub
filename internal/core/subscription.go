@@ -3,16 +3,17 @@ package core
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"time"
 
 	"imsub/internal/platform/i18n"
 )
 
 type subscriptionStore interface {
+	IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	RemoveCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) error
 	Creator(ctx context.Context, creatorID string) (Creator, bool, error)
 	ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]ManagedGroup, error)
-	RemoveUserCreatorByTwitch(ctx context.Context, twitchUserID, creatorID string) (telegramUserID int64, found bool, err error)
 	ResolveTelegramUserIDByTwitch(ctx context.Context, twitchUserID string) (telegramUserID int64, found bool, err error)
 	UserIdentity(ctx context.Context, telegramUserID int64) (UserIdentity, bool, error)
 	UpsertSubscriptionEndGrace(ctx context.Context, job PendingSubscriptionEndGrace) (PendingSubscriptionEndGrace, error)
@@ -30,39 +31,54 @@ type SubscriptionService struct {
 func NewSubscriptionService(store subscriptionStore, god *GodAccessChecker) *SubscriptionService {
 	return &SubscriptionService{
 		store: store,
-		now:   func() time.Time { return time.Now().UTC() },
+		now:   clock.Now,
 		god:   god,
 	}
 }
 
 // EndResult captures the direct result of processing a sub-end event.
 type EndResult struct {
-	Mode             SubscriptionEndMode
-	TelegramUserID   int64
-	Found            bool
-	GroupChatIDs     []int64
-	BroadcasterLogin string
-	IdentityLanguage string
-	HasIdentityLang  bool
-	GraceUntil       time.Time
+	Found                 bool
+	TelegramUserID        int64
+	ImmediateGroupChatIDs []int64
+	GraceBuckets          []GraceBucket
+	BroadcasterLogin      string
+	IdentityLanguage      string
+	HasIdentityLang       bool
 }
 
 // PreparedEnd is transport-ready data for subscription-end side effects.
 type PreparedEnd struct {
-	Found            bool
-	Mode             SubscriptionEndMode
-	TelegramUserID   int64
-	GroupChatIDs     []int64
-	Language         string
-	BroadcasterLogin string
-	ViewerLogin      string
-	GraceUntil       time.Time
+	Found                 bool
+	TelegramUserID        int64
+	ImmediateGroupChatIDs []int64
+	GraceBuckets          []GraceBucket
+	Language              string
+	BroadcasterLogin      string
+	ViewerLogin           string
 }
 
-// ProcessEnd applies subscriber-end effects and returns raw domain outcomes.
+// ProcessEnd applies subscriber-end effects from an EventSub webhook and
+// returns raw domain outcomes. Tracked group membership is removed by the
+// transport caller only after each group kick succeeds so transient kick
+// errors remain retryable by subscriber reconciliation.
 func (s *SubscriptionService) ProcessEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID string) (EndResult, error) {
-	if err := s.store.RemoveCreatorSubscriber(ctx, broadcasterID, twitchUserID); err != nil {
-		return EndResult{}, fmt.Errorf("remove creator subscriber: %w", err)
+	return s.processEndInternal(ctx, broadcasterID, broadcasterLogin, twitchUserID, false)
+}
+
+func (s *SubscriptionService) processEndInternal(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID string, fromReconcile bool) (EndResult, error) {
+	if fromReconcile {
+		isSub, err := s.store.IsCreatorSubscriber(ctx, broadcasterID, twitchUserID)
+		if err != nil {
+			return EndResult{}, fmt.Errorf("recheck creator subscriber: %w", err)
+		}
+		if isSub {
+			return EndResult{Found: false}, nil
+		}
+	} else {
+		if err := s.store.RemoveCreatorSubscriber(ctx, broadcasterID, twitchUserID); err != nil {
+			return EndResult{}, fmt.Errorf("remove creator subscriber: %w", err)
+		}
 	}
 
 	creator, creatorFound, err := s.store.Creator(ctx, broadcasterID)
@@ -77,40 +93,16 @@ func (s *SubscriptionService) ProcessEnd(ctx context.Context, broadcasterID, bro
 		return EndResult{}, fmt.Errorf("list managed groups by creator: %w", err)
 	}
 
-	out := EndResult{
-		Mode:             SubscriptionEndModeImmediate,
-		Found:            true,
-		GroupChatIDs:     make([]int64, 0, len(groups)),
-		BroadcasterLogin: broadcasterLogin,
+	telegramUserID, found, err := s.store.ResolveTelegramUserIDByTwitch(ctx, twitchUserID)
+	if err != nil {
+		return EndResult{}, fmt.Errorf("resolve telegram user by twitch: %w", err)
 	}
-
-	var (
-		telegramUserID int64
-		found          bool
-	)
-	if creator.SubscriptionEndGrace.Enabled() {
-		telegramUserID, found, err = s.store.ResolveTelegramUserIDByTwitch(ctx, twitchUserID)
-		if err != nil {
-			return EndResult{}, fmt.Errorf("resolve telegram user by twitch: %w", err)
-		}
-		if !found {
-			return EndResult{Found: false}, nil
-		}
-		out.Mode = SubscriptionEndModeGrace
-		out.GraceUntil = s.now().Add(creator.SubscriptionEndGrace.Duration())
-	} else {
-		telegramUserID, found, err = s.store.RemoveUserCreatorByTwitch(ctx, twitchUserID, broadcasterID)
-		if err != nil {
-			return EndResult{}, fmt.Errorf("remove user creator by twitch: %w", err)
-		}
-		if !found {
-			return EndResult{Found: false}, nil
-		}
+	if !found {
+		return EndResult{Found: false}, nil
 	}
 	// God-listed users keep global access even after subscriber-derived access is
-	// revoked. The store mutations above are still intentional: subscription
-	// state should be cleaned up, but downstream kicks and notifications must be
-	// suppressed for these operator-bypassed accounts.
+	// revoked. Subscriber removal above still runs for webhook events, while
+	// downstream kicks and notifications are suppressed.
 	if s.god != nil && s.god.IsGodTelegramUser(telegramUserID) {
 		return EndResult{Found: false}, nil
 	}
@@ -119,9 +111,32 @@ func (s *SubscriptionService) ProcessEnd(ctx context.Context, broadcasterID, bro
 	if err != nil {
 		return EndResult{}, fmt.Errorf("load user identity: %w", err)
 	}
-	out.TelegramUserID = telegramUserID
+
+	now := s.now()
+	out := EndResult{
+		Found:            true,
+		TelegramUserID:   telegramUserID,
+		BroadcasterLogin: broadcasterLogin,
+	}
+	byGrace := make(map[SubscriptionEndGrace][]int64)
 	for _, group := range groups {
-		out.GroupChatIDs = append(out.GroupChatIDs, group.ChatID)
+		eff := group.EffectiveSubscriptionEndGrace(creator)
+		if eff.Enabled() {
+			byGrace[eff] = append(byGrace[eff], group.ChatID)
+			continue
+		}
+		out.ImmediateGroupChatIDs = append(out.ImmediateGroupChatIDs, group.ChatID)
+	}
+	for _, grace := range AllSubscriptionEndGraceDurations {
+		chatIDs := byGrace[grace]
+		if len(chatIDs) == 0 {
+			continue
+		}
+		out.GraceBuckets = append(out.GraceBuckets, GraceBucket{
+			Grace:   grace,
+			ChatIDs: chatIDs,
+			DueAt:   now.Add(grace.Duration()),
+		})
 	}
 	if hasIdentity {
 		out.IdentityLanguage = identity.Language
@@ -130,9 +145,20 @@ func (s *SubscriptionService) ProcessEnd(ctx context.Context, broadcasterID, bro
 	return out, nil
 }
 
-// PrepareEnd converts subscriber-end outcomes into transport-ready data.
+// PrepareEnd converts webhook subscriber-end outcomes into transport-ready data.
 func (s *SubscriptionService) PrepareEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) (PreparedEnd, error) {
-	res, err := s.ProcessEnd(ctx, broadcasterID, broadcasterLogin, twitchUserID)
+	return s.prepareEndInternal(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin, false)
+}
+
+// PrepareEndFromReconcile converts reconciliation-detected lapsed subscriptions
+// into transport-ready data without mutating the subscriber set (preventing
+// TOCTOU deletion of a concurrent channel.subscribe event).
+func (s *SubscriptionService) PrepareEndFromReconcile(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) (PreparedEnd, error) {
+	return s.prepareEndInternal(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin, true)
+}
+
+func (s *SubscriptionService) prepareEndInternal(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string, fromReconcile bool) (PreparedEnd, error) {
+	res, err := s.processEndInternal(ctx, broadcasterID, broadcasterLogin, twitchUserID, fromReconcile)
 	if err != nil {
 		return PreparedEnd{}, fmt.Errorf("process end: %w", err)
 	}
@@ -145,7 +171,29 @@ func (s *SubscriptionService) PrepareEnd(ctx context.Context, broadcasterID, bro
 		lang = i18n.NormalizeLanguage(res.IdentityLanguage)
 	}
 
-	if res.Mode == SubscriptionEndModeGrace {
+	if len(res.GraceBuckets) > 0 && fromReconcile {
+		isSub, checkErr := s.store.IsCreatorSubscriber(ctx, broadcasterID, twitchUserID)
+		if checkErr != nil {
+			return PreparedEnd{}, fmt.Errorf("recheck creator subscriber before grace: %w", checkErr)
+		}
+		if isSub {
+			return PreparedEnd{Found: false}, nil
+		}
+	}
+	bucketChecker, hasBucketChecker := s.store.(interface {
+		HasSubscriptionEndGraceJobForBucket(ctx context.Context, creatorID, twitchUserID string, grace SubscriptionEndGrace) (bool, error)
+	})
+	scheduledBuckets := make([]GraceBucket, 0, len(res.GraceBuckets))
+	for _, bucket := range res.GraceBuckets {
+		if fromReconcile && hasBucketChecker {
+			exists, checkErr := bucketChecker.HasSubscriptionEndGraceJobForBucket(ctx, broadcasterID, twitchUserID, bucket.Grace)
+			if checkErr != nil {
+				return PreparedEnd{}, fmt.Errorf("check existing subscription-end grace bucket: %w", checkErr)
+			}
+			if exists {
+				continue
+			}
+		}
 		if _, err := s.store.UpsertSubscriptionEndGrace(ctx, PendingSubscriptionEndGrace{
 			CreatorID:      broadcasterID,
 			CreatorLogin:   res.BroadcasterLogin,
@@ -153,21 +201,22 @@ func (s *SubscriptionService) PrepareEnd(ctx context.Context, broadcasterID, bro
 			TelegramUserID: res.TelegramUserID,
 			ViewerLogin:    twitchLogin,
 			Language:       lang,
-			DueAt:          res.GraceUntil,
+			Grace:          bucket.Grace,
+			DueAt:          bucket.DueAt,
 		}); err != nil {
 			return PreparedEnd{}, fmt.Errorf("upsert subscription-end grace: %w", err)
 		}
+		scheduledBuckets = append(scheduledBuckets, bucket)
 	}
 
 	return PreparedEnd{
-		Found:            true,
-		Mode:             res.Mode,
-		TelegramUserID:   res.TelegramUserID,
-		GroupChatIDs:     res.GroupChatIDs,
-		Language:         lang,
-		BroadcasterLogin: res.BroadcasterLogin,
-		ViewerLogin:      twitchLogin,
-		GraceUntil:       res.GraceUntil,
+		Found:                 true,
+		TelegramUserID:        res.TelegramUserID,
+		ImmediateGroupChatIDs: res.ImmediateGroupChatIDs,
+		GraceBuckets:          scheduledBuckets,
+		Language:              lang,
+		BroadcasterLogin:      res.BroadcasterLogin,
+		ViewerLogin:           twitchLogin,
 	}, nil
 }
 

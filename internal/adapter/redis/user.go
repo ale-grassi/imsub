@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,7 @@ func (s *Store) UserIdentity(ctx context.Context, telegramUserID int64) (core.Us
 			"verified_at_raw", vals["verified_at"],
 			"error", err,
 		)
-		verifiedAt = time.Now().UTC()
+		verifiedAt = clock.Now()
 	}
 	identity := core.UserIdentity{
 		TelegramUserID:    telegramUserID,
@@ -119,7 +120,7 @@ func (s *Store) SaveUserIdentityOnly(ctx context.Context, telegramUserID int64, 
 		twitchLogin,
 		twitchDisplayName,
 		language,
-		time.Now().UTC().Format(time.RFC3339),
+		clock.Now().Format(time.RFC3339),
 	).Result()
 
 	if err != nil {
@@ -208,9 +209,10 @@ func (s *Store) DeleteAllUserData(ctx context.Context, telegramUserID int64) err
 	if ok && identity.TwitchUserID != "" {
 		pipe.Del(ctx, keyTwitchToTelegram(identity.TwitchUserID))
 		for _, creator := range creators {
-			jobID := s.SubscriptionEndGraceJobID(creator.ID, identity.TwitchUserID)
-			pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
-			pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
+			for _, jobID := range legacySubscriptionEndGraceIDs(canonicalSubscriptionEndGraceID(creator.ID, identity.TwitchUserID)) {
+				pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
+				pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
+			}
 		}
 	}
 	if _, err := pipe.Exec(ctx); err != nil {

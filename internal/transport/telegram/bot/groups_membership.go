@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/mymmrac/telego"
 	tghandler "github.com/mymmrac/telego/telegohandler"
+	"github.com/mymmrac/telego/telegoutil"
 )
 
 const (
@@ -22,7 +24,15 @@ const (
 	groupMsgKickFailBackoff      = 2 * time.Minute
 	maxGroupMsgDebounceEntries   = 50_000
 	botCacheSweepMinInterval     = 1 * time.Minute
+	groupAdminsCacheTTL          = 5 * time.Minute
+	maxGroupAdminsCacheEntries   = 4096
+	groupJoinNoticeTimeout       = 15 * time.Second
 )
+
+type cachedGroupAdmins struct {
+	ids []int64
+	at  time.Time
+}
 
 type groupMemberKey struct {
 	chatID int64
@@ -43,6 +53,7 @@ func (c *Bot) onMyChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMe
 	if update.Chat.Type == telego.ChatTypePrivate {
 		return nil
 	}
+	c.invalidateGroupAdminsCache(update.Chat.ID)
 
 	oldCaps := capabilitiesFromChatMember(update.OldChatMember)
 	newCaps := capabilitiesFromChatMember(update.NewChatMember)
@@ -61,9 +72,7 @@ func (c *Bot) onMyChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMe
 			return nil
 		}
 		if managed {
-			if group.RegistrationThreadID > 0 {
-				lang = c.groupChatLanguage(ctx, group.ChatID, lang)
-			}
+			lang = c.groupChatLanguage(ctx, group.ChatID, lang)
 			if oldCaps.healthy() && !newCaps.healthy() {
 				c.runBackground(context.WithoutCancel(ctx), func(bg context.Context) {
 					c.notifyManagedGroupPermissionsCompromised(bg, group, lang, newCaps)
@@ -182,6 +191,9 @@ func (c *Bot) notifyManagedGroupPermissionsCompromised(ctx context.Context, grou
 }
 
 func (c *Bot) onChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMemberUpdated) error {
+	if IsAdmin(update.OldChatMember) || IsAdmin(update.NewChatMember) {
+		c.invalidateGroupAdminsCache(update.Chat.ID)
+	}
 	group, ok, err := c.store.ManagedGroupByChatID(ctx, update.Chat.ID)
 	if err != nil {
 		c.log().Warn("ManagedGroupByChatID for chat_member failed", "chat_id", update.Chat.ID, "error", err)
@@ -198,18 +210,31 @@ func (c *Bot) onChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMemb
 
 	c.clearGroupMessageDebounce(group.ChatID, memberUser.ID)
 
-	status := update.NewChatMember.MemberStatus()
-	switch status {
-	case telego.MemberStatusMember, telego.MemberStatusRestricted:
-		c.observeGroupMember(ctx, group, memberUser.ID, groupObserveSourceChatMember, status, telegramUserDisplayName(memberUser))
-	case telego.MemberStatusLeft, telego.MemberStatusBanned:
-		c.removeObservedGroupMember(ctx, group.ChatID, memberUser.ID)
+	if isActiveChatMember(update.NewChatMember) {
+		isNewJoin := !isActiveChatMember(update.OldChatMember)
+		c.observeGroupMember(ctx, group, memberUser.ID, groupObserveSourceChatMember, update.NewChatMember.MemberStatus(), telegramUserDisplayName(memberUser), isNewJoin)
+		return nil
 	}
+	c.removeObservedGroupMember(ctx, group.ChatID, memberUser.ID)
 	return nil
 }
 
+func isActiveChatMember(member telego.ChatMember) bool {
+	if member == nil {
+		return false
+	}
+	if restricted, ok := member.(*telego.ChatMemberRestricted); ok {
+		return restricted.IsMember
+	}
+	switch member.MemberStatus() {
+	case telego.MemberStatusMember, telego.MemberStatusAdministrator, telego.MemberStatusCreator:
+		return true
+	}
+	return false
+}
+
 func (c *Bot) onGroupMessage(ctx *tghandler.Context, msg telego.Message) error {
-	if msg.From == nil || msg.From.IsBot || strings.HasPrefix(msg.Text, "/") {
+	if msg.From == nil || msg.From.IsBot || msg.SenderChat != nil || strings.HasPrefix(msg.Text, "/") {
 		return nil
 	}
 	group, ok, err := c.store.ManagedGroupByChatID(ctx, msg.Chat.ID)
@@ -227,7 +252,7 @@ func (c *Bot) onGroupMessage(ctx *tghandler.Context, msg telego.Message) error {
 	if c.shouldDebounceGroupMessage(group.ChatID, msg.From.ID) {
 		return nil
 	}
-	outcome := c.observeGroupMember(ctx, group, msg.From.ID, groupObserveSourceMessage, telego.MemberStatusMember, telegramUserDisplayName(*msg.From))
+	outcome := c.observeGroupMember(ctx, group, msg.From.ID, groupObserveSourceMessage, telego.MemberStatusMember, telegramUserDisplayName(*msg.From), false)
 	switch outcome {
 	case observeOutcomeKickFailed:
 		c.recordGroupMessageDebounce(group.ChatID, msg.From.ID, groupMsgKickFailBackoff)
@@ -335,7 +360,7 @@ func telegramUserDisplayName(user telego.User) string {
 	return ""
 }
 
-func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, telegramUserID int64, source, status, memberLabel string) groupObserveOutcome {
+func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, telegramUserID int64, source, status, memberLabel string, isNewJoin bool) groupObserveOutcome {
 	if c.godAccess != nil && c.godAccess.IsGodTelegramUser(telegramUserID) {
 		if source == groupObserveSourceMessage {
 			tracked, err := c.store.IsTrackedGroupMember(ctx, group.ChatID, telegramUserID)
@@ -379,11 +404,10 @@ func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, t
 		return observeOutcomeFailed
 	}
 	c.applyUntrackedMemberTag(ctx, group, telegramUserID)
-	if group.Policy == core.GroupPolicyObserveWarn && source == groupObserveSourceChatMember {
-		c.sendGroupUntrackedJoinWarning(ctx, group, telegramUserID, memberLabel)
-		return observeOutcomeUntracked
-	}
 	if group.Policy != core.GroupPolicyKick {
+		if source == groupObserveSourceChatMember && isNewJoin {
+			c.dispatchGroupJoinEphemeralNotices(ctx, group, telegramUserID, memberLabel, false)
+		}
 		return observeOutcomeUntracked
 	}
 	if err := c.KickFromGroup(ctx, group.ChatID, telegramUserID, core.KickReasonGroupPolicy); err != nil {
@@ -392,6 +416,9 @@ func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, t
 	}
 	if err := c.store.RemoveUntrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
 		c.log().Warn("RemoveUntrackedGroupMember after kick failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
+	}
+	if source == groupObserveSourceChatMember && isNewJoin {
+		c.dispatchGroupJoinEphemeralNotices(ctx, group, telegramUserID, memberLabel, true)
 	}
 	return observeOutcomeKicked
 }
@@ -437,7 +464,29 @@ func (c *Bot) handleObservedUntrackedIdentity(ctx context.Context, group core.Ma
 		return observeOutcomeFailed, true
 	}
 	if !subscribed {
-		return observeOutcomeFailed, false
+		eff := group.EffectiveSubscriptionEndGrace(creator)
+		var (
+			inGrace  bool
+			graceErr error
+		)
+		if bucketChecker, ok := c.store.(interface {
+			HasPendingSubscriptionEndGraceForBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) (bool, error)
+		}); ok {
+			inGrace, graceErr = bucketChecker.HasPendingSubscriptionEndGraceForBucket(ctx, creator.ID, identity.TwitchUserID, eff)
+		} else if eff.Enabled() {
+			if graceChecker, ok := c.store.(interface {
+				HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+			}); ok {
+				inGrace, graceErr = graceChecker.HasPendingSubscriptionEndGrace(ctx, creator.ID, identity.TwitchUserID)
+			}
+		}
+		if graceErr != nil {
+			c.log().Warn("check pending grace for observed group member failed", "chat_id", group.ChatID, "creator_id", creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
+			return observeOutcomeFailed, true
+		}
+		if !inGrace {
+			return observeOutcomeFailed, false
+		}
 	}
 	if err := c.store.AddTrackedGroupMember(ctx, group.ChatID, telegramUserID, core.SourceObservedExistingMember, now); err != nil {
 		c.log().Warn("track observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)
@@ -447,13 +496,120 @@ func (c *Bot) handleObservedUntrackedIdentity(ctx context.Context, group core.Ma
 	return observeOutcomeTracked, true
 }
 
-func (c *Bot) sendGroupUntrackedJoinWarning(ctx context.Context, group core.ManagedGroup, telegramUserID int64, memberLabel string) {
+func (c *Bot) dispatchGroupJoinEphemeralNotices(ctx context.Context, group core.ManagedGroup, telegramUserID int64, memberLabel string, kicked bool) {
+	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
+		noticeCtx, cancel := context.WithTimeout(bgCtx, groupJoinNoticeTimeout)
+		defer cancel()
+		c.sendGroupJoinEphemeralNotices(noticeCtx, group, telegramUserID, memberLabel, kicked)
+	})
+}
+
+// sendGroupJoinEphemeralNotices notifies the unverified joining user and every
+// human group administrator without posting any public message in the group:
+//   - Allow & Remove after 7 days: strict-ephemeral in-group notice to the
+//     joining user (with /start verify button) + strict-ephemeral in-group
+//     notice to each human admin.
+//   - Remove now (kicked=true): best-effort DM to the removed user +
+//     strict-ephemeral in-group notice to each human admin.
+func (c *Bot) sendGroupJoinEphemeralNotices(ctx context.Context, group core.ManagedGroup, telegramUserID int64, memberLabel string, kicked bool) {
 	lang := c.groupChatLanguage(ctx, group.ChatID, group.Language)
-	view := buildGroupUntrackedJoinWarningView(lang, telegramUserID, memberLabel)
-	view.opts.MessageThreadID = group.RegistrationThreadID
-	if c.sendMsg(ctx, group.ChatID, view.text, &view.opts) == 0 {
-		c.log().Warn("send untracked join warning failed", "chat_id", group.ChatID, "registration_thread_id", group.RegistrationThreadID)
+	if kicked {
+		dmView := buildGroupJoinNoticeUserKickDMView(lang, singleManagedGroupLabel(group))
+		c.sendMsg(ctx, telegramUserID, dmView.text, &dmView.opts)
+	} else {
+		userView := buildGroupJoinNoticeUserView(lang, group.Policy, c.botUsername(ctx))
+		userView.opts.MessageThreadID = group.RegistrationThreadID
+		userView.opts.EphemeralUserID = telegramUserID
+		userView.opts.EphemeralStrict = true
+		c.sendMsg(ctx, group.ChatID, userView.text, &userView.opts)
 	}
+
+	adminIDs := c.humanGroupAdminIDs(ctx, group.ChatID, telegramUserID)
+	if len(adminIDs) == 0 {
+		return
+	}
+	adminView := buildGroupJoinNoticeAdminView(lang, group.Policy, telegramUserID, memberLabel)
+	for _, adminID := range adminIDs {
+		opts := adminView.opts
+		opts.MessageThreadID = group.RegistrationThreadID
+		opts.EphemeralUserID = adminID
+		opts.EphemeralStrict = true
+		c.sendMsg(ctx, group.ChatID, adminView.text, &opts)
+	}
+}
+
+func (c *Bot) invalidateGroupAdminsCache(chatID int64) {
+	if c == nil || chatID == 0 {
+		return
+	}
+	c.groupAdminsMu.Lock()
+	delete(c.groupAdmins, chatID)
+	c.groupAdminsMu.Unlock()
+}
+
+func filterExcludedUserID(ids []int64, excludeUserID int64) []int64 {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id != excludeUserID {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (c *Bot) humanGroupAdminIDs(ctx context.Context, chatID, excludeUserID int64) []int64 {
+	if c == nil || c.tg == nil {
+		return nil
+	}
+	now := c.clock()
+	c.groupAdminsMu.RLock()
+	if entry, ok := c.groupAdmins[chatID]; ok && now.Sub(entry.at) < groupAdminsCacheTTL {
+		cached := entry.ids
+		c.groupAdminsMu.RUnlock()
+		return filterExcludedUserID(cached, excludeUserID)
+	}
+	c.groupAdminsMu.RUnlock()
+
+	if c.tgLimiter != nil {
+		if waitErr := c.tgLimiter.Wait(ctx, chatID); waitErr != nil {
+			c.log().Warn("GetChatAdministrators rate limit wait failed for join notices", "chat_id", chatID, "error", waitErr)
+			return nil
+		}
+	}
+	admins, err := c.tg.GetChatAdministrators(ctx, &telego.GetChatAdministratorsParams{
+		ChatID: telegoutil.ID(chatID),
+	})
+	if err != nil {
+		c.log().Warn("GetChatAdministrators failed for join notices", "chat_id", chatID, "error", err)
+		return nil
+	}
+	ids := make([]int64, 0, len(admins))
+	for _, member := range admins {
+		if member == nil {
+			continue
+		}
+		user := member.MemberUser()
+		if user.IsBot || user.ID == 0 {
+			continue
+		}
+		ids = append(ids, user.ID)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+
+	c.groupAdminsMu.Lock()
+	if c.groupAdmins == nil {
+		c.groupAdmins = make(map[int64]cachedGroupAdmins)
+	}
+	if len(c.groupAdmins) >= maxGroupAdminsCacheEntries {
+		clear(c.groupAdmins)
+	}
+	c.groupAdmins[chatID] = cachedGroupAdmins{ids: ids, at: now}
+	c.groupAdminsMu.Unlock()
+	return filterExcludedUserID(ids, excludeUserID)
 }
 
 func (c *Bot) removeObservedGroupMember(ctx context.Context, chatID, telegramUserID int64) {
@@ -480,4 +636,44 @@ func IsAdmin(member telego.ChatMember) bool {
 		return true
 	}
 	return false
+}
+
+func (c *Bot) onGroupMigrated(ctx *tghandler.Context, msg telego.Message) error {
+	var oldChatID, newChatID int64
+	switch {
+	case msg.MigrateToChatID != 0:
+		oldChatID = msg.Chat.ID
+		newChatID = msg.MigrateToChatID
+	case msg.MigrateFromChatID != 0:
+		oldChatID = msg.MigrateFromChatID
+		newChatID = msg.Chat.ID
+	}
+	if oldChatID == 0 || newChatID == 0 || oldChatID == newChatID {
+		return nil
+	}
+	c.invalidateGroupAdminsCache(oldChatID)
+	c.invalidateGroupAdminsCache(newChatID)
+	migrator, ok := c.store.(interface {
+		MigrateManagedGroup(ctx context.Context, oldChatID, newChatID int64) (core.ManagedGroup, bool, error)
+	})
+	if !ok {
+		return nil
+	}
+	migrated, found, err := migrator.MigrateManagedGroup(ctx, oldChatID, newChatID)
+	if err != nil {
+		c.log().Warn("migrate managed group failed", "old_chat_id", oldChatID, "new_chat_id", newChatID, "error", err)
+		return nil
+	}
+	if !found {
+		return nil
+	}
+	c.msgDebounceMu.Lock()
+	for k := range c.msgDebounce {
+		if k.chatID == oldChatID {
+			delete(c.msgDebounce, k)
+		}
+	}
+	c.msgDebounceMu.Unlock()
+	c.log().Info("migrated managed group to supergroup", "old_chat_id", oldChatID, "new_chat_id", newChatID, "creator_id", migrated.CreatorID, "group_name", migrated.GroupName)
+	return nil
 }

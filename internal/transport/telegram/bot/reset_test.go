@@ -14,36 +14,28 @@ func TestBuildResetPromptView(t *testing.T) {
 	view := buildResetPromptView("en", core.ScopeState{
 		HasIdentity: true,
 		HasCreator:  true,
-	}, resetOriginViewer)
+	})
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildResetPromptView() = %+v, want populated view", view)
 	}
-	found := false
 	for _, row := range view.opts.Markup.InlineKeyboard {
 		for _, button := range row {
-			if button.CallbackData == resetExportCallback(resetOriginViewer) {
-				found = true
+			if button.CallbackData == resetExportCallback() {
+				t.Fatal("buildResetPromptView() should not include export callback (moved to /info)")
 			}
 		}
-	}
-	if !found {
-		t.Fatal("buildResetPromptView() missing export callback")
 	}
 }
 
 func TestBuildResetPromptViewEmpty(t *testing.T) {
 	t.Parallel()
 
-	view := buildResetPromptView("en", core.ScopeState{}, resetOriginViewer)
+	view := buildResetPromptView("en", core.ScopeState{})
 	if view.text == "" {
 		t.Fatalf("buildResetPromptView() = %+v, want empty-state view", view)
 	}
-	for _, row := range view.opts.Markup.InlineKeyboard {
-		for _, button := range row {
-			if button.CallbackData == resetExportCallback(resetOriginViewer) {
-				t.Fatal("buildResetPromptView() should not include export callback for empty state")
-			}
-		}
+	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 1 || view.opts.Markup.InlineKeyboard[0][0].CallbackData != resetMenuCallback() {
+		t.Fatalf("buildResetPromptView(empty) markup = %+v, want back-to-menu button", view.opts.Markup)
 	}
 }
 
@@ -54,18 +46,24 @@ func TestBuildResetConfirmReplyViewWithCreatorAction(t *testing.T) {
 		HasCreator: true,
 		Creator:    core.Creator{TwitchLogin: "streamer_one", TwitchDisplayName: "Streamer One"},
 	}
-	view := resetConfirmViewText("en", scopes, resetScopeCreator, core.CreatorResetKickTrackedMembers, nil, []string{"VIP Lounge"})
+	view := resetConfirmViewText("en", scopes, resetScopeCreator, nil, []string{"VIP Lounge"})
 	if view.text == "" {
 		t.Fatal("resetConfirmViewText() = empty, want confirm text")
 	}
-	reply := buildResetConfirmReplyView("en", view, resetOriginCreator, resetScopeCreator, core.CreatorResetKickTrackedMembers, true)
-	if reply.opts.Markup == nil || len(reply.opts.Markup.InlineKeyboard) != 2 {
-		t.Fatalf("buildResetConfirmReplyView() markup = %+v, want confirm row and back row", reply.opts.Markup)
+	reply := buildResetConfirmReplyView("en", view, resetScopeCreator, true, 9)
+	if reply.opts.Markup == nil || len(reply.opts.Markup.InlineKeyboard) != 3 {
+		t.Fatalf("buildResetConfirmReplyView() markup = %+v, want keep row, kick row, and back row", reply.opts.Markup)
 	}
-	if got, want := reply.opts.Markup.InlineKeyboard[0][0].CallbackData, resetExecuteWithActionCallback(resetOriginCreator, resetScopeCreator, core.CreatorResetKickTrackedMembers); got != want {
-		t.Errorf("buildResetConfirmReplyView() confirm callback = %q, want %q", got, want)
+	if !strings.Contains(reply.text, "<b>9</b>") {
+		t.Errorf("buildResetConfirmReplyView() text = %q, want tracked member count", reply.text)
 	}
-	if got, want := reply.opts.Markup.InlineKeyboard[1][0].CallbackData, resetPickCallback(resetOriginCreator, resetScopeCreator); got != want {
+	if got, want := reply.opts.Markup.InlineKeyboard[0][0].CallbackData, resetExecuteWithActionCallback(resetScopeCreator, core.CreatorResetKeepMembers); got != want {
+		t.Errorf("buildResetConfirmReplyView() keep callback = %q, want %q", got, want)
+	}
+	if got, want := reply.opts.Markup.InlineKeyboard[1][0].CallbackData, resetExecuteWithActionCallback(resetScopeCreator, core.CreatorResetKickTrackedMembers); got != want {
+		t.Errorf("buildResetConfirmReplyView() kick callback = %q, want %q", got, want)
+	}
+	if got, want := reply.opts.Markup.InlineKeyboard[2][0].CallbackData, resetBackCallback(); got != want {
 		t.Errorf("buildResetConfirmReplyView() back callback = %q, want %q", got, want)
 	}
 }
@@ -73,9 +71,23 @@ func TestBuildResetConfirmReplyViewWithCreatorAction(t *testing.T) {
 func TestBuildResetExecutionView(t *testing.T) {
 	t.Parallel()
 
-	view := buildResetExecutionView("en", usecase.ResetResult{Scope: usecase.ResetScopeViewer, ViewerLogin: "viewer", GroupCount: 2})
-	if view.text == "" {
-		t.Fatalf("buildResetExecutionView() = %+v, want text", view)
+	view := buildResetExecutionView("en", usecase.ResetResult{
+		Scope:       usecase.ResetScopeViewer,
+		ViewerLogin: "viewer",
+		GroupCount:  2,
+		Receipt:     core.PrivacyReceipt{ID: "rcpt-1"},
+	})
+	if view.text == "" || !strings.Contains(view.text, "Receipt ID: <code>rcpt-1</code>") {
+		t.Fatalf("buildResetExecutionView(en) = %+v, want localized receipt ID", view)
+	}
+
+	viewIT := buildResetExecutionView("it", usecase.ResetResult{
+		Scope:       usecase.ResetScopeViewer,
+		ViewerLogin: "viewer",
+		Receipt:     core.PrivacyReceipt{ID: "rcpt-1"},
+	})
+	if !strings.Contains(viewIT.text, "ID ricevuta: <code>rcpt-1</code>") {
+		t.Fatalf("buildResetExecutionView(it) = %q, want Italian receipt ID label", viewIT.text)
 	}
 }
 
@@ -177,7 +189,7 @@ func TestResetConfirmViewTextGuards(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			view := resetConfirmViewText("en", tc.scopes, tc.scope, core.CreatorResetKeepMembers, []string{"Viewer Group"}, []string{"Creator Group"})
+			view := resetConfirmViewText("en", tc.scopes, tc.scope, []string{"Viewer Group"}, []string{"Creator Group"})
 			if tc.empty != (view.text == "") {
 				t.Fatalf("resetConfirmViewText(%s) text = %q, want empty=%t", tc.name, view.text, tc.empty)
 			}
@@ -194,13 +206,12 @@ func TestResetConfirmViewTextListsGroupsAndSummary(t *testing.T) {
 		HasCreator:  true,
 		Creator:     core.Creator{TwitchLogin: "streamer_one", TwitchDisplayName: "Streamer One"},
 	}
-	view := resetConfirmViewText("en", scopes, resetScopeBoth, core.CreatorResetKickTrackedMembers, []string{"Viewer Group"}, []string{"Creator Group"})
+	view := resetConfirmViewText("en", scopes, resetScopeBoth, []string{"Viewer Group"}, []string{"Creator Group"})
 	for _, want := range []string{
 		"twitch.tv/viewer_name",
 		"twitch.tv/streamer_one",
 		"Viewer Group",
 		"Creator Group",
-		resetCreatorActionSummaryText("en", core.CreatorResetKickTrackedMembers, 1),
 	} {
 		if !strings.Contains(view.text, want) {
 			t.Errorf("resetConfirmViewText(both) text = %q, want substring %q", view.text, want)
@@ -215,18 +226,18 @@ func TestBuildResetConfirmReplyViewWithoutCreatorAction(t *testing.T) {
 	t.Parallel()
 
 	view := resetConfirmView{text: "confirm?"}
-	reply := buildResetConfirmReplyView("en", view, resetOriginViewer, resetScopeViewer, core.CreatorResetKeepMembers, false)
+	reply := buildResetConfirmReplyView("en", view, resetScopeViewer, false, 0)
 	if reply.opts.Markup == nil || len(reply.opts.Markup.InlineKeyboard) != 2 {
 		t.Fatalf("buildResetConfirmReplyView() markup = %+v, want confirm row and back row", reply.opts.Markup)
 	}
 	confirm := reply.opts.Markup.InlineKeyboard[0][0]
-	if got, want := confirm.CallbackData, resetExecuteCallback(resetOriginViewer, resetScopeViewer); got != want {
+	if got, want := confirm.CallbackData, resetExecuteCallback(resetScopeViewer); got != want {
 		t.Errorf("buildResetConfirmReplyView() confirm callback = %q, want %q", got, want)
 	}
 	if confirm.Style != "danger" {
 		t.Errorf("buildResetConfirmReplyView() confirm style = %q, want danger", confirm.Style)
 	}
-	if got, want := reply.opts.Markup.InlineKeyboard[1][0].CallbackData, resetBackCallback(resetOriginViewer); got != want {
+	if got, want := reply.opts.Markup.InlineKeyboard[1][0].CallbackData, resetBackCallback(); got != want {
 		t.Errorf("buildResetConfirmReplyView() back callback = %q, want %q", got, want)
 	}
 }
@@ -234,11 +245,11 @@ func TestBuildResetConfirmReplyViewWithoutCreatorAction(t *testing.T) {
 func TestBuildResetEmptyViewNavigation(t *testing.T) {
 	t.Parallel()
 
-	view := buildResetEmptyView("en", resetPromptNavigation("en", resetOriginViewer))
+	view := buildResetEmptyView("en", resetMenuNavigation("en"))
 	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 1 {
 		t.Fatalf("buildResetEmptyView() markup = %+v, want single navigation row", view.opts.Markup)
 	}
-	if got, want := view.opts.Markup.InlineKeyboard[0][0].CallbackData, resetPromptBackCallback(resetOriginViewer); got != want {
+	if got, want := view.opts.Markup.InlineKeyboard[0][0].CallbackData, resetMenuCallback(); got != want {
 		t.Errorf("buildResetEmptyView() back callback = %q, want %q", got, want)
 	}
 

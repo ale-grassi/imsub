@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"imsub/internal/transport/telegram/mtproto"
 )
 
 const untrackedMemberTag = "Untracked"
@@ -24,6 +23,8 @@ type memberTagSyncStore interface {
 	UpsertManagedMemberTag(ctx context.Context, item ManagedMemberTag) error
 	RemoveManagedMemberTag(ctx context.Context, chatID, telegramUserID int64) error
 	RemoveManagedMemberTagsForGroup(ctx context.Context, chatID int64) error
+	RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
+	RemoveUntrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 	UpdateManagedGroupMemberTagSyncEnabled(ctx context.Context, chatID int64, enabled bool) error
 }
 
@@ -32,7 +33,7 @@ type memberTagSetter interface {
 }
 
 type memberTagMemberSnapshot interface {
-	DumpMembersByChatID(ctx context.Context, chatID int64) ([]mtproto.Member, error)
+	DumpMembersByChatID(ctx context.Context, chatID int64) ([]TelegramMember, error)
 	SelfUserID() int64
 }
 
@@ -53,6 +54,7 @@ type MemberTagSyncCounts struct {
 	Cleared                  int
 	Noop                     int
 	Errors                   int
+	Departed                 int
 	TrackedStored            int
 	UntrackedStored          int
 	DesiredTracked           int
@@ -74,9 +76,7 @@ func NewMemberTagSyncService(store memberTagSyncStore, setter memberTagSetter, b
 		bootstrap: bootstrap,
 		snapshot:  snapshot,
 		logger:    logger,
-		now: func() time.Time {
-			return time.Now().UTC()
-		},
+		now:       clock.Now,
 	}
 }
 
@@ -93,9 +93,8 @@ func (s *MemberTagSyncService) ApplyTrackedMemberTag(ctx context.Context, group 
 		return nil
 	}
 	if err := s.setOwnedTag(ctx, group.ChatID, telegramUserID, trackedMemberTag(identity)); err != nil {
-		if isMemberTagPermissionFailure(err) {
-			return s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
-		}
+		// A refusal for one member (typically the chat owner) says nothing
+		// about the rest of the group, so it must not disable sync.
 		return err
 	}
 	return nil
@@ -107,9 +106,8 @@ func (s *MemberTagSyncService) ApplyUntrackedMemberTag(ctx context.Context, grou
 		return nil
 	}
 	if err := s.setOwnedTag(ctx, group.ChatID, telegramUserID, untrackedMemberTag); err != nil {
-		if isMemberTagPermissionFailure(err) {
-			return s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
-		}
+		// A refusal for one member (typically the chat owner) says nothing
+		// about the rest of the group, so it must not disable sync.
 		return err
 	}
 	return nil
@@ -130,6 +128,19 @@ func (s *MemberTagSyncService) ClearManagedTag(ctx context.Context, chatID, tele
 			return fmt.Errorf("remove stale managed member tag: %w", err)
 		}
 		return nil
+	}
+	if err := s.store.RemoveManagedMemberTag(ctx, chatID, telegramUserID); err != nil {
+		return fmt.Errorf("remove managed member tag: %w", err)
+	}
+	return nil
+}
+
+func (s *MemberTagSyncService) forgetDepartedMember(ctx context.Context, chatID, telegramUserID int64) error {
+	if err := s.store.RemoveTrackedGroupMember(ctx, chatID, telegramUserID); err != nil {
+		return fmt.Errorf("remove tracked group member: %w", err)
+	}
+	if err := s.store.RemoveUntrackedGroupMember(ctx, chatID, telegramUserID); err != nil {
+		return fmt.Errorf("remove untracked group member: %w", err)
 	}
 	if err := s.store.RemoveManagedMemberTag(ctx, chatID, telegramUserID); err != nil {
 		return fmt.Errorf("remove managed member tag: %w", err)
@@ -241,6 +252,7 @@ func (s *MemberTagSyncService) SyncEnabledGroups(ctx context.Context) (MemberTag
 		total.Cleared += counts.Cleared
 		total.Noop += counts.Noop
 		total.Errors += counts.Errors
+		total.Departed += counts.Departed
 		total.TrackedStored += counts.TrackedStored
 		total.UntrackedStored += counts.UntrackedStored
 		total.DesiredTracked += counts.DesiredTracked
@@ -295,7 +307,9 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 		if !ok {
 			continue
 		}
-		desired[telegramUserID] = trackedMemberTag(identity)
+		// Compare in the stored (sanitized) form; otherwise names longer than
+		// Telegram's 16-rune limit never match and are re-set on every run.
+		desired[telegramUserID] = sanitizeMemberTag(trackedMemberTag(identity))
 		counts.DesiredTracked++
 	}
 	for _, telegramUserID := range untrackedIDs {
@@ -322,27 +336,50 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 	}
 	counts.ExistingTags = len(existing)
 
+	permissionFailures := 0
+	var firstPermissionErr error
 	for telegramUserID, tag := range desired {
 		if existing[telegramUserID] == tag {
 			counts.Noop++
 			continue
 		}
 		if err := s.setOwnedTag(ctx, group.ChatID, telegramUserID, tag); err != nil {
+			if isMemberTagUserGone(err) {
+				// The stored membership is stale: the user left while no leave
+				// update reached us. Forget them so later runs stop retrying.
+				if forgetErr := s.forgetDepartedMember(ctx, group.ChatID, telegramUserID); forgetErr != nil {
+					counts.Errors++
+					s.logger.Warn("forget departed group member failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", forgetErr)
+					continue
+				}
+				counts.Departed++
+				continue
+			}
 			counts.Errors++
 			if isMemberTagPermissionFailure(err) {
-				s.logger.Warn("set managed member tag permission failure",
+				permissionFailures++
+				if firstPermissionErr == nil {
+					firstPermissionErr = err
+				}
+				s.logger.Warn("set managed member tag permission failure; skipping member",
 					"chat_id", group.ChatID,
 					"creator_id", group.CreatorID,
 					"telegram_user_id", telegramUserID,
 					"tag", tag,
 					"reason", memberTagPermissionFailureReason(err),
 					"error", err)
-				return counts, s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
+				continue
 			}
 			s.logger.Warn("set managed member tag failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "tag", tag, "error", err)
 			continue
 		}
 		counts.Set++
+	}
+	// Telegram refuses tags on the chat owner with CHAT_CREATOR_REQUIRED, so a
+	// single refusal is expected. Only treat it as a group-wide permission loss
+	// when nothing in this run could be tagged at all.
+	if permissionFailures > 0 && counts.Set == 0 && counts.Noop == 0 {
+		return counts, s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(firstPermissionErr), firstPermissionErr)
 	}
 	for telegramUserID := range existing {
 		if _, ok := desired[telegramUserID]; ok {
@@ -362,13 +399,13 @@ func (s *MemberTagSyncService) syncKnownMembers(ctx context.Context, group Manag
 		if err := s.ClearManagedTag(ctx, group.ChatID, telegramUserID); err != nil {
 			counts.Errors++
 			if isMemberTagPermissionFailure(err) {
-				s.logger.Warn("clear stale managed member tag permission failure",
+				s.logger.Warn("clear stale managed member tag permission failure; skipping member",
 					"chat_id", group.ChatID,
 					"creator_id", group.CreatorID,
 					"telegram_user_id", telegramUserID,
 					"reason", memberTagPermissionFailureReason(err),
 					"error", err)
-				return counts, s.disableMemberTagSync(ctx, group, memberTagPermissionFailureReason(err), err)
+				continue
 			}
 			s.logger.Warn("clear stale managed member tag failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
 			continue
@@ -398,7 +435,8 @@ func (s *MemberTagSyncService) logSyncKnownMembersSummary(group ManagedGroup, ha
 		"set", counts.Set,
 		"cleared", counts.Cleared,
 		"noop", counts.Noop,
-		"errors", counts.Errors)
+		"errors", counts.Errors,
+		"departed", counts.Departed)
 }
 
 func (s *MemberTagSyncService) disableMemberTagSync(ctx context.Context, group ManagedGroup, reason string, cause error) error {
@@ -430,9 +468,9 @@ func (s *MemberTagSyncService) snapshotRegularMembers(ctx context.Context, chatI
 			continue
 		}
 		switch member.Role {
-		case mtproto.MemberRoleMember, mtproto.MemberRoleRestricted:
+		case MemberRoleMember, MemberRoleRestricted:
 			members[member.TelegramUserID] = struct{}{}
-		case mtproto.MemberRoleAdmin, mtproto.MemberRoleCreator:
+		case MemberRoleAdmin, MemberRoleCreator:
 			continue
 		}
 	}

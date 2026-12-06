@@ -56,7 +56,7 @@ func TestHTTPAPITwitchCallbackViewerConsumesState(t *testing.T) {
 
 	store := newIntegrationStore(t)
 	ctx := t.Context()
-	state := "state-viewer-1"
+	state := "state-viewer-1000000000000000000"
 	payload := core.OAuthStatePayload{
 		Mode:           core.OAuthModeViewer,
 		TelegramUserID: 42,

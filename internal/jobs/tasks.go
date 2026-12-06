@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"sync"
 	"time"
@@ -54,8 +55,12 @@ type memberCleanupNotifier interface {
 type subscriptionGraceStore interface {
 	ListDueSubscriptionEndGrace(ctx context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error)
 	ClaimSubscriptionEndGrace(ctx context.Context, jobID string, ttl time.Duration) (bool, error)
+	UpsertSubscriptionEndGrace(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error)
 	DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error
+	DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error
+	DeleteSubscriptionEndGraceByID(ctx context.Context, jobID string) error
 	IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+	Creator(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
 	RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 }
@@ -233,7 +238,7 @@ func NewGracePolicyTask(store gracePolicyStore, kicker groupKicker, god *core.Go
 		kicker:     kicker,
 		god:        god,
 		logger:     logger,
-		now:        func() time.Time { return time.Now().UTC() },
+		now:        clock.Now,
 		graceAfter: 7 * 24 * time.Hour,
 		counts:     newRunCounts(),
 	}
@@ -252,7 +257,7 @@ func NewKickPolicyTask(store gracePolicyStore, kicker groupKicker, god *core.God
 		kicker: kicker,
 		god:    god,
 		logger: logger,
-		now:    func() time.Time { return time.Now().UTC() },
+		now:    clock.Now,
 		counts: newRunCounts(),
 	}
 }
@@ -294,9 +299,9 @@ func NewSubscriptionGraceTask(store subscriptionGraceStore, kicker groupKicker, 
 		notifier: notifier,
 		god:      god,
 		logger:   logger,
-		lockTTL:  10 * time.Minute,
+		lockTTL:  4 * time.Minute,
 		maxJobs:  100,
-		now:      func() time.Time { return time.Now().UTC() },
+		now:      clock.Now,
 		counts:   newRunCounts(),
 	}
 }
@@ -306,7 +311,7 @@ func NewProductMetricsSnapshotTask(store productMetricsSnapshotStore, sink produ
 	return productMetricsSnapshotTask{
 		store:         store,
 		sink:          sink,
-		now:           func() time.Time { return time.Now().UTC() },
+		now:           clock.Now,
 		window:        24 * time.Hour,
 		pruneInterval: productMetricsPruneInterval,
 		pruneState:    &pruneThrottle{},
@@ -334,6 +339,7 @@ func (t memberTagSyncTask) Run(ctx context.Context) error {
 	t.counts.add("cleared", counts.Cleared)
 	t.counts.add("noop", counts.Noop)
 	t.counts.add("errors", counts.Errors)
+	t.counts.add("departed", counts.Departed)
 	t.counts.add("tracked_stored", counts.TrackedStored)
 	t.counts.add("untracked_stored", counts.UntrackedStored)
 	t.counts.add("desired_tracked", counts.DesiredTracked)
@@ -792,6 +798,23 @@ func (t subscriptionGraceTask) Run(ctx context.Context) error {
 
 func (t subscriptionGraceTask) Report() map[string]int { return t.counts.snapshot() }
 
+const (
+	subscriptionGraceMaxAttempts = 5
+	subscriptionGraceBaseBackoff = 5 * time.Minute
+	subscriptionGraceMaxBackoff  = 2 * time.Hour
+)
+
+func subscriptionGraceRetryBackoff(attempts int) time.Duration {
+	delay := subscriptionGraceBaseBackoff
+	for i := 1; i < attempts; i++ {
+		delay *= 3
+		if delay >= subscriptionGraceMaxBackoff {
+			return subscriptionGraceMaxBackoff
+		}
+	}
+	return delay
+}
+
 func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingSubscriptionEndGrace) error {
 	subscriber, err := t.store.IsCreatorSubscriber(ctx, job.CreatorID, job.TwitchUserID)
 	if err != nil {
@@ -810,26 +833,65 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		return nil
 	}
 
+	creator, _, err := t.store.Creator(ctx, job.CreatorID)
+	if err != nil {
+		return fmt.Errorf("load creator: %w", err)
+	}
 	groups, err := t.store.ListManagedGroupsByCreator(ctx, job.CreatorID)
 	if err != nil {
 		return fmt.Errorf("list managed groups by creator: %w", err)
 	}
+	completed := make(map[int64]struct{}, len(job.CompletedChatIDs))
+	for _, cid := range job.CompletedChatIDs {
+		completed[cid] = struct{}{}
+	}
+	// Recompute each group's effective grace fresh so mid-window config changes
+	// are honored. Legacy pre-bucket jobs (job.Grace == "") match all groups.
+	matched := 0
+	var kickErrs []error
 	for _, group := range groups {
+		if job.Grace != "" && group.EffectiveSubscriptionEndGrace(creator) != job.Grace {
+			continue
+		}
+		matched++
+		if _, done := completed[group.ChatID]; done {
+			continue
+		}
 		if err := t.kicker.KickFromGroup(ctx, group.ChatID, job.TelegramUserID, core.KickReasonSubscriptionGrace); err != nil {
 			t.logger.Warn("subscription grace kick failed", "creator_id", job.CreatorID, "chat_id", group.ChatID, "telegram_user_id", job.TelegramUserID, "error", err)
+			kickErrs = append(kickErrs, fmt.Errorf("kick chat %d: %w", group.ChatID, err))
 			continue
 		}
 		t.counts.inc("kicked")
 		if err := t.store.RemoveTrackedGroupMember(ctx, group.ChatID, job.TelegramUserID); err != nil {
 			t.logger.Warn("subscription grace tracked membership cleanup failed", "creator_id", job.CreatorID, "chat_id", group.ChatID, "telegram_user_id", job.TelegramUserID, "error", err)
+			kickErrs = append(kickErrs, fmt.Errorf("remove tracked chat %d: %w", group.ChatID, err))
 			continue
 		}
+		completed[group.ChatID] = struct{}{}
+		job.CompletedChatIDs = append(job.CompletedChatIDs, group.ChatID)
 		t.counts.inc("removed")
 	}
-	if err := t.store.DeleteSubscriptionEndGrace(ctx, job.CreatorID, job.TwitchUserID); err != nil {
+	if len(kickErrs) > 0 {
+		job.Attempts++
+		if job.Attempts >= subscriptionGraceMaxAttempts {
+			t.logger.Warn("subscription grace job exhausted retries; deleting", "job_id", job.ID, "creator_id", job.CreatorID, "telegram_user_id", job.TelegramUserID, "attempts", job.Attempts)
+			t.counts.inc("exhausted")
+			if delErr := t.deleteJob(ctx, job); delErr != nil {
+				kickErrs = append(kickErrs, fmt.Errorf("delete exhausted subscription-end grace job: %w", delErr))
+			}
+			return errors.Join(kickErrs...)
+		}
+		job.DueAt = t.now().Add(subscriptionGraceRetryBackoff(job.Attempts))
+		if _, upsertErr := t.store.UpsertSubscriptionEndGrace(ctx, job); upsertErr != nil {
+			kickErrs = append(kickErrs, fmt.Errorf("reschedule subscription-end grace job: %w", upsertErr))
+		}
+		return errors.Join(kickErrs...)
+	}
+	if err := t.deleteJob(ctx, job); err != nil {
 		return fmt.Errorf("delete subscription-end grace job: %w", err)
 	}
-	if t.notifier != nil && job.TelegramUserID != 0 && len(groups) > 0 {
+	if t.notifier != nil && job.TelegramUserID != 0 && matched > 0 {
 		lang := job.Language
 		if lang == "" {
 			lang = "en"
@@ -841,8 +903,22 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 			BroadcasterLogin: job.CreatorLogin,
 		}); err != nil {
 			t.logger.Warn("subscription grace expired notification failed", "creator_id", job.CreatorID, "telegram_user_id", job.TelegramUserID, "error", err)
+		} else {
+			t.counts.inc("notified")
 		}
-		t.counts.inc("notified")
+	}
+	return nil
+}
+
+func (t subscriptionGraceTask) deleteJob(ctx context.Context, job core.PendingSubscriptionEndGrace) error {
+	if job.ID != "" {
+		if err := t.store.DeleteSubscriptionEndGraceByID(ctx, job.ID); err != nil {
+			return fmt.Errorf("delete subscription-end grace job %s: %w", job.ID, err)
+		}
+		return nil
+	}
+	if err := t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace); err != nil {
+		return fmt.Errorf("delete subscription-end grace bucket: %w", err)
 	}
 	return nil
 }

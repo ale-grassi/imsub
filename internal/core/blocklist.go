@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"slices"
 	"time"
@@ -50,6 +51,7 @@ type CreatorBlocklistService struct {
 	twitch   TwitchAPI
 	revoker  blocklistGroupRevoker
 	log      *slog.Logger
+	notifier creatorReconnectNotifier
 	observer events.EventSink
 }
 
@@ -64,6 +66,11 @@ func NewCreatorBlocklistService(store blocklistStore, twitch TwitchAPI, revoker 
 		revoker: revoker,
 		log:     logger,
 	}
+}
+
+// SetNotifier wires a reconnect-required notifier into blocklist flows.
+func (s *CreatorBlocklistService) SetNotifier(notifier creatorReconnectNotifier) {
+	s.notifier = notifier
 }
 
 // SetObserver wires metrics/observability hooks into blocklist flows.
@@ -175,7 +182,7 @@ func (s *CreatorBlocklistService) SyncCreatorBlocklist(ctx context.Context, crea
 		s.emitBlocklistSync(ctx, creator.ID, "failed", total)
 		return total, err
 	}
-	if err := s.store.UpdateCreatorLastBanSync(ctx, creator.ID, time.Now().UTC()); err != nil {
+	if err := s.store.UpdateCreatorLastBanSync(ctx, creator.ID, clock.Now()); err != nil {
 		s.emitBlocklistSync(ctx, creator.ID, "failed", total)
 		return total, fmt.Errorf("update creator last ban sync: %w", err)
 	}
@@ -198,6 +205,7 @@ func (s *CreatorBlocklistService) HandleBanEvent(ctx context.Context, creatorID,
 	if err := s.store.AddCreatorBlockedUser(ctx, creatorID, twitchUserID); err != nil {
 		return fmt.Errorf("add creator blocked user: %w", err)
 	}
+	s.clearPendingGrace(ctx, creatorID, twitchUserID)
 	groups, err := s.store.ListManagedGroupsByCreator(ctx, creator.ID)
 	if err != nil {
 		return fmt.Errorf("list managed groups by creator: %w", err)
@@ -269,6 +277,7 @@ func (s *CreatorBlocklistService) enforceBlockedBatch(ctx context.Context, creat
 	}
 
 	for _, twitchUserID := range twitchUserIDs {
+		s.clearPendingGrace(ctx, creatorID, twitchUserID)
 		telegramUserID, ok := resolved[twitchUserID]
 		if !ok {
 			continue
@@ -317,6 +326,18 @@ func (s *CreatorBlocklistService) enforceBlockedUser(ctx context.Context, creato
 	return nil
 }
 
+func (s *CreatorBlocklistService) clearPendingGrace(ctx context.Context, creatorID, twitchUserID string) {
+	deleter, ok := s.store.(interface {
+		DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error
+	})
+	if !ok {
+		return
+	}
+	if err := deleter.DeleteSubscriptionEndGrace(ctx, creatorID, twitchUserID); err != nil {
+		s.log.Warn("delete pending subscription-end grace for blocked user failed", "creator_id", creatorID, "twitch_user_id", twitchUserID, "error", err)
+	}
+}
+
 func (s *CreatorBlocklistService) refreshCreatorAccessToken(ctx context.Context, creator Creator) (Creator, error) {
 	return refreshCreatorAccessToken(ctx, creator, s.twitch, s.store, func(result string) {
 		s.emitTokenRefresh(ctx, creator.ID, result)
@@ -324,9 +345,64 @@ func (s *CreatorBlocklistService) refreshCreatorAccessToken(ctx context.Context,
 }
 
 func (s *CreatorBlocklistService) markCreatorReconnectRequired(ctx context.Context, creator Creator, errorCode string) {
-	if _, err := s.store.MarkCreatorAuthReconnectRequired(ctx, creator.ID, errorCode, time.Now().UTC()); err != nil {
+	at := clock.Now()
+	transitioned, err := s.store.MarkCreatorAuthReconnectRequired(ctx, creator.ID, errorCode, at)
+	if err != nil {
 		s.log.Warn("mark creator auth reconnect required failed", "creator_id", creator.ID, "error", err)
+		return
 	}
+	if !transitioned {
+		return
+	}
+	s.emitAuthTransition(ctx, creator.ID, string(CreatorAuthHealthy), string(CreatorAuthReconnectRequired), errorCode)
+	if gaugeStore, ok := s.store.(interface {
+		CreatorAuthReconnectRequiredCount(context.Context) (int, error)
+	}); ok && s.observer != nil {
+		if count, countErr := gaugeStore.CreatorAuthReconnectRequiredCount(ctx); countErr == nil {
+			s.observer.Emit(ctx, events.Event{
+				Name:  events.NameCreatorsReconnectRequired,
+				Count: count,
+			})
+		}
+	}
+	if s.notifier == nil {
+		return
+	}
+	if err := s.notifier.NotifyCreatorReconnectRequired(ctx, creator); err != nil {
+		s.log.Warn("notify creator reconnect required failed", "creator_id", creator.ID, "owner_telegram_id", creator.OwnerTelegramID, "error", err)
+		s.emitReconnectNotification(ctx, creator.ID, "failed")
+		return
+	}
+	if err := s.store.UpdateCreatorLastReconnectNotice(ctx, creator.ID, at); err != nil {
+		s.log.Warn("update creator last reconnect notice failed", "creator_id", creator.ID, "error", err)
+	}
+	s.emitReconnectNotification(ctx, creator.ID, "ok")
+}
+
+func (s *CreatorBlocklistService) emitAuthTransition(ctx context.Context, creatorID, from, to, reason string) {
+	if s == nil || s.observer == nil {
+		return
+	}
+	s.observer.Emit(ctx, events.Event{
+		Name: events.NameCreatorAuthTransition,
+		Fields: map[string]string{
+			"creator_id": creatorID,
+			"from":       from,
+			"to":         to,
+			"reason":     reason,
+		},
+	})
+}
+
+func (s *CreatorBlocklistService) emitReconnectNotification(ctx context.Context, creatorID, result string) {
+	if s == nil || s.observer == nil {
+		return
+	}
+	s.observer.Emit(ctx, events.Event{
+		Name:    events.NameCreatorReconnectNotice,
+		Outcome: result,
+		Fields:  map[string]string{"creator_id": creatorID},
+	})
 }
 
 func (s *CreatorBlocklistService) emitTokenRefresh(ctx context.Context, creatorID, result string) {

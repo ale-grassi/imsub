@@ -137,7 +137,7 @@ func runMemberTagsRefresh(opts memberTagsRefreshOptions, stdout io.Writer) error
 	if err != nil {
 		return fmt.Errorf("refresh member tags for chat %d: %w", opts.ChatID, err)
 	}
-	summary := fmt.Sprintf("chat_id=%d full_refresh=true enabled=%t groups=%d set=%d cleared=%d noop=%d errors=%d tracked_stored=%d untracked_stored=%d desired_tracked=%d desired_untracked=%d existing_tags=%d snapshot_members=%d snapshot_missing_tracked=%d snapshot_missing_untracked=%d\n", opts.ChatID, opts.Enable, counts.Groups, counts.Set, counts.Cleared, counts.Noop, counts.Errors, counts.TrackedStored, counts.UntrackedStored, counts.DesiredTracked, counts.DesiredUntracked, counts.ExistingTags, counts.SnapshotMembers, counts.SnapshotMissingTracked, counts.SnapshotMissingUntracked)
+	summary := fmt.Sprintf("chat_id=%d full_refresh=true enabled=%t groups=%d set=%d cleared=%d noop=%d errors=%d departed=%d tracked_stored=%d untracked_stored=%d desired_tracked=%d desired_untracked=%d existing_tags=%d snapshot_members=%d snapshot_missing_tracked=%d snapshot_missing_untracked=%d\n", opts.ChatID, opts.Enable, counts.Groups, counts.Set, counts.Cleared, counts.Noop, counts.Errors, counts.Departed, counts.TrackedStored, counts.UntrackedStored, counts.DesiredTracked, counts.DesiredUntracked, counts.ExistingTags, counts.SnapshotMembers, counts.SnapshotMissingTracked, counts.SnapshotMissingUntracked)
 	// #nosec G705 -- private CLI writes fixed-format numeric diagnostics to the operator-provided stdout writer.
 	if _, err := io.WriteString(stdout, summary); err != nil {
 		return fmt.Errorf("write member-tags refresh summary: %w", err)

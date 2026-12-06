@@ -29,7 +29,7 @@ func TestBuildCreatorPromptView(t *testing.T) {
 func TestBuildCreatorStatusViewNoGroups(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", core.Creator{TwitchLogin: "creator"}, core.Status{}, nil)
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{TwitchLogin: "creator"}, core.Status{}, nil)
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorStatusView() = %+v, want non-empty text and markup", view)
 	}
@@ -51,7 +51,7 @@ func TestBuildCreatorStatusViewNoGroups(t *testing.T) {
 func TestBuildCreatorStatusViewWithSingleGroup(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", core.Creator{TwitchLogin: "creator"}, core.Status{HasBannedUserCount: true, BannedUserCount: 2}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{TwitchLogin: "creator"}, core.Status{HasBannedUserCount: true, BannedUserCount: 2}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorStatusView() = %+v, want non-empty text and markup", view)
 	}
@@ -68,7 +68,7 @@ func TestBuildCreatorStatusViewWithSingleGroup(t *testing.T) {
 func TestBuildCreatorStatusViewWithMultipleGroups(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", core.Creator{TwitchLogin: "creator"}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}, {ChatID: 2, GroupName: "Patrons"}})
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{TwitchLogin: "creator"}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}, {ChatID: 2, GroupName: "Patrons"}})
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorStatusView() = %+v, want non-empty text and markup", view)
 	}
@@ -77,7 +77,7 @@ func TestBuildCreatorStatusViewWithMultipleGroups(t *testing.T) {
 func TestBuildCreatorStatusViewWithBlocklistEnabled(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", core.Creator{
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{
 		TwitchLogin:          "creator",
 		BlocklistSyncEnabled: true,
 	}, core.Status{HasBannedUserCount: true, BannedUserCount: 4}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
@@ -108,11 +108,11 @@ func TestBuildCreatorStatusViewWithBlocklistEnabled(t *testing.T) {
 func TestBuildCreatorStatusViewWithGraceEnabled(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", core.Creator{
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{
 		TwitchLogin:          "creator",
 		SubscriptionEndGrace: core.SubscriptionEndGrace48h,
 	}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
-	if !strings.Contains(view.text, "48 hours") {
+	if !strings.Contains(view.text, "Keep 2 days") {
 		t.Fatalf("buildCreatorStatusView() text = %q, want grace period line", view.text)
 	}
 	found := false
@@ -134,11 +134,31 @@ func TestBuildCreatorStatusViewWithGraceEnabled(t *testing.T) {
 	}
 }
 
+func TestBuildCreatorStatusViewWithWebAppButton(t *testing.T) {
+	t.Parallel()
+
+	view := buildCreatorStatusView("en", "", "imsub_bot", "https://example.com/app/creator/", core.Creator{TwitchLogin: "creator"}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
+	found := false
+	for _, row := range view.opts.Markup.InlineKeyboard {
+		for _, button := range row {
+			if button.WebApp != nil && button.WebApp.URL == "https://example.com/app/creator/" {
+				found = true
+				if button.Style != "success" {
+					t.Errorf("webapp button style = %q, want success", button.Style)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("buildCreatorStatusView() markup = %+v, want webapp button", view.opts.Markup.InlineKeyboard)
+	}
+}
+
 func TestBuildCreatorGracePickerView(t *testing.T) {
 	t.Parallel()
 
 	view := buildCreatorGracePickerView("en", core.Creator{TwitchLogin: "creator", SubscriptionEndGrace: core.SubscriptionEndGrace24h})
-	if !strings.Contains(view.text, "24 hours") {
+	if !strings.Contains(view.text, "Keep 1 day") {
 		t.Fatalf("buildCreatorGracePickerView() text = %q, want current grace", view.text)
 	}
 	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 5 {
@@ -165,21 +185,24 @@ func TestBuildCreatorManagedGroupsView(t *testing.T) {
 func TestBuildCreatorGroupSettingsView(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorGroupSettingsView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserveWarn, MemberTagSyncEnabled: true}, creatorMenuCallback(), "notice")
+	view := buildCreatorGroupSettingsView("en", core.Creator{SubscriptionEndGrace: core.SubscriptionEndGrace24h}, core.ManagedGroup{ChatID: 1, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserveWarn, MemberTagSyncEnabled: true}, creatorMenuCallback(), "notice")
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorGroupSettingsView() = %+v, want non-empty text and markup", view)
 	}
-	if !strings.Contains(view.text, "notice") || !strings.Contains(view.text, "Allow, but warn") || !strings.Contains(view.text, "Italiano") || !strings.Contains(view.text, "Enabled") {
-		t.Fatalf("buildCreatorGroupSettingsView() text = %q, want notice and current policy/language/tag state", view.text)
+	if !strings.Contains(view.text, "notice") || !strings.Contains(view.text, "Allow") || !strings.Contains(view.text, "Italiano") || !strings.Contains(view.text, "Enabled") || !strings.Contains(view.text, "Keep 1 day (inherited)") {
+		t.Fatalf("buildCreatorGroupSettingsView() text = %q, want notice and current policy/language/tag/grace state", view.text)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != "5258318620722733379" {
-		t.Fatalf("buildCreatorGroupSettingsView() change policy icon = %q, want %q", got, "5258318620722733379")
+	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != iconPolicyShield {
+		t.Fatalf("buildCreatorGroupSettingsView() change policy icon = %q, want %q", got, iconPolicyShield)
 	}
 	if got := view.opts.Markup.InlineKeyboard[1][0].CallbackData; got != creatorGroupLanguageOpenCallback(1) {
 		t.Fatalf("buildCreatorGroupSettingsView() language callback = %q, want %q", got, creatorGroupLanguageOpenCallback(1))
 	}
-	if got := view.opts.Markup.InlineKeyboard[2][0].CallbackData; got != creatorGroupMemberTagsOpenCallback(1) {
-		t.Fatalf("buildCreatorGroupSettingsView() member tags callback = %q, want %q", got, creatorGroupMemberTagsOpenCallback(1))
+	if got := view.opts.Markup.InlineKeyboard[2][0].CallbackData; got != creatorGroupMemberTagsExecuteCallback(1, "off") {
+		t.Fatalf("buildCreatorGroupSettingsView() member tags callback = %q, want %q", got, creatorGroupMemberTagsExecuteCallback(1, "off"))
+	}
+	if got := view.opts.Markup.InlineKeyboard[3][0].CallbackData; got != creatorGroupGraceOpenCallback(1) {
+		t.Fatalf("buildCreatorGroupSettingsView() grace callback = %q, want %q", got, creatorGroupGraceOpenCallback(1))
 	}
 }
 
@@ -211,10 +234,13 @@ func TestBuildCreatorGroupMemberTagsConfirmViewNoticeShowsRequirementAndHidesAct
 	if !strings.Contains(view.text, "<b>Setup status</b>") {
 		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) text = %q, want setup status requirement section", view.text)
 	}
-	if len(view.opts.Markup.InlineKeyboard) != 1 {
-		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) markup = %+v, want only back navigation", view.opts.Markup.InlineKeyboard)
+	if len(view.opts.Markup.InlineKeyboard) != 2 {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) markup = %+v, want disabled action plus back navigation", view.opts.Markup.InlineKeyboard)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorGroupPickCallback(1) {
+	if view.opts.Markup.InlineKeyboard[0][0].Disabled == nil {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) first button = %+v, want disabled button", view.opts.Markup.InlineKeyboard[0][0])
+	}
+	if got := view.opts.Markup.InlineKeyboard[1][0].CallbackData; got != creatorGroupPickCallback(1) {
 		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) callback = %q, want %q", got, creatorGroupPickCallback(1))
 	}
 }
@@ -248,36 +274,45 @@ func TestBuildCreatorGroupPolicyPickerView(t *testing.T) {
 	if !strings.Contains(view.text, "Allow") {
 		t.Fatalf("buildCreatorGroupPolicyPickerView() text = %q, want current policy line", view.text)
 	}
+	if len(view.opts.Markup.InlineKeyboard) != 4 {
+		t.Fatalf("buildCreatorGroupPolicyPickerView() rows = %d, want 4 (3 policies + Back)", len(view.opts.Markup.InlineKeyboard))
+	}
 	selectedPolicy := view.opts.Markup.InlineKeyboard[0][0]
 	if selectedPolicy.Disabled == nil || selectedPolicy.CallbackData != "" || selectedPolicy.Style != "success" {
 		t.Fatalf("buildCreatorGroupPolicyPickerView() active observe button = %+v, want disabled success button", selectedPolicy)
 	}
-	if got := selectedPolicy.IconCustomEmojiID; got != "5253959125838090076" {
-		t.Fatalf("buildCreatorGroupPolicyPickerView() ignore icon = %q, want %q", got, "5253959125838090076")
+	if got := selectedPolicy.IconCustomEmojiID; got != iconPolicyAllow {
+		t.Fatalf("buildCreatorGroupPolicyPickerView() allow icon = %q, want %q", got, iconPolicyAllow)
 	}
-	if got := view.opts.Markup.InlineKeyboard[1][0].IconCustomEmojiID; got != "5253959125838090076" {
-		t.Fatalf("buildCreatorGroupPolicyPickerView() warn icon = %q, want %q", got, "5253959125838090076")
+	if got := view.opts.Markup.InlineKeyboard[1][0].IconCustomEmojiID; got != iconPolicyGrace {
+		t.Fatalf("buildCreatorGroupPolicyPickerView() grace icon = %q, want %q", got, iconPolicyGrace)
+	}
+	if got := view.opts.Markup.InlineKeyboard[2][0].IconCustomEmojiID; got != iconPolicyShield {
+		t.Fatalf("buildCreatorGroupPolicyPickerView() kick icon = %q, want %q", got, iconPolicyShield)
 	}
 }
 
 func TestBuildCreatorGroupPolicyConfirmView(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorGroupPolicyConfirmView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP", Policy: core.GroupPolicyObserve}, core.GroupPolicyGraceWeek)
+	view := buildCreatorGroupPolicyConfirmView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP", Policy: core.GroupPolicyObserve}, core.GroupPolicyGraceWeek, 7)
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorGroupPolicyConfirmView() = %+v, want non-empty text and markup", view)
 	}
-	if !strings.Contains(view.text, "Current policy") || !strings.Contains(view.text, "Allow 7 days, then remove") {
-		t.Fatalf("buildCreatorGroupPolicyConfirmView() text = %q, want current and new policy", view.text)
+	if !strings.Contains(view.text, "Unverified members") || !strings.Contains(view.text, "Remove after 7 days") || !strings.Contains(view.text, "<b>7</b>") {
+		t.Fatalf("buildCreatorGroupPolicyConfirmView() text = %q, want policy labels and affected count", view.text)
 	}
 }
 
 func TestBuildCreatorGroupUnregisterConfirmView(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorGroupUnregisterConfirmView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP"}, creatorMenuCallback())
+	view := buildCreatorGroupUnregisterConfirmView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP"}, 5, creatorMenuCallback())
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorGroupUnregisterConfirmView() = %+v, want non-empty text and markup", view)
+	}
+	if !strings.Contains(view.text, "<b>5</b>") {
+		t.Fatalf("buildCreatorGroupUnregisterConfirmView() text = %q, want tracked member count", view.text)
 	}
 }
 

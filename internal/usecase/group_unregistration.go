@@ -145,9 +145,26 @@ func (u *GroupUnregistrationUseCase) UnregisterGroup(ctx context.Context, ownerT
 	outcome := UnregisterGroupOutcomeUnregistered
 	cleanupFailed := false
 	if u.cleaner != nil {
-		if err := u.cleaner.DeleteEventSubsForCreator(ctx, creator.ID); err != nil {
-			outcome = UnregisterGroupOutcomeUnregisteredCleanupLag
-			cleanupFailed = true
+		shouldDeleteEventSubs := true
+		if lister, ok := u.store.(interface {
+			ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
+		}); ok {
+			remaining, listErr := lister.ListManagedGroupsByCreator(ctx, creator.ID)
+			if listErr != nil {
+				// Avoid deleting live EventSubs for remaining groups on a transient read error;
+				// hourly reconcile_eventsubs will clean up any orphaned subscriptions if none remain.
+				shouldDeleteEventSubs = false
+				outcome = UnregisterGroupOutcomeUnregisteredCleanupLag
+				cleanupFailed = true
+			} else if len(remaining) > 0 {
+				shouldDeleteEventSubs = false
+			}
+		}
+		if shouldDeleteEventSubs {
+			if err := u.cleaner.DeleteEventSubsForCreator(ctx, creator.ID); err != nil {
+				outcome = UnregisterGroupOutcomeUnregisteredCleanupLag
+				cleanupFailed = true
+			}
 		}
 	}
 

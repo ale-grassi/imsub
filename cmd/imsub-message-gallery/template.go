@@ -21,47 +21,7 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
       background: #dfe6eb;
       color: #000;
     }
-    strong {
-      font-weight: 700;
-    }
-    code, kbd, pre, samp {
-      font-family: Menlo,Monaco,Consolas,"Courier New",monospace;
-    }
-    code {
-      padding: 2px 4px;
-      font-size: 90%;
-      color: #c7254e;
-      background-color: #f9f2f4;
-      border-radius: 4px;
-    }
-    pre {
-      display: block;
-      margin: 0;
-      line-height: 1.42857143;
-      word-break: break-all;
-      word-wrap: break-word;
-      color: #333;
-      background-color: #f5f5f5;
-      border-radius: 4px;
-      overflow: auto;
-      padding: 3px;
-      border: 1px solid #eee;
-      max-height: none;
-      font-size: inherit;
-    }
-    .clearfix:after {
-      content: " ";
-      visibility: hidden;
-      display: block;
-      height: 0;
-      clear: both;
-    }
-    .pull_left {
-      float: left;
-    }
-    .pull_right {
-      float: right;
-    }
+{{ messageCSS }}
     .page_wrap {
       background-color: #ffffff;
       color: #000000;
@@ -73,9 +33,6 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
     }
     .page_wrap a:hover {
       text-decoration: underline;
-    }
-    .details {
-      color: #70777b;
     }
     .page_body {
       padding-top: 8px;
@@ -98,56 +55,6 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
       padding: 0 12px;
       align-items: start;
       justify-content: center;
-    }
-    .message {
-      margin: 0 -10px;
-      transition: background-color 2s ease;
-    }
-    .service {
-      padding: 10px 24px;
-    }
-    .service .body {
-      text-align: center;
-    }
-    .message .userpic .initials {
-      font-size: 16px;
-    }
-    .default {
-      padding: 10px;
-    }
-    .default .from_name {
-      color: #3892db;
-      font-weight: 700;
-      padding-bottom: 5px;
-    }
-    .default .body {
-      margin-left: 60px;
-    }
-    .default .text {
-      word-wrap: break-word;
-      line-height: 150%;
-      unicode-bidi: plaintext;
-      text-align: start;
-      white-space: pre-wrap;
-    }
-    .default .reply_to,
-    .default .media_wrap {
-      padding-bottom: 5px;
-    }
-    .userpic {
-      display: block;
-      border-radius: 50%;
-      overflow: hidden;
-    }
-    .userpic .initials {
-      display: block;
-      color: #fff;
-      text-align: center;
-      text-transform: uppercase;
-      user-select: none;
-    }
-    .userpic4 {
-      background-color: #4f9cd9;
     }
     .scenario_block {
       width: 504px;
@@ -182,59 +89,6 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
       border-radius: 0;
       background: #f5f7f8;
       white-space: pre-wrap;
-    }
-    .bot_buttons_table {
-      border-spacing: 0px 2px;
-      width: 100%;
-      margin-top: 6px;
-    }
-    .bot_buttons_table a {
-      display: block;
-      color: inherit;
-      text-decoration: none;
-    }
-    .bot_buttons_table a:hover {
-      text-decoration: none;
-    }
-    .bot_button_row {
-      padding: 0;
-    }
-    .bot_button {
-      border-radius: 8px;
-      text-align: center;
-      vertical-align: middle;
-      background-color: #168acd40;
-      padding: 0;
-    }
-    .bot_button.primary {
-      background-color: #168acd55;
-    }
-    .bot_button.success {
-      background-color: #64bf4755;
-    }
-    .bot_button.danger {
-      background-color: #ff555540;
-    }
-    .bot_button_label {
-      font-weight: 700;
-      line-height: 1.3;
-      word-break: break-word;
-      padding: 8px 10px;
-    }
-    .bot_button_icon {
-      display: inline-block;
-      width: 10px;
-      height: 10px;
-      margin-right: 6px;
-      border-radius: 3px;
-      vertical-align: -1px;
-      background: currentColor;
-      opacity: 0.45;
-    }
-    .bot_button_empty {
-      color: #70777b;
-      font-style: italic;
-      margin-top: 4px;
     }
     @media (max-width: 560px) {
       .page_body {
@@ -296,12 +150,13 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
     </div>
   </div>
   <div class="body">
-    <div class="from_name">ImSub</div>
-    <div class="text">{{ renderHTML .RawText }}</div>
+    <div class="from_name">ImSub{{ if .HasRichMessage }} <span class="ephemeral_badge">Rich</span>{{ end }}</div>
+    <div class="text">{{ renderHTML .DisplayHTML }}</div>
+    {{ if .RichDocCaption }}<div class="bot_button_empty">Attachment: {{ .RichDocCaption }}</div>{{ end }}
     {{ if .HasButtons }}{{ template "button_table" .Buttons }}{{ else }}<div class="bot_button_empty">No inline keyboard</div>{{ end }}
     <details class="raw_toggle">
       <summary>Show raw Telegram HTML</summary>
-      <pre>{{ .RawText }}</pre>
+      <pre>{{ .DisplayHTML }}</pre>
     </details>
   </div>
 </div>
@@ -315,7 +170,7 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
       <tr>
         {{ range . }}
           <td class="bot_button_row">
-            <div class="bot_button {{ .Style }}">
+            <div class="bot_button {{ .Style }}{{ if eq .Kind "disabled" }} disabled{{ end }}">
               <a href="" onclick="return ShowTextCopied({{ printf "Data: %s | Type: %s" .Target .Kind | printf "%q" }});">
                 <div class="bot_button_label">{{ if .HasIcon }}<span class="bot_button_icon" aria-hidden="true"></span>{{ end }}{{ .Label }}</div>
               </a>

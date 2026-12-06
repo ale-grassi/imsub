@@ -25,8 +25,11 @@ import (
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/auth/qrlogin"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 	"github.com/joho/godotenv"
+	"rsc.io/qr"
 )
 
 const backupLoadConfirmValue = "backup-load"
@@ -42,6 +45,10 @@ var (
 	errMTProtoConfigMissing      = errors.New("missing mtproto env vars")
 	errInvalidMTProtoAppID       = errors.New("invalid IMSUB_TELEGRAM_MTPROTO_API_ID")
 	errMTProtoSignupUnsupported  = errors.New("telegram sign-up is not supported for mtproto-session")
+	errMTProtoResendUnavailable  = errors.New("telegram did not offer another code delivery method")
+	errMTProtoUnexpectedArgs     = errors.New("unexpected mtproto-session arguments")
+	errMTProtoCodeMissing        = errors.New("no telegram login code entered")
+	errMTProtoResendUnexpected   = errors.New("unexpected resend login code response")
 	errUsage                     = errors.New("usage")
 )
 
@@ -94,8 +101,12 @@ func runMTProtoSession(args []string) error {
 
 	envPath := fs.String("env", ".env.dev", "path to .env file")
 	phone := fs.String("phone", "", "phone number for the Telegram user account")
+	useQR := fs.Bool("qr", false, "log in by scanning a QR code from an already logged-in Telegram app instead of a login code")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parse mtproto-session flags: %w", err)
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("%w: %q (quote a phone number that contains spaces)", errMTProtoUnexpectedArgs, strings.Join(fs.Args(), " "))
 	}
 
 	cfg, err := loadMTProtoConfig(*envPath)
@@ -104,13 +115,19 @@ func runMTProtoSession(args []string) error {
 	}
 
 	storage := &session.StorageMemory{}
+	dispatcher := tg.NewUpdateDispatcher()
+	loggedIn := qrlogin.OnLoginToken(dispatcher)
 	client := telegram.NewClient(cfg.AppID, cfg.AppHash, telegram.Options{
 		SessionStorage: storage,
+		UpdateHandler:  dispatcher,
 	})
 	prompter := &interactiveAuth{
 		reader: bufio.NewReader(os.Stdin),
 		writer: os.Stdout,
-		phone:  strings.TrimSpace(*phone),
+		phone:  normalizePhone(*phone),
+	}
+	prompter.resend = func(ctx context.Context, hash string) (tg.AuthSentCodeClass, error) {
+		return client.Auth().ResendCode(ctx, prompter.phone, hash)
 	}
 
 	if err := client.Run(context.Background(), func(ctx context.Context) error {
@@ -121,7 +138,10 @@ func runMTProtoSession(args []string) error {
 		if status.Authorized {
 			return nil
 		}
-		return auth.NewFlow(prompter, auth.SendCodeOptions{}).Run(ctx, client.Auth())
+		if *useQR {
+			return runQRLogin(ctx, client, loggedIn, prompter)
+		}
+		return runPhoneLogin(ctx, client.Auth(), prompter)
 	}); err != nil {
 		return fmt.Errorf("generate mtproto session: %w", err)
 	}
@@ -134,6 +154,127 @@ func runMTProtoSession(args []string) error {
 		return fmt.Errorf("write mtproto session: %w", err)
 	}
 	return nil
+}
+
+// runPhoneLogin drives gotd's auth.Client directly so typing "resend" updates
+// the active PhoneCodeHash passed into SignIn.
+func runPhoneLogin(ctx context.Context, client *auth.Client, prompter *interactiveAuth) error {
+	phone, err := prompter.Phone(ctx)
+	if err != nil {
+		return err
+	}
+	sentClass, err := client.SendCode(ctx, phone, auth.SendCodeOptions{})
+	if err != nil {
+		return fmt.Errorf("send login code: %w", err)
+	}
+	sentCode, ok := sentClass.(*tg.AuthSentCode)
+	if !ok {
+		return fmt.Errorf("%w: %T", errMTProtoResendUnexpected, sentClass)
+	}
+	prompter.resend = func(rctx context.Context, hash string) (tg.AuthSentCodeClass, error) {
+		return client.ResendCode(rctx, phone, hash)
+	}
+	code, err := prompter.Code(ctx, sentCode)
+	if err != nil {
+		return err
+	}
+	codeHash := sentCode.PhoneCodeHash
+	if prompter.latestHash != "" {
+		codeHash = prompter.latestHash
+	}
+	if _, err := client.SignIn(ctx, phone, code, codeHash); err != nil {
+		if !errors.Is(err, auth.ErrPasswordAuthNeeded) && !tgerr.Is(err, "SESSION_PASSWORD_NEEDED") {
+			return fmt.Errorf("sign in: %w", err)
+		}
+		password, passErr := prompter.Password(ctx)
+		if passErr != nil {
+			return passErr
+		}
+		if _, passErr := client.Password(ctx, password); passErr != nil {
+			return fmt.Errorf("phone login 2fa: %w", passErr)
+		}
+	}
+	return nil
+}
+
+// runQRLogin authorizes by having an already logged-in Telegram app scan a
+// login QR code, which avoids login-code delivery entirely.
+func runQRLogin(ctx context.Context, client *telegram.Client, loggedIn qrlogin.LoggedIn, prompter *interactiveAuth) error {
+	tmpFile, err := os.CreateTemp("", "imsub-mtproto-login-qr-*.png")
+	if err != nil {
+		return fmt.Errorf("create login qr temp file: %w", err)
+	}
+	pngPath := tmpFile.Name()
+	defer func() { _ = os.Remove(pngPath) }() // #nosec G703 -- path created by os.CreateTemp above
+	if closeErr := tmpFile.Close(); closeErr != nil {
+		return fmt.Errorf("close login qr temp file: %w", closeErr)
+	}
+
+	_, err = client.QR().Auth(ctx, loggedIn, func(_ context.Context, token qrlogin.Token) error {
+		return showLoginQR(prompter.writer, token, pngPath)
+	})
+	if err == nil {
+		return nil
+	}
+	if !tgerr.Is(err, "SESSION_PASSWORD_NEEDED") {
+		return fmt.Errorf("qr login: %w", err)
+	}
+	password, err := prompter.Password(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := client.Auth().Password(ctx, password); err != nil {
+		return fmt.Errorf("qr login 2fa: %w", err)
+	}
+	return nil
+}
+
+func showLoginQR(w io.Writer, token qrlogin.Token, pngPath string) error {
+	code, err := qr.Encode(token.URL(), qr.L)
+	if err != nil {
+		return fmt.Errorf("encode login qr: %w", err)
+	}
+	if err := os.WriteFile(pngPath, code.PNG(), 0o600); err != nil {
+		return fmt.Errorf("write login qr png: %w", err)
+	}
+	var b strings.Builder
+	b.WriteString("\nScan with the target account: Telegram > Settings > Devices > Link Desktop Device\n\n")
+	b.WriteString(renderTerminalQR(code))
+	fmt.Fprintf(&b, "\nIf the terminal QR does not scan, open %s\nCode refreshes at %s.\n", pngPath, token.Expires().Local().Format("15:04:05"))
+	if _, err := io.WriteString(w, b.String()); err != nil {
+		return fmt.Errorf("write login qr: %w", err)
+	}
+	return nil
+}
+
+// renderTerminalQR draws the code with half-block characters, two modules per
+// line, printing light modules as filled blocks so it scans on dark terminals.
+func renderTerminalQR(code *qr.Code) string {
+	const quiet = 2
+	light := func(x, y int) bool {
+		if x < 0 || y < 0 || x >= code.Size || y >= code.Size {
+			return true
+		}
+		return !code.Black(x, y)
+	}
+	var b strings.Builder
+	for y := -quiet; y < code.Size+quiet; y += 2 {
+		for x := -quiet; x < code.Size+quiet; x++ {
+			top, bottom := light(x, y), light(x, y+1)
+			switch {
+			case top && bottom:
+				b.WriteRune('█')
+			case top:
+				b.WriteRune('▀')
+			case bottom:
+				b.WriteRune('▄')
+			default:
+				b.WriteRune(' ')
+			}
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 func runDownload(args []string) error {
@@ -535,20 +676,38 @@ func selectLatestBackupKey(objects []s3.ObjectInfo) (string, error) {
 
 func usageError(format string, args ...any) error {
 	msg := fmt.Sprintf(format, args...)
-	return fmt.Errorf("%w: %s\nusage:\n  imsub-admin backup-download [-env .env] [-key backups/...jsonl.gz] -out tmp/backups/latest.jsonl.gz\n  imsub-admin backup-load [-env .env] [-key backups/...jsonl.gz] [-from-file tmp/backups/latest.jsonl.gz] [-redis-url redis://default:@redis:6379/0] -confirm=%s\n  imsub-admin mtproto-session [-env .env.dev] [-phone +123456789]", errUsage, msg, backupLoadConfirmValue)
+	return fmt.Errorf("%w: %s\nusage:\n  imsub-admin backup-download [-env .env] [-key backups/...jsonl.gz] -out tmp/backups/latest.jsonl.gz\n  imsub-admin backup-load [-env .env] [-key backups/...jsonl.gz] [-from-file tmp/backups/latest.jsonl.gz] [-redis-url redis://default:@redis:6379/0] -confirm=%s\n  imsub-admin mtproto-session [-env .env.dev] [-phone +123456789] [-qr]", errUsage, msg, backupLoadConfirmValue)
 }
 
 type interactiveAuth struct {
-	reader *bufio.Reader
-	writer io.Writer
-	phone  string
+	reader     *bufio.Reader
+	writer     io.Writer
+	phone      string
+	resend     func(ctx context.Context, hash string) (tg.AuthSentCodeClass, error)
+	latestHash string
+
+	inputClosed bool
 }
 
 func (a *interactiveAuth) Phone(context.Context) (string, error) {
 	if a.phone != "" {
 		return a.phone, nil
 	}
-	return a.prompt("Telegram phone number: ")
+	phone, err := a.prompt("Telegram phone number: ")
+	a.phone = normalizePhone(phone)
+	return a.phone, err
+}
+
+// normalizePhone strips the separators people type in phone numbers so
+// "+49 151 4038-5175" reaches Telegram as "+4915140385175".
+func normalizePhone(raw string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '-', '(', ')', '.':
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(raw))
 }
 
 func (a *interactiveAuth) Password(context.Context) (string, error) {
@@ -564,12 +723,54 @@ func (a *interactiveAuth) SignUp(context.Context) (auth.UserInfo, error) {
 }
 
 func (a *interactiveAuth) Code(ctx context.Context, sentCode *tg.AuthSentCode) (string, error) {
-	if sentCode != nil {
-		if _, err := fmt.Fprintf(a.writer, "Code sent via %s\n", sentCode.GetType().TypeName()); err != nil {
-			return "", fmt.Errorf("write sent-code hint: %w", err)
+	showHint := true
+	for {
+		if sentCode != nil && showHint {
+			if err := a.writeSentCodeHint(sentCode); err != nil {
+				return "", err
+			}
 		}
+		code, err := a.prompt("Telegram login code (or \"resend\" to switch delivery): ")
+		if err != nil {
+			return "", err
+		}
+		if code == "" {
+			// Submitting an empty code burns the attempt with PHONE_CODE_INVALID; ask again instead.
+			if a.inputClosed {
+				return "", errMTProtoCodeMissing
+			}
+			showHint = false
+			continue
+		}
+		showHint = true
+		if !strings.EqualFold(code, "resend") {
+			return code, nil
+		}
+		if sentCode == nil || a.resend == nil {
+			return "", errMTProtoResendUnavailable
+		}
+		resent, err := a.resend(ctx, sentCode.PhoneCodeHash)
+		if err != nil {
+			return "", fmt.Errorf("resend login code: %w", err)
+		}
+		next, ok := resent.(*tg.AuthSentCode)
+		if !ok {
+			return "", fmt.Errorf("%w: %T", errMTProtoResendUnexpected, resent)
+		}
+		sentCode = next
+		a.latestHash = next.PhoneCodeHash
 	}
-	return a.prompt("Telegram login code: ")
+}
+
+func (a *interactiveAuth) writeSentCodeHint(sentCode *tg.AuthSentCode) error {
+	hint := "Code sent via " + sentCode.GetType().TypeName()
+	if nextType, ok := sentCode.GetNextType(); ok {
+		hint += "; type \"resend\" to get it via " + nextType.TypeName()
+	}
+	if _, err := fmt.Fprintln(a.writer, hint); err != nil {
+		return fmt.Errorf("write sent-code hint: %w", err)
+	}
+	return nil
 }
 
 func (a *interactiveAuth) prompt(label string) (string, error) {
@@ -577,6 +778,9 @@ func (a *interactiveAuth) prompt(label string) (string, error) {
 		return "", fmt.Errorf("write prompt: %w", err)
 	}
 	line, err := a.reader.ReadString('\n')
+	if errors.Is(err, io.EOF) {
+		a.inputClosed = true
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", fmt.Errorf("read prompt response: %w", err)
 	}

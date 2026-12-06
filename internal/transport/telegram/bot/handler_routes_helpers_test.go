@@ -28,6 +28,9 @@ var errUnexpectedTelegramMethod = errors.New("unexpected Telegram method")
 
 type editMessageRequest struct {
 	Text        string `json:"text"`
+	RichMessage *struct {
+		HTML string `json:"html"`
+	} `json:"rich_message"`
 	ReplyMarkup struct {
 		InlineKeyboard [][]struct {
 			CallbackData string `json:"callback_data"`
@@ -39,6 +42,9 @@ type editMessageRequest struct {
 type sendMessageRequest struct {
 	ChatID      int64  `json:"chat_id"`
 	Text        string `json:"text"`
+	RichMessage *struct {
+		HTML string `json:"html"`
+	} `json:"rich_message"`
 	ReplyMarkup struct {
 		InlineKeyboard [][]struct {
 			CallbackData string `json:"callback_data"`
@@ -153,6 +159,9 @@ func (h routeTestHarness) handleUpdate(t *testing.T, update telego.Update) {
 	if err := h.baseGroup.HandleUpdate(t.Context(), h.bot, update); err != nil {
 		t.Fatalf("HandleUpdate(%+v) error = %v, want nil", update, err)
 	}
+	if err := h.controller.WaitBackground(t.Context()); err != nil {
+		t.Fatalf("WaitBackground() after HandleUpdate error = %v, want nil", err)
+	}
 }
 
 func (h routeTestHarness) assertOAuthPromptSaved(t *testing.T, wantCalls int, wantMode core.OAuthMode, wantUserID int64, wantPromptMessageID int) {
@@ -260,6 +269,9 @@ func parseEditMessageRequest(t *testing.T, body json.RawMessage) editMessageRequ
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("json.Unmarshal(editMessageText body) error = %v, body = %s", err, body)
 	}
+	if got.Text == "" && got.RichMessage != nil {
+		got.Text = got.RichMessage.HTML
+	}
 	return got
 }
 
@@ -269,6 +281,9 @@ func parseSendMessageRequest(t *testing.T, body json.RawMessage) sendMessageRequ
 	var got sendMessageRequest
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("json.Unmarshal(sendMessage body) error = %v, body = %s", err, body)
+	}
+	if got.Text == "" && got.RichMessage != nil {
+		got.Text = got.RichMessage.HTML
 	}
 	return got
 }
@@ -351,7 +366,7 @@ func (c *routeTestCaller) Call(_ context.Context, url string, data *telegoapi.Re
 	}
 
 	switch method {
-	case "sendMessage", "editMessageText":
+	case "sendMessage", "sendRichMessage", "editMessageText":
 		return &telegoapi.Response{
 			Ok: true,
 			Result: json.RawMessage(`{
@@ -360,7 +375,7 @@ func (c *routeTestCaller) Call(_ context.Context, url string, data *telegoapi.Re
 				"chat": {"id": 1, "type": "private"}
 			}`),
 		}, nil
-	case "answerCallbackQuery", "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "setChatMemberTag":
+	case "answerCallbackQuery", "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "setChatMemberTag", "setChatMenuButton", "deleteMessage":
 		return &telegoapi.Response{
 			Ok:     true,
 			Result: json.RawMessage(`true`),
@@ -451,11 +466,15 @@ func (c *routeTestCaller) lastEditMessageBody() json.RawMessage {
 func (c *routeTestCaller) lastSendMessageBody() json.RawMessage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	bodies := c.requestBodies["sendMessage"]
-	if len(bodies) == 0 {
-		return nil
+	for i := len(c.methods) - 1; i >= 0; i-- {
+		if c.methods[i] == "sendMessage" || c.methods[i] == "sendRichMessage" {
+			bodies := c.requestBodies[c.methods[i]]
+			if len(bodies) > 0 {
+				return append(json.RawMessage(nil), bodies[len(bodies)-1]...)
+			}
+		}
 	}
-	return append(json.RawMessage(nil), bodies[len(bodies)-1]...)
+	return nil
 }
 
 func (c *routeTestCaller) lastAnswerCallbackBody() json.RawMessage {

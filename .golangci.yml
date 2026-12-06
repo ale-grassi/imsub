@@ -51,6 +51,7 @@ linters:
     - loggercheck
     - contextcheck
     - noctx
+    - forbidigo
     - forcetypeassert
     - intrange
     - modernize
@@ -115,9 +116,16 @@ linters:
         - name: useless-fallthrough
     godot:
       capital: true
+    forbidigo:
+      forbid:
+        - pattern: '^time\.Now$'
+          msg: 'Use internal/platform/clock.Now() for domain timestamps so the local simulator can advance time deterministically.'
 
   exclusions:
     rules:
+      - path: ^(cmd/|internal/(app|operator|platform|adapter/(s3|twitch)|transport/http|sandbox)/)
+        linters:
+          - forbidigo
       - path: _test\.go
         linters:
           - errcheck
@@ -125,3 +133,4 @@ linters:
           - goconst
           - err113
           - wrapcheck
+          - forbidigo

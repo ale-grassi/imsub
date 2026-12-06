@@ -10,6 +10,29 @@ import (
 	"imsub/internal/transport/http/pages"
 )
 
+const oauthOutcomeMissingParams = "missing_params"
+
+// oauthStateLen is the fixed length of a state token minted by
+// bot.NewSecureToken(24) (24 random bytes, base64 RawURLEncoding).
+const oauthStateLen = 32
+
+// isValidOAuthState reports whether state has the shape of a token minted by
+// this service, rejecting anything else before it's used as a Redis key —
+// the callback endpoint is a public, unauthenticated redirect target.
+func isValidOAuthState(state string) bool {
+	if len(state) != oauthStateLen {
+		return false
+	}
+	for _, r := range state {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // TwitchCallback completes OAuth callback processing for viewer and creator flows.
 func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -27,6 +50,9 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	state := r.URL.Query().Get("state")
+	if state != "" && !isValidOAuthState(state) {
+		state = ""
+	}
 	code := r.URL.Query().Get("code")
 	role := oauthPageRoleUnknown
 	lang := i18n.DefaultLanguage
@@ -48,7 +74,7 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 
 	if state == "" || code == "" {
 		loadPreview()
-		resultLabel = "missing_params"
+		resultLabel = oauthOutcomeMissingParams
 		pages.RenderOAuthError(w, oauthAuthIncompletePage(lang, role))
 		return
 	}

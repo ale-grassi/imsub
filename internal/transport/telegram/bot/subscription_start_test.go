@@ -191,6 +191,11 @@ func TestHandleSubscriptionEndDetachesTelegramActionsFromRequestContext(t *testi
 		OwnerTelegramID:      1,
 		SubscriptionEndGrace: core.SubscriptionEndGrace24h,
 	})
+	store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10099,
+		CreatorID: "creator-1",
+		GroupName: "VIP",
+	})
 
 	gate := make(chan struct{})
 	ctxErrCh := make(chan error, 1)

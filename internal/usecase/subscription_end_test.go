@@ -19,6 +19,10 @@ func (s subscriptionEndServiceStub) PrepareEnd(ctx context.Context, broadcasterI
 	return s.prepareFn(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
 }
 
+func (s subscriptionEndServiceStub) PrepareEndFromReconcile(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) (core.PreparedEnd, error) {
+	return s.prepareFn(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+}
+
 func (s subscriptionEndServiceStub) CancelGrace(ctx context.Context, broadcasterID, twitchUserID string) error {
 	if s.cancelFn != nil {
 		return s.cancelFn(ctx, broadcasterID, twitchUserID)

@@ -122,3 +122,50 @@ func transformOutgoingText(text string, opts *MessageOptions) string {
 
 	return text
 }
+
+// transformOutgoingRichHTML converts configured standard emoji into <tg-emoji>
+// tags only within text runs outside HTML tags and outside existing <tg-emoji>
+// elements, preventing corrupted attributes or nested <tg-emoji> tags.
+func transformOutgoingRichHTML(raw string, opts *MessageOptions) string {
+	if raw == "" || (opts != nil && (opts.DisableHTML || opts.DisableCustomEmoji)) {
+		return raw
+	}
+	var out strings.Builder
+	out.Grow(len(raw))
+	inCustomEmoji := 0
+	for i := 0; i < len(raw); {
+		lt := strings.IndexByte(raw[i:], '<')
+		if lt < 0 {
+			segment := raw[i:]
+			if inCustomEmoji == 0 {
+				segment = htmlCustomEmojiReplacer.Replace(segment)
+			}
+			out.WriteString(segment)
+			break
+		}
+		if lt > 0 {
+			segment := raw[i : i+lt]
+			if inCustomEmoji == 0 {
+				segment = htmlCustomEmojiReplacer.Replace(segment)
+			}
+			out.WriteString(segment)
+			i += lt
+		}
+		gt := strings.IndexByte(raw[i:], '>')
+		if gt < 0 {
+			out.WriteString(raw[i:])
+			break
+		}
+		tag := raw[i : i+gt+1]
+		lower := strings.ToLower(tag)
+		switch {
+		case strings.HasPrefix(lower, "<tg-emoji"):
+			inCustomEmoji++
+		case strings.HasPrefix(lower, "</tg-emoji") && inCustomEmoji > 0:
+			inCustomEmoji--
+		}
+		out.WriteString(tag)
+		i += gt + 1
+	}
+	return out.String()
+}

@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 	"html"
+	"imsub/internal/platform/clock"
 	"math"
 	"net/url"
 	"strings"
@@ -72,11 +73,29 @@ func buildViewerGodView(lang string, targets core.JoinTargets) sharedView {
 }
 
 func buildInfoView(lang, privacyPolicyURL string) sharedView {
-	var actions []ui.ActionGroup
-	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
-		actions = []ui.ActionGroup{group}
+	actions := []ui.ActionGroup{
+		{Items: []ui.ActionItem{{
+			Kind:        ui.ActionKindCallback,
+			Label:       i18n.Translate(lang, btnExportData),
+			Target:      resetExportCallback(),
+			IconEmojiID: iconExportData,
+			Available:   true,
+		}}},
 	}
-	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, msgCmdInfoHTML)), actions, nil, true)
+	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
+		actions = append(actions, group)
+	}
+	emoji, title, bodyHTML := splitScreenText(i18n.Translate(lang, msgCmdInfoHTML))
+	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich: true,
+		Header: ui.HeaderSection{
+			Emoji:    emoji,
+			Title:    title,
+			BodyHTML: ui.TrustedHTML(bodyHTML),
+		},
+		Actions:        actions,
+		DisablePreview: true,
+	}))
 }
 
 func privacyPolicyActionGroup(lang, rawURL string) (ui.ActionGroup, bool) {
@@ -113,7 +132,11 @@ func buildSubscriptionEndView(lang, broadcasterLogin string) sharedView {
 }
 
 func buildSubscriptionGraceStartView(lang, broadcasterLogin string, dueAt time.Time) sharedView {
-	remainingHours := graceRemainingHours(dueAt, time.Now().UTC())
+	return buildSubscriptionGraceStartViewAt(lang, broadcasterLogin, dueAt, clock.Now())
+}
+
+func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now time.Time) sharedView {
+	remainingHours := graceRemainingHours(dueAt, now)
 	return buildSubscriptionNoticeView(
 		fmt.Sprintf(
 			i18n.Translate(lang, msgSubGraceStart),
@@ -168,7 +191,7 @@ func subscribeActionGroup(lang, broadcasterLogin string) ui.ActionGroup {
 		Kind:        ui.ActionKindURL,
 		Label:       i18n.Translate(lang, "btn_subscribe"),
 		Target:      "https://www.twitch.tv/subs/" + url.PathEscape(login),
-		IconEmojiID: "5257991477358763590",
+		IconEmojiID: iconExternalLink,
 		Available:   true,
 	}}}
 }

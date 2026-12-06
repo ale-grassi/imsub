@@ -28,6 +28,7 @@ type blocklistFakeStore struct {
 	removedTrackedGroupIDs []int64
 	addedBlockedUsers      []string
 	removedBlockedUsers    []string
+	reconnectNoticeUpdates int
 }
 
 func (f *blocklistFakeStore) Creator(context.Context, string) (Creator, bool, error) {
@@ -56,6 +57,7 @@ func (f *blocklistFakeStore) MarkCreatorAuthHealthy(context.Context, string, tim
 }
 
 func (f *blocklistFakeStore) UpdateCreatorLastReconnectNotice(context.Context, string, time.Time) error {
+	f.reconnectNoticeUpdates++
 	return nil
 }
 
@@ -396,5 +398,62 @@ func TestCreatorBlocklistSyncGatesRemoveTrackedButKeepsBlindKick(t *testing.T) {
 	// Blind KickFromGroup still runs for both linked banned users across both groups.
 	if !slices.Equal(revoker.kicked, []int64{1001, 1002, 1001, 1002}) {
 		t.Fatalf("kicked groups = %v, want [1001 1002 1001 1002]", revoker.kicked)
+	}
+}
+
+type blocklistFakeNotifier struct {
+	notified []Creator
+}
+
+func (f *blocklistFakeNotifier) NotifyCreatorReconnectRequired(_ context.Context, creator Creator) error {
+	f.notified = append(f.notified, creator)
+	return nil
+}
+
+func TestCreatorBlocklistSyncNotifiesReconnectOnTokenRefreshFailure(t *testing.T) {
+	t.Parallel()
+
+	store := &blocklistFakeStore{}
+	notifier := &blocklistFakeNotifier{}
+	observer := &blocklistFakeObserver{}
+	svc := NewCreatorBlocklistService(store, &blocklistFakeTwitch{
+		listBannedFn: func(_ context.Context, _, _, _ string) ([]string, string, error) {
+			return nil, "", ErrUnauthorized
+		},
+		refreshTokenFn: func(_ context.Context, _ string) (TokenResponse, error) {
+			return TokenResponse{}, errors.New("revoked refresh token")
+		},
+	}, nil, nil)
+	svc.SetNotifier(notifier)
+	svc.SetObserver(observer)
+
+	_, err := svc.SyncCreatorBlocklist(t.Context(), Creator{
+		ID:                   "creator-1",
+		OwnerTelegramID:      100,
+		AccessToken:          "expired",
+		RefreshToken:         "revoked",
+		BlocklistSyncEnabled: true,
+	})
+	if err == nil {
+		t.Fatal("SyncCreatorBlocklist() error = nil, want refresh error")
+	}
+	if len(notifier.notified) != 1 || notifier.notified[0].ID != "creator-1" {
+		t.Fatalf("notified creators = %+v, want [creator-1]", notifier.notified)
+	}
+	if store.reconnectNoticeUpdates != 1 {
+		t.Fatalf("UpdateCreatorLastReconnectNotice calls = %d, want 1", store.reconnectNoticeUpdates)
+	}
+	hasTransition := false
+	hasNotice := false
+	for _, evt := range observer.events {
+		if evt.Name == events.NameCreatorAuthTransition {
+			hasTransition = true
+		}
+		if evt.Name == events.NameCreatorReconnectNotice && evt.Outcome == "ok" {
+			hasNotice = true
+		}
+	}
+	if !hasTransition || !hasNotice {
+		t.Fatalf("observer events = %+v, want auth transition and ok reconnect notice", observer.events)
 	}
 }

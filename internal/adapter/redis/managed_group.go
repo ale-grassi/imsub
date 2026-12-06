@@ -3,6 +3,8 @@ package redis
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -24,16 +26,30 @@ func parseGroupTime(raw string) time.Time {
 	return ts
 }
 
+// parseSubscriptionEndGraceOverride validates a group's raw stored grace
+// override. Unlike parseSubscriptionEndGrace (used for the creator-wide
+// default), an empty or unrecognized value stays empty, meaning "inherit the
+// creator's default" rather than collapsing to SubscriptionEndGraceOff.
+func parseSubscriptionEndGraceOverride(raw string) core.SubscriptionEndGrace {
+	switch core.SubscriptionEndGrace(raw) {
+	case core.SubscriptionEndGraceOff, core.SubscriptionEndGrace24h, core.SubscriptionEndGrace48h, core.SubscriptionEndGrace72h:
+		return core.SubscriptionEndGrace(raw)
+	default:
+		return ""
+	}
+}
+
 func (s *Store) parseManagedGroup(vals map[string]string, chatID int64) core.ManagedGroup {
 	group := core.ManagedGroup{
-		ChatID:               chatID,
-		CreatorID:            vals["creator_id"],
-		GroupName:            vals["group_name"],
-		Language:             i18n.NormalizeLanguage(vals["language"]),
-		Policy:               core.GroupPolicy(vals["policy"]),
-		MemberTagSyncEnabled: vals["member_tag_sync_enabled"] == "1",
-		RegisteredAt:         parseGroupTime(vals["registered_at"]),
-		UpdatedAt:            parseGroupTime(vals["updated_at"]),
+		ChatID:                       chatID,
+		CreatorID:                    vals["creator_id"],
+		GroupName:                    vals["group_name"],
+		Language:                     i18n.NormalizeLanguage(vals["language"]),
+		Policy:                       core.GroupPolicy(vals["policy"]),
+		MemberTagSyncEnabled:         vals["member_tag_sync_enabled"] == "1",
+		SubscriptionEndGraceOverride: parseSubscriptionEndGraceOverride(vals["subscription_end_grace_override"]),
+		RegisteredAt:                 parseGroupTime(vals["registered_at"]),
+		UpdatedAt:                    parseGroupTime(vals["updated_at"]),
 	}
 	if rawThreadID := vals["registration_thread_id"]; rawThreadID != "" {
 		threadID, err := strconv.Atoi(rawThreadID)
@@ -207,7 +223,7 @@ func (s *Store) UpsertManagedGroup(ctx context.Context, group core.ManagedGroup)
 		group.Policy = core.GroupPolicyObserve
 	}
 	group.Language = i18n.NormalizeLanguage(group.Language)
-	now := time.Now().UTC()
+	now := clock.Now()
 	if group.RegisteredAt.IsZero() {
 		group.RegisteredAt = now
 	}
@@ -219,14 +235,15 @@ func (s *Store) UpsertManagedGroup(ctx context.Context, group core.ManagedGroup)
 	}
 
 	fields := map[string]string{
-		"chat_id":                 strconv.FormatInt(group.ChatID, 10),
-		"creator_id":              group.CreatorID,
-		"group_name":              group.GroupName,
-		"language":                group.Language,
-		"policy":                  string(group.Policy),
-		"member_tag_sync_enabled": "0",
-		"registered_at":           group.RegisteredAt.UTC().Format(time.RFC3339),
-		"updated_at":              group.UpdatedAt.UTC().Format(time.RFC3339),
+		"chat_id":                         strconv.FormatInt(group.ChatID, 10),
+		"creator_id":                      group.CreatorID,
+		"group_name":                      group.GroupName,
+		"language":                        group.Language,
+		"policy":                          string(group.Policy),
+		"member_tag_sync_enabled":         "0",
+		"subscription_end_grace_override": string(parseSubscriptionEndGraceOverride(string(group.SubscriptionEndGraceOverride))),
+		"registered_at":                   group.RegisteredAt.UTC().Format(time.RFC3339),
+		"updated_at":                      group.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if group.MemberTagSyncEnabled {
 		fields["member_tag_sync_enabled"] = "1"
@@ -256,7 +273,7 @@ func (s *Store) UpdateManagedGroupMemberTagSyncEnabled(ctx context.Context, chat
 	}
 	fields := map[string]string{
 		"member_tag_sync_enabled": rawEnabled,
-		"updated_at":              time.Now().UTC().Format(time.RFC3339),
+		"updated_at":              clock.Now().Format(time.RFC3339),
 	}
 	if err := s.rdb.HSet(ctx, keyManagedGroup(chatID), fields).Err(); err != nil {
 		return fmt.Errorf("redis hset managed group member tag sync enabled: %w", err)
@@ -347,4 +364,195 @@ func (s *Store) DeleteManagedGroup(ctx context.Context, chatID int64) error {
 		return fmt.Errorf("redis exec delete managed group: %w", err)
 	}
 	return nil
+}
+
+// MigrateManagedGroup atomically moves a managed group and all of its tracked,
+// untracked, metadata, and member-tag indices from oldChatID to newChatID when
+// Telegram upgrades a basic group to a supergroup (migrate_to_chat_id).
+func (s *Store) MigrateManagedGroup(ctx context.Context, oldChatID, newChatID int64) (core.ManagedGroup, bool, error) {
+	if oldChatID == 0 || newChatID == 0 || oldChatID == newChatID {
+		return core.ManagedGroup{}, false, nil
+	}
+	unlock := s.reads.writeLocks.lockInt64s(
+		stripeKey{namespace: writeLockGroupMembership, intKey: oldChatID},
+		stripeKey{namespace: writeLockGroupMembership, intKey: newChatID},
+		stripeKey{namespace: writeLockMemberTags, intKey: oldChatID},
+		stripeKey{namespace: writeLockMemberTags, intKey: newChatID},
+	)
+	defer unlock()
+
+	group, ok, err := s.ManagedGroupByChatID(ctx, oldChatID)
+	if err != nil {
+		return core.ManagedGroup{}, false, err
+	}
+	if !ok {
+		return core.ManagedGroup{}, false, nil
+	}
+
+	readPipe := s.rdb.Pipeline()
+	trackedCmd := readPipe.SMembers(ctx, keyTrackedGroupMembers(oldChatID))
+	untrackedCmd := readPipe.SMembers(ctx, keyUntrackedGroupMembers(oldChatID))
+	taggedCmd := readPipe.SMembers(ctx, keyManagedMemberTags(oldChatID))
+	if _, err := readPipe.Exec(ctx); err != nil {
+		return core.ManagedGroup{}, false, fmt.Errorf("redis exec read group members for migration: %w", err)
+	}
+	tracked, err := trackedCmd.Result()
+	if err != nil {
+		return core.ManagedGroup{}, false, fmt.Errorf("redis smembers tracked for migration: %w", err)
+	}
+	untracked, err := untrackedCmd.Result()
+	if err != nil {
+		return core.ManagedGroup{}, false, fmt.Errorf("redis smembers untracked for migration: %w", err)
+	}
+	tagged, err := taggedCmd.Result()
+	if err != nil {
+		return core.ManagedGroup{}, false, fmt.Errorf("redis smembers tagged for migration: %w", err)
+	}
+
+	metaIDs := make(map[int64]struct{}, len(tracked)+len(untracked))
+	for _, raw := range tracked {
+		if uid, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+			metaIDs[uid] = struct{}{}
+		}
+	}
+	for _, raw := range untracked {
+		if uid, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+			metaIDs[uid] = struct{}{}
+		}
+	}
+	tagIDs := make([]int64, 0, len(tagged))
+	for _, raw := range tagged {
+		if uid, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+			tagIDs = append(tagIDs, uid)
+		}
+	}
+
+	metaUIDs := make([]int64, 0, len(metaIDs))
+	for uid := range metaIDs {
+		metaUIDs = append(metaUIDs, uid)
+	}
+	metaVals := make(map[int64]map[string]string, len(metaUIDs))
+	tagVals := make(map[int64]map[string]string, len(tagIDs))
+	if len(metaUIDs) > 0 || len(tagIDs) > 0 {
+		detailPipe := s.rdb.Pipeline()
+		metaCmds := make([]*redis.MapStringStringCmd, len(metaUIDs))
+		for i, uid := range metaUIDs {
+			metaCmds[i] = detailPipe.HGetAll(ctx, keyTrackedGroupMemberMeta(oldChatID, uid))
+		}
+		tagCmds := make([]*redis.MapStringStringCmd, len(tagIDs))
+		for i, uid := range tagIDs {
+			tagCmds[i] = detailPipe.HGetAll(ctx, keyManagedMemberTag(oldChatID, uid))
+		}
+		if _, err := detailPipe.Exec(ctx); err != nil {
+			return core.ManagedGroup{}, false, fmt.Errorf("redis exec read group metadata for migration: %w", err)
+		}
+		for i, uid := range metaUIDs {
+			if vals, resErr := metaCmds[i].Result(); resErr == nil && len(vals) > 0 {
+				metaVals[uid] = vals
+			}
+		}
+		for i, uid := range tagIDs {
+			if vals, resErr := tagCmds[i].Result(); resErr == nil && len(vals) > 0 {
+				tagVals[uid] = vals
+			}
+		}
+	}
+
+	now := clock.Now()
+	migrated := group
+	migrated.ChatID = newChatID
+	migrated.UpdatedAt = now
+
+	fields := map[string]string{
+		"chat_id":                         strconv.FormatInt(migrated.ChatID, 10),
+		"creator_id":                      migrated.CreatorID,
+		"group_name":                      migrated.GroupName,
+		"language":                        i18n.NormalizeLanguage(migrated.Language),
+		"policy":                          string(migrated.Policy),
+		"member_tag_sync_enabled":         "0",
+		"subscription_end_grace_override": string(parseSubscriptionEndGraceOverride(string(migrated.SubscriptionEndGraceOverride))),
+		"registered_at":                   migrated.RegisteredAt.UTC().Format(time.RFC3339),
+		"updated_at":                      migrated.UpdatedAt.UTC().Format(time.RFC3339),
+	}
+	if migrated.MemberTagSyncEnabled {
+		fields["member_tag_sync_enabled"] = "1"
+	}
+	if migrated.RegistrationThreadID > 0 {
+		fields["registration_thread_id"] = strconv.Itoa(migrated.RegistrationThreadID)
+	}
+
+	oldStr := strconv.FormatInt(oldChatID, 10)
+	newStr := strconv.FormatInt(newChatID, 10)
+	pipe := s.rdb.TxPipeline()
+	pipe.HSet(ctx, keyManagedGroup(newChatID), fields)
+	pipe.SAdd(ctx, keyManagedGroupsSet(), newStr)
+	pipe.SRem(ctx, keyManagedGroupsSet(), oldStr)
+	pipe.SAdd(ctx, keyManagedGroupsByCreator(migrated.CreatorID), newStr)
+	pipe.SRem(ctx, keyManagedGroupsByCreator(migrated.CreatorID), oldStr)
+
+	if len(tracked) > 0 {
+		args := make([]any, len(tracked))
+		for i, raw := range tracked {
+			args[i] = raw
+			if uid, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+				pipe.SAdd(ctx, keyUserTrackedGroups(uid), newStr)
+				pipe.SRem(ctx, keyUserTrackedGroups(uid), oldStr)
+			}
+		}
+		pipe.SAdd(ctx, keyTrackedGroupMembers(newChatID), args...)
+	}
+	if len(untracked) > 0 {
+		args := make([]any, len(untracked))
+		for i, raw := range untracked {
+			args[i] = raw
+		}
+		pipe.SAdd(ctx, keyUntrackedGroupMembers(newChatID), args...)
+	}
+	if len(tagged) > 0 {
+		args := make([]any, len(tagged))
+		for i, raw := range tagged {
+			args[i] = raw
+		}
+		pipe.SAdd(ctx, keyManagedMemberTags(newChatID), args...)
+	}
+	for uid, vals := range metaVals {
+		cloned := maps.Clone(vals)
+		cloned["group_chat_id"] = newStr
+		pipe.HSet(ctx, keyTrackedGroupMemberMeta(newChatID, uid), cloned)
+	}
+	for uid, vals := range tagVals {
+		cloned := maps.Clone(vals)
+		cloned["chat_id"] = newStr
+		pipe.HSet(ctx, keyManagedMemberTag(newChatID, uid), cloned)
+	}
+
+	keysToDel := make([]string, 0, len(metaUIDs)+len(tagIDs)+4)
+	for _, uid := range metaUIDs {
+		keysToDel = append(keysToDel, keyTrackedGroupMemberMeta(oldChatID, uid))
+	}
+	for _, uid := range tagIDs {
+		keysToDel = append(keysToDel, keyManagedMemberTag(oldChatID, uid))
+	}
+	keysToDel = append(keysToDel,
+		keyManagedGroup(oldChatID),
+		keyTrackedGroupMembers(oldChatID),
+		keyUntrackedGroupMembers(oldChatID),
+		keyManagedMemberTags(oldChatID),
+	)
+	for start := 0; start < len(keysToDel); start += blocklistBatchSize {
+		end := min(start+blocklistBatchSize, len(keysToDel))
+		pipe.Del(ctx, keysToDel[start:end]...)
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return core.ManagedGroup{}, false, fmt.Errorf("redis exec migrate managed group: %w", err)
+	}
+
+	s.reads.invalidateGroups()
+	s.reads.trackedMembers.invalidate(oldChatID)
+	s.reads.trackedMembers.invalidate(newChatID)
+	s.reads.untrackedMembers.invalidate(oldChatID)
+	s.reads.untrackedMembers.invalidate(newChatID)
+	s.reads.invalidateMemberTags(oldChatID)
+	s.reads.invalidateMemberTags(newChatID)
+	return migrated, true, nil
 }

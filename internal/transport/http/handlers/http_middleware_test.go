@@ -59,7 +59,7 @@ func TestFixedWindowRateLimiter(t *testing.T) {
 func TestSecurityHeaders(t *testing.T) {
 	t.Parallel()
 
-	h := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	h := SecurityHeaders("/app/creator", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/x", nil)
@@ -77,6 +77,35 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 	if rec.Header().Get("Content-Security-Policy") == "" {
 		t.Fatal("missing Content-Security-Policy")
+	}
+
+	webReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/", nil)
+	webRec := httptest.NewRecorder()
+	h.ServeHTTP(webRec, webReq)
+	if webRec.Header().Get("X-Frame-Options") != "" {
+		t.Fatalf("webapp X-Frame-Options = %q, want empty", webRec.Header().Get("X-Frame-Options"))
+	}
+	if webRec.Header().Get("Content-Security-Policy") == "" {
+		t.Fatal("missing webapp Content-Security-Policy")
+	}
+
+	// Sibling prefix must NOT get relaxed WebApp CSP.
+	sibReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator-evil", nil)
+	sibRec := httptest.NewRecorder()
+	h.ServeHTTP(sibRec, sibReq)
+	if sibRec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("sibling X-Frame-Options = %q, want DENY", sibRec.Header().Get("X-Frame-Options"))
+	}
+
+	// Mini App JSON API routes keep strict non-frameable no-store headers.
+	apiReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/api/status", nil)
+	apiRec := httptest.NewRecorder()
+	h.ServeHTTP(apiRec, apiReq)
+	if apiRec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("webapp api X-Frame-Options = %q, want DENY", apiRec.Header().Get("X-Frame-Options"))
+	}
+	if apiRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("webapp api Cache-Control = %q, want no-store", apiRec.Header().Get("Cache-Control"))
 	}
 }
 

@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -43,7 +44,7 @@ func (s *Store) parseCreatorHash(vals map[string]string, fallbackID string) core
 			"updated_at_raw", vals["updated_at"],
 			"error", err,
 		)
-		updatedAt = time.Now().UTC()
+		updatedAt = clock.Now()
 	}
 	c := core.Creator{
 		ID:                   vals["id"],
@@ -344,7 +345,7 @@ func (s *Store) UpsertCreator(ctx context.Context, c core.Creator) error {
 		"access_token":           c.AccessToken,
 		"refresh_token":          c.RefreshToken,
 		"granted_scopes":         strings.Join(c.GrantedScopes, ","),
-		"updated_at":             time.Now().UTC().Format(time.RFC3339),
+		"updated_at":             clock.Now().Format(time.RFC3339),
 		"auth_status":            string(c.AuthStatus),
 		"auth_error_code":        c.AuthErrorCode,
 		"blocklist_sync_enabled": boolToRedis(c.BlocklistSyncEnabled),
@@ -412,6 +413,9 @@ func (s *Store) DeleteCreatorData(ctx context.Context, ownerTelegramID int64) (d
 			return 0, nil, err
 		}
 	}
+	if err := s.DeleteSubscriptionEndGraceForCreator(ctx, c.ID); err != nil {
+		return 0, nil, err
+	}
 
 	name := c.TwitchDisplayName
 	if strings.TrimSpace(name) == "" {
@@ -422,7 +426,7 @@ func (s *Store) DeleteCreatorData(ctx context.Context, ownerTelegramID int64) (d
 
 // UpdateCreatorTokens replaces the creator's OAuth access and refresh tokens.
 func (s *Store) UpdateCreatorTokens(ctx context.Context, creatorID, accessToken, refreshToken string, grantedScopes []string) error {
-	now := time.Now().UTC().Truncate(time.Second)
+	now := clock.Now().Truncate(time.Second)
 	fields := map[string]any{
 		"access_token": accessToken,
 		"updated_at":   now.Format(time.RFC3339),
@@ -517,7 +521,7 @@ func (s *Store) UpdateCreatorLastBanSync(ctx context.Context, creatorID string, 
 func (s *Store) UpdateCreatorBlocklistSyncEnabled(ctx context.Context, creatorID string, enabled bool) error {
 	fields := map[string]any{
 		"blocklist_sync_enabled": boolToRedis(enabled),
-		"updated_at":             time.Now().UTC().Format(time.RFC3339),
+		"updated_at":             clock.Now().Format(time.RFC3339),
 	}
 	if err := s.rdb.HSet(ctx, keyCreator(creatorID), fields).Err(); err != nil {
 		return fmt.Errorf("redis hset creator blocklist sync enabled: %w", err)
@@ -529,7 +533,7 @@ func (s *Store) UpdateCreatorBlocklistSyncEnabled(ctx context.Context, creatorID
 func (s *Store) UpdateCreatorSubscriptionEndGrace(ctx context.Context, creatorID string, grace core.SubscriptionEndGrace) error {
 	fields := map[string]any{
 		"subscription_end_grace": string(parseSubscriptionEndGrace(string(grace))),
-		"updated_at":             time.Now().UTC().Format(time.RFC3339),
+		"updated_at":             clock.Now().Format(time.RFC3339),
 	}
 	if err := s.rdb.HSet(ctx, keyCreator(creatorID), fields).Err(); err != nil {
 		return fmt.Errorf("redis hset creator subscription-end grace: %w", err)

@@ -252,12 +252,11 @@ func TestRegisterTelegramHandlersCreatorManageGroupsFlow(t *testing.T) {
 	})
 
 	body = h.caller.lastEditMessageBody()
-	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyPickCallback(-1001, core.GroupPolicyObserve))
-	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyPickCallback(-1001, core.GroupPolicyObserveWarn))
+	// Allow is already active for -1001 so it is disabled; grace and kick open confirm.
 	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyPickCallback(-1001, core.GroupPolicyKick))
 	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyPickCallback(-1001, core.GroupPolicyGraceWeek))
 	h.assertEditMessageHasCallback(t, body, creatorGroupPickCallback(-1001))
-	h.assertEditMessageTextContains(t, body, "Change group policy")
+	h.assertEditMessageTextContains(t, body, "Unverified members")
 
 	h.handleUpdate(t, telego.Update{
 		UpdateID: 37,
@@ -305,16 +304,16 @@ func TestRegisterTelegramHandlersCreatorManageGroupsFlow(t *testing.T) {
 
 	body = h.caller.lastEditMessageBody()
 	h.assertEditMessageLacksCallback(t, body, creatorGroupPickCallback(-1001))
-	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyOpenCallback(-1002))
-	h.assertEditMessageHasCallback(t, body, creatorGroupConfirmCallback(-1002))
+	h.assertEditMessageHasCallback(t, body, creatorGroupPickCallback(-1002))
+	h.assertEditMessageHasCallback(t, body, creatorLinkGroupOpenCallback())
 	h.assertEditMessageHasCallback(t, body, creatorMenuCallback())
-	h.assertEditMessageTextContains(t, body, "VIP Two")
+	h.assertEditMessageTextContains(t, body, "Manage groups")
 	if h.store.hasManagedGroup(-1001) {
 		t.Fatal("managed group -1001 still present after creator menu unregister")
 	}
 }
 
-func TestRegisterTelegramHandlersCreatorSingleGroupGoesStraightToSettings(t *testing.T) {
+func TestRegisterTelegramHandlersCreatorManageGroupsAlwaysShowsGroupList(t *testing.T) {
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
@@ -349,12 +348,10 @@ func TestRegisterTelegramHandlersCreatorSingleGroupGoesStraightToSettings(t *tes
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyOpenCallback(-1001))
-	h.assertEditMessageHasCallback(t, body, creatorGroupConfirmCallback(-1001))
+	h.assertEditMessageHasCallback(t, body, creatorGroupPickCallback(-1001))
+	h.assertEditMessageHasCallback(t, body, creatorLinkGroupOpenCallback())
 	h.assertEditMessageHasCallback(t, body, creatorMenuCallback())
-	h.assertEditMessageLacksCallback(t, body, creatorGroupPickCallback(-1001))
-	h.assertEditMessageTextContains(t, body, "Group settings")
-	h.assertEditMessageTextContains(t, body, "VIP One")
+	h.assertEditMessageTextContains(t, body, "Manage groups")
 }
 
 func TestRegisterTelegramHandlersCreatorGroupPolicyUpdateFlow(t *testing.T) {
@@ -426,7 +423,8 @@ func TestRegisterTelegramHandlersCreatorGroupPolicyUpdateFlow(t *testing.T) {
 
 	body = h.caller.lastEditMessageBody()
 	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyExecuteCallback(-1003, core.GroupPolicyKick))
-	h.assertEditMessageTextContains(t, body, "Change group policy?")
+	h.assertEditMessageTextContains(t, body, "Apply stricter policy?")
+	h.assertEditMessageTextContains(t, body, "Affected unverified members")
 
 	h.handleUpdate(t, telego.Update{
 		UpdateID: 41,
@@ -536,7 +534,8 @@ func TestRegisterTelegramHandlersCreatorGroupPolicyUpdateNotManaged(t *testing.T
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageTextContains(t, body, "Creator setup not completed")
+	h.assertEditMessageTextContains(t, body, "Manage groups")
+	h.assertEditMessageHasCallback(t, body, creatorLinkGroupOpenCallback())
 }
 
 func TestRegisterTelegramHandlersCreatorGroupPolicyUpdateNotOwner(t *testing.T) {
@@ -569,7 +568,8 @@ func TestRegisterTelegramHandlersCreatorGroupPolicyUpdateNotOwner(t *testing.T) 
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageTextContains(t, body, "Creator setup not completed")
+	h.assertEditMessageTextContains(t, body, "Manage groups")
+	h.assertEditMessageHasCallback(t, body, creatorLinkGroupOpenCallback())
 }
 
 func TestRegisterTelegramHandlersCreatorGroupPolicyUpdateUnchanged(t *testing.T) {
@@ -606,7 +606,7 @@ func TestRegisterTelegramHandlersCreatorGroupPolicyUpdateUnchanged(t *testing.T)
 	h.assertEditMessageHasCallback(t, body, creatorGroupPolicyOpenCallback(-1005))
 }
 
-func TestRegisterTelegramHandlersResetViewerOriginBackReturnsViewerMenu(t *testing.T) {
+func TestRegisterTelegramHandlersResetBothRolesBackReturnsViewerMenu(t *testing.T) {
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
@@ -625,7 +625,7 @@ func TestRegisterTelegramHandlersResetViewerOriginBackReturnsViewerMenu(t *testi
 		UpdateID: 34,
 		CallbackQuery: &telego.CallbackQuery{
 			ID:   "cb-reset-viewer",
-			Data: resetOpenCallback(resetOriginViewer),
+			Data: resetOpenCallback(),
 			From: telego.User{
 				ID:           55,
 				LanguageCode: "en",
@@ -641,15 +641,17 @@ func TestRegisterTelegramHandlersResetViewerOriginBackReturnsViewerMenu(t *testi
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageHasCallback(t, body, resetPickCallback(resetOriginViewer, resetScopeViewer))
-	h.assertEditMessageHasCallback(t, body, resetExportCallback(resetOriginViewer))
-	h.assertEditMessageHasCallback(t, body, resetMenuCallback(resetOriginViewer))
+	h.assertEditMessageHasCallback(t, body, resetPickCallback(resetScopeViewer))
+	h.assertEditMessageHasCallback(t, body, resetPickCallback(resetScopeCreator))
+	h.assertEditMessageHasCallback(t, body, resetPickCallback(resetScopeBoth))
+	h.assertEditMessageLacksCallback(t, body, resetExportCallback())
+	h.assertEditMessageHasCallback(t, body, resetMenuCallback())
 
 	h.handleUpdate(t, telego.Update{
 		UpdateID: 35,
 		CallbackQuery: &telego.CallbackQuery{
 			ID:   "cb-reset-viewer-back",
-			Data: resetMenuCallback(resetOriginViewer),
+			Data: resetMenuCallback(),
 			From: telego.User{
 				ID:           55,
 				LanguageCode: "en",
@@ -669,15 +671,10 @@ func TestRegisterTelegramHandlersResetViewerOriginBackReturnsViewerMenu(t *testi
 	h.assertEditMessageLacksCallback(t, body, creatorRefreshCallback())
 }
 
-func TestRegisterTelegramHandlersResetCreatorOriginBackReturnsCreatorMenu(t *testing.T) {
+func TestRegisterTelegramHandlersResetCreatorOnlyGoesStraightToConfirmAndBackReturnsCreatorMenu(t *testing.T) {
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
-	h.store.setViewerIdentity(core.UserIdentity{
-		TelegramUserID: 77,
-		TwitchUserID:   "viewer-1",
-		TwitchLogin:    "viewer_login",
-	})
 	h.store.setOwnedCreator(core.Creator{
 		ID:              "creator-1",
 		TwitchLogin:     "streamer",
@@ -688,7 +685,7 @@ func TestRegisterTelegramHandlersResetCreatorOriginBackReturnsCreatorMenu(t *tes
 		UpdateID: 36,
 		CallbackQuery: &telego.CallbackQuery{
 			ID:   "cb-reset-creator",
-			Data: resetOpenCallback(resetOriginCreator),
+			Data: resetOpenCallback(),
 			From: telego.User{
 				ID:           77,
 				LanguageCode: "en",
@@ -704,15 +701,14 @@ func TestRegisterTelegramHandlersResetCreatorOriginBackReturnsCreatorMenu(t *tes
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageHasCallback(t, body, resetPickCallback(resetOriginCreator, resetScopeViewer))
-	h.assertEditMessageHasCallback(t, body, resetExportCallback(resetOriginCreator))
-	h.assertEditMessageHasCallback(t, body, resetMenuCallback(resetOriginCreator))
+	h.assertEditMessageHasCallback(t, body, resetExecuteCallback(resetScopeCreator))
+	h.assertEditMessageHasCallback(t, body, resetBackCallback())
 
 	h.handleUpdate(t, telego.Update{
 		UpdateID: 37,
 		CallbackQuery: &telego.CallbackQuery{
 			ID:   "cb-reset-creator-back",
-			Data: resetMenuCallback(resetOriginCreator),
+			Data: resetBackCallback(),
 			From: telego.User{
 				ID:           77,
 				LanguageCode: "en",
@@ -732,7 +728,7 @@ func TestRegisterTelegramHandlersResetCreatorOriginBackReturnsCreatorMenu(t *tes
 	h.assertEditMessageLacksCallback(t, body, viewerRefreshCallback())
 }
 
-func TestRegisterTelegramHandlersResetCreatorShowsMemberActionPickerWhenManagedGroupsExist(t *testing.T) {
+func TestRegisterTelegramHandlersResetCreatorConfirmShowsKeepAndKickWhenManagedGroupsExist(t *testing.T) {
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
@@ -751,7 +747,7 @@ func TestRegisterTelegramHandlersResetCreatorShowsMemberActionPickerWhenManagedG
 		UpdateID: 38,
 		CallbackQuery: &telego.CallbackQuery{
 			ID:   "cb-reset-creator-pick",
-			Data: resetPickCallback(resetOriginCreator, resetScopeCreator),
+			Data: resetPickCallback(resetScopeCreator),
 			From: telego.User{
 				ID:           77,
 				LanguageCode: "en",
@@ -767,11 +763,11 @@ func TestRegisterTelegramHandlersResetCreatorShowsMemberActionPickerWhenManagedG
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageHasCallback(t, body, resetActionPickCallback(resetOriginCreator, resetScopeCreator, core.CreatorResetKeepMembers))
-	h.assertEditMessageHasCallback(t, body, resetActionPickCallback(resetOriginCreator, resetScopeCreator, core.CreatorResetKickTrackedMembers))
+	h.assertEditMessageHasCallback(t, body, resetExecuteWithActionCallback(resetScopeCreator, core.CreatorResetKeepMembers))
+	h.assertEditMessageHasCallback(t, body, resetExecuteWithActionCallback(resetScopeCreator, core.CreatorResetKickTrackedMembers))
 }
 
-func TestRegisterTelegramHandlersResetCreatorWithoutGroupsSkipsMemberActionPicker(t *testing.T) {
+func TestRegisterTelegramHandlersResetCreatorWithoutGroupsShowsSingleConfirmButton(t *testing.T) {
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
@@ -785,7 +781,7 @@ func TestRegisterTelegramHandlersResetCreatorWithoutGroupsSkipsMemberActionPicke
 		UpdateID: 39,
 		CallbackQuery: &telego.CallbackQuery{
 			ID:   "cb-reset-creator-pick-no-groups",
-			Data: resetPickCallback(resetOriginCreator, resetScopeCreator),
+			Data: resetPickCallback(resetScopeCreator),
 			From: telego.User{
 				ID:           77,
 				LanguageCode: "en",
@@ -801,8 +797,8 @@ func TestRegisterTelegramHandlersResetCreatorWithoutGroupsSkipsMemberActionPicke
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageHasCallback(t, body, resetExecuteCallback(resetOriginCreator, resetScopeCreator))
-	h.assertEditMessageLacksCallback(t, body, resetActionPickCallback(resetOriginCreator, resetScopeCreator, core.CreatorResetKeepMembers))
+	h.assertEditMessageHasCallback(t, body, resetExecuteCallback(resetScopeCreator))
+	h.assertEditMessageLacksCallback(t, body, resetExecuteWithActionCallback(resetScopeCreator, core.CreatorResetKeepMembers))
 }
 
 func TestRegisterTelegramHandlersApprovesJoinRequest(t *testing.T) {
@@ -1064,11 +1060,9 @@ func TestRegisterTelegramHandlersRegisterGroupAlwaysPromptsForPolicy(t *testing.
 	})
 
 	body := h.caller.lastSendMessageBody()
-	h.assertEditMessageTextContains(t, body, "Step 4 of 4")
-	h.assertEditMessageTextContains(t, body, "Choose the group policy")
+	h.assertEditMessageTextContains(t, body, "Choose how to handle unverified members")
 	h.assertEditMessageLacksCallback(t, body, creatorRefreshCallback())
 	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyObserve))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyObserveWarn))
 	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyKick))
 	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1005, 0, core.GroupPolicyGraceWeek))
 	h.assertEmittedEvent(t, events.NameTelegramCommand, "", map[string]string{"command": "linkgroup", "chat_type": "group"})
@@ -1114,11 +1108,9 @@ func TestRegisterTelegramHandlersRegisterGroupPromptIncludesExistingMemberWarnin
 	})
 
 	body := h.caller.lastSendMessageBody()
-	h.assertEditMessageTextContains(t, body, "Step 4 of 4")
-	h.assertEditMessageTextContains(t, body, "Choose the group policy")
+	h.assertEditMessageTextContains(t, body, "Choose how to handle unverified members")
 	h.assertEditMessageTextContains(t, body, "4 existing non-admin members detected")
 	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyObserve))
-	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyObserveWarn))
 	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyKick))
 	h.assertEditMessageHasCallback(t, body, groupRegisterPolicyCallback(-1006, 0, core.GroupPolicyGraceWeek))
 	if h.store.hasManagedGroup(-1006) {
@@ -1177,10 +1169,11 @@ func TestRegisterTelegramHandlersRegisterGroupPolicyCallbackRegistersGroup(t *te
 	h.assertEmittedEvent(t, events.NameGroupRegistration, "registered", nil)
 }
 
-func TestRegisterTelegramHandlersUnregisterGroupCommand(t *testing.T) {
+func TestRegisterTelegramHandlersUnregisterGroupCommandSendsEphemeralDMDeepLink(t *testing.T) {
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
+	h.caller.setBotUserID()
 	h.store.setOwnedCreator(core.Creator{
 		ID:              "creator-1",
 		TwitchLogin:     "streamer",
@@ -1209,10 +1202,18 @@ func TestRegisterTelegramHandlersUnregisterGroupCommand(t *testing.T) {
 		},
 	})
 
-	h.caller.assertExactMethods(t, "sendMessage")
-	body := h.caller.lastSendMessageBody()
-	h.assertSendMessageHasCallback(t, body, groupUnregisterExecuteCallback(-10077, core.CreatorResetKeepMembers))
-	h.assertSendMessageHasCallback(t, body, groupUnregisterExecuteCallback(-10077, core.CreatorResetKickTrackedMembers))
+	h.caller.assertExactMethods(t, "getMe", "sendMessage")
+	var body map[string]any
+	if err := json.Unmarshal(h.caller.lastSendMessageBody(), &body); err != nil {
+		t.Fatalf("json.Unmarshal(sendMessage body) error = %v", err)
+	}
+	eph, ok := body["ephemeral_message_parameters"].(map[string]any)
+	if !ok || eph["receiver_user_id"] != float64(77) {
+		t.Fatalf("ephemeral_message_parameters = %#v, want receiver_user_id=77", body["ephemeral_message_parameters"])
+	}
+	if !strings.Contains(string(h.caller.lastSendMessageBody()), "start=unlink_-10077") {
+		t.Fatalf("sendMessage body = %s, want start=unlink_-10077 deep link", string(h.caller.lastSendMessageBody()))
+	}
 }
 
 func TestRegisterTelegramHandlersChatMemberJoinTracksUntrackedUser(t *testing.T) {
@@ -1270,7 +1271,7 @@ func TestRegisterTelegramHandlersChatMemberJoinSetsUntrackedTagWhenEnabled(t *te
 		},
 	})
 
-	h.caller.assertExactMethods(t, "setChatMemberTag")
+	h.caller.assertExactMethods(t, "setChatMemberTag", "getMe", "sendMessage", "getChatAdministrators")
 	var body struct {
 		UserID int64  `json:"user_id"`
 		Tag    string `json:"tag"`
@@ -1287,6 +1288,10 @@ func TestRegisterTelegramHandlersChatMemberJoinKicksObservedUnverifiedUserWhenPo
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
+	h.caller.setChatAdministrators(json.RawMessage(`[
+		{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}},
+		{"status":"administrator","user":{"id":999,"is_bot":true,"first_name":"ImSub"}}
+	]`))
 	h.store.setManagedGroup(core.ManagedGroup{
 		ChatID:    -10034,
 		CreatorID: "creator-1",
@@ -1310,13 +1315,27 @@ func TestRegisterTelegramHandlersChatMemberJoinKicksObservedUnverifiedUserWhenPo
 		},
 	})
 
-	h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember")
+	// Expect ban + unban + best-effort DM to 702 + getChatAdministrators + ephemeral admin notice to 77.
+	h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember", "sendMessage", "getChatAdministrators", "sendMessage")
+	var lastBody map[string]any
+	if err := json.Unmarshal(h.caller.lastSendMessageBody(), &lastBody); err != nil {
+		t.Fatalf("json.Unmarshal(admin notice) error = %v", err)
+	}
+	eph, ok := lastBody["ephemeral_message_parameters"].(map[string]any)
+	if !ok || eph["receiver_user_id"] != float64(77) {
+		t.Fatalf("admin notice ephemeral = %#v, want receiver_user_id=77", lastBody["ephemeral_message_parameters"])
+	}
 }
 
-func TestRegisterTelegramHandlersChatMemberJoinWarnsInRegistrationThreadWhenPolicyIsObserveWarn(t *testing.T) {
+func TestRegisterTelegramHandlersChatMemberJoinSendsEphemeralNoticesInRegistrationThread(t *testing.T) {
 	t.Parallel()
 
 	h := newRouteTestHarness(t)
+	h.caller.setBotUserID()
+	h.caller.setChatAdministrators(json.RawMessage(`[
+		{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}},
+		{"status":"administrator","user":{"id":999,"is_bot":true,"first_name":"ImSub"}}
+	]`))
 	h.store.setOwnedCreator(core.Creator{
 		ID:              "creator-1",
 		TwitchLogin:     "streamer",
@@ -1350,7 +1369,8 @@ func TestRegisterTelegramHandlersChatMemberJoinWarnsInRegistrationThreadWhenPoli
 		},
 	})
 
-	h.caller.assertExactMethods(t, "sendMessage")
+	// Expect getMe + ephemeral user notice + getChatAdministrators + ephemeral admin notice (no public posts!).
+	h.caller.assertExactMethods(t, "getMe", "sendMessage", "getChatAdministrators", "sendMessage")
 	var body map[string]any
 	if err := json.Unmarshal(h.caller.lastSendMessageBody(), &body); err != nil {
 		t.Fatalf("json.Unmarshal(sendMessage body) error = %v", err)
@@ -1358,8 +1378,12 @@ func TestRegisterTelegramHandlersChatMemberJoinWarnsInRegistrationThreadWhenPoli
 	if got := body["message_thread_id"]; got != float64(321) {
 		t.Fatalf("sendMessage message_thread_id = %v, want 321", got)
 	}
-	if text, _ := body["text"].(string); !strings.Contains(text, `Ingresso di <a href="tg://user?id=703">amico</a> senza verifica dell'abbonamento.`) {
-		t.Fatalf("sendMessage text = %q, want warning copy", text)
+	eph, ok := body["ephemeral_message_parameters"].(map[string]any)
+	if !ok || eph["receiver_user_id"] != float64(77) {
+		t.Fatalf("admin notice ephemeral = %#v, want receiver_user_id=77", body["ephemeral_message_parameters"])
+	}
+	if text, _ := body["text"].(string); !strings.Contains(text, `<a href="tg://user?id=703">amico</a>`) {
+		t.Fatalf("sendMessage text = %q, want localized Italian warning copy", text)
 	}
 }
 
@@ -1852,4 +1876,207 @@ func TestRegisterTelegramHandlersMyChatMemberIgnoresNoStatusChange(t *testing.T)
 	if got := h.caller.lastSendMessageBody(); got != nil {
 		t.Fatalf("sendMessage body = %s, want nil", got)
 	}
+}
+
+func TestRegisterTelegramHandlersCreatorChatSharedOpensPrivatePolicyPicker(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.caller.setBotUserID()
+	h.store.setOwnedCreator(core.Creator{
+		ID:              "creator-1",
+		TwitchLogin:     "streamer",
+		OwnerTelegramID: 77,
+	})
+	h.caller.setChatMemberCount(4)
+	h.caller.setChatAdministrators(json.RawMessage(`[
+		{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}},
+		{"status":"administrator","user":{"id":999,"is_bot":true,"first_name":"ImSub"}}
+	]`))
+	h.caller.setChatMember(77, routeTestAdminMemberJSON(77, false, true, true))
+	h.caller.setChatMember(999, routeTestAdminMemberJSON(999, true, true, true))
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 120,
+		Message: &telego.Message{
+			MessageID: 55,
+			Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			From:      &telego.User{ID: 77, LanguageCode: "en"},
+			ChatShared: &telego.ChatShared{
+				RequestID: int(requestChatLinkGroupID),
+				ChatID:    -10081,
+				Title:     "Private VIP",
+			},
+		},
+	})
+
+	body := h.caller.lastSendMessageBody()
+	h.assertSendMessageHasCallback(t, body, creatorLinkGroupExecuteCallback(-10081, core.GroupPolicyObserve))
+	h.assertSendMessageHasCallback(t, body, creatorLinkGroupExecuteCallback(-10081, core.GroupPolicyGraceWeek))
+	h.assertSendMessageHasCallback(t, body, creatorLinkGroupExecuteCallback(-10081, core.GroupPolicyKick))
+}
+
+func TestRegisterTelegramHandlersStartDeepLinks(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.store.setOwnedCreator(core.Creator{
+		ID:              "creator-1",
+		TwitchLogin:     "streamer",
+		OwnerTelegramID: 77,
+	})
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10082,
+		CreatorID: "creator-1",
+		GroupName: "DeepLink VIP",
+	})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 121,
+		Message: &telego.Message{
+			MessageID: 56,
+			Text:      "/start unlink_-10082",
+			Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			From:      &telego.User{ID: 77, LanguageCode: "en"},
+		},
+	})
+
+	body := h.caller.lastSendMessageBody()
+	h.assertSendMessageHasCallback(t, body, creatorGroupExecuteWithActionCallback(-10082, core.CreatorResetKeepMembers))
+	h.assertSendMessageHasCallback(t, body, creatorGroupExecuteWithActionCallback(-10082, core.CreatorResetKickTrackedMembers))
+}
+
+func TestRegisterTelegramHandlersChatMemberRestrictedNonMemberAndPermissionEdit(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.caller.setBotUserID()
+	h.caller.setChatAdministrators(json.RawMessage(`[
+		{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}}
+	]`))
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10083,
+		CreatorID: "creator-1",
+		GroupName: "VIP",
+		Policy:    core.GroupPolicyObserve,
+	})
+
+	// Restricted with IsMember == false is a left/non-member, not a join.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 130,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10083, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 77},
+			OldChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 705, FirstName: "Bob"},
+			},
+			NewChatMember: &telego.ChatMemberRestricted{
+				Status:   telego.MemberStatusRestricted,
+				IsMember: false,
+				User:     telego.User{ID: 705, FirstName: "Bob"},
+			},
+		},
+	})
+	if h.caller.lastSendMessageBody() != nil {
+		t.Fatalf("restricted non-member triggered sendMessage: %s", h.caller.lastSendMessageBody())
+	}
+
+	// Muting an already-present unverified member (member -> restricted IsMember=true)
+	// must NOT re-announce them as a fresh join.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 131,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10083, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 77},
+			OldChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 706, FirstName: "Eve"},
+			},
+			NewChatMember: &telego.ChatMemberRestricted{
+				Status:   telego.MemberStatusRestricted,
+				IsMember: true,
+				User:     telego.User{ID: 706, FirstName: "Eve"},
+			},
+		},
+	})
+	if h.caller.lastSendMessageBody() != nil {
+		t.Fatalf("existing member permission edit triggered join notice: %s", h.caller.lastSendMessageBody())
+	}
+}
+
+func TestRegisterTelegramHandlersCreatorChatSharedRejectsWrongRequestIDAndChannel(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.caller.setBotUserID()
+	h.store.setOwnedCreator(core.Creator{
+		ID:              "creator-1",
+		TwitchLogin:     "streamer",
+		OwnerTelegramID: 77,
+	})
+
+	// Wrong RequestID must be ignored completely (no sendMessage).
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 132,
+		Message: &telego.Message{
+			MessageID: 60,
+			Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			From:      &telego.User{ID: 77, LanguageCode: "en"},
+			ChatShared: &telego.ChatShared{
+				RequestID: 999,
+				ChatID:    -10084,
+				Title:     "Wrong Request",
+			},
+		},
+	})
+	if h.caller.lastSendMessageBody() != nil {
+		t.Fatalf("wrong RequestID triggered sendMessage: %s", h.caller.lastSendMessageBody())
+	}
+
+	// Broadcast channel must be rejected even with matching RequestID.
+	h.caller.mu.Lock()
+	h.caller.getChatResult = json.RawMessage(`{"id":-10085,"type":"channel","title":"Announcements"}`)
+	h.caller.mu.Unlock()
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 133,
+		Message: &telego.Message{
+			MessageID: 61,
+			Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			From:      &telego.User{ID: 77, LanguageCode: "en"},
+			ChatShared: &telego.ChatShared{
+				RequestID: int(requestChatLinkGroupID),
+				ChatID:    -10085,
+				Title:     "Announcements",
+			},
+		},
+	})
+	body := parseSendMessageRequest(t, h.caller.lastSendMessageBody())
+	if !strings.Contains(body.Text, "Use this command in a group") {
+		t.Fatalf("channel rejection text = %q, want group-only error", body.Text)
+	}
+}
+
+func TestRegisterTelegramHandlersMigrateFromChatIDDoesNotTriggerGroupMessage(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -1000000000086,
+		CreatorID: "creator-1",
+		GroupName: "Upgraded VIP",
+		Policy:    core.GroupPolicyKick,
+	})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 134,
+		Message: &telego.Message{
+			MessageID:         70,
+			Chat:              telego.Chat{ID: -1000000000086, Type: telego.ChatTypeSupergroup},
+			From:              &telego.User{ID: 77, FirstName: "Owner"},
+			MigrateFromChatID: -86,
+		},
+	})
+	// Must NOT call banChatMember or sendMessage for the paired migration service message.
+	h.caller.assertExactMethods(t)
 }

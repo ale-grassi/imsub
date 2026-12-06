@@ -1,0 +1,49 @@
+=== SCENARIO: policy-switch-to-kick ===
+NOW: 2026-03-11T10:00:00Z
+
+--- CHATS ---
+
+[CHAT -1003 (supergroup) "Creator Forum"]
+MEMBERS: 100:creator, 999:administrator
+
+[CHAT -1002 (supergroup) "Patrons"]
+MEMBERS: 100:creator, 999:administrator
+
+[CHAT -1001 (supergroup) "VIP Lounge"]
+MEMBERS: 100:creator, 400:left, 999:administrator
+  #4 Alice: /linkgroup
+  #5 ImSub [edited]: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Group linked</b>\n\nSubscribers can now use the bot to connect to this group through <b>@imsub_sandbox_bot</b> or <b>t.me/imsub_sandbox_bot</b>.\n\n<b>Unverified members:</b> Allow
+    BTNS: Copy bot link(copy:https://t.me/imsub_sandbox_bot)
+  #6 ImSub [ephemeral->400]: ℹ️ <b>Subscribers-only group</b>\n\nYour Twitch subscription is not verified yet. Tap the button below to verify your subscription with ImSub.
+    BTNS: Verify subscription(url:https://t.me/imsub_sandbox_bot?start=verify)[primary]
+  #7 ImSub [ephemeral->100]: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Unverified member joined</b>\n\n<a href="tg://user?id=400">@dave_unlinked</a> joined without subscription verification. They are allowed to stay under the current policy.
+
+[CHAT 100 (private) "Alice"]
+  #1 Alice: /creator
+  #2 ImSub [deleted]: <tg-emoji emoji-id="5294339927318739359">🎙️</tg-emoji> <b>Set up your creator account</b>\n\n<tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Creator only</b>\nThese steps are only for creators who want to protect a group. If you want to join a group as a subscriber, use /start instead.\n\n<b>Setup flow</b>\n1. Connect your Twitch creator account\n2. Tap <b>Link a group</b> to select your Telegram group and grant bot permissions\n3. Choose how unverified members are handled\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch creator account, creator OAuth tokens, and managed-group settings to operate access control. Use /info to export your data or /reset to delete it.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /creator to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>
+    BTNS: Connect Creator Account(url:https://sandbox.local/auth/start/<STATE>)[primary]
+    BTNS: Copy bot link(copy:https://sandbox.local/auth/start/<STATE>)
+  #3 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Creator setup not completed</b>\n\nTap <b>Link a group</b> below to pick your Telegram group and grant ImSub admin rights automatically.\n\n<i>For forum groups with topics, add the bot to the group and run <code>/linkgroup</code> inside the topic.</i>\n\n<b>Setup status</b>\n• <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Twitch connection:</b> <b>Connected</b>\n• <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Managed groups:</b> No groups linked yet.\n• Last sync: <tg-emoji emoji-id="5359543311897998264">⏸️</tg-emoji> <b>Disabled</b>\n\n<b>Current data</b>\n<b>Account:</b> <code>AliceTV</code> (<a href="https://twitch.tv/alice_tv">twitch.tv/alice_tv</a>)\n<b>Active subscribers:</b> <b>0</b>\n<b>Synced banned users:</b> <b>0</b>\n\n<b>Managed groups</b>\n\nNo groups linked yet.
+    BTNS: Link a group(callback:creator:open:link_group)[primary]
+    BTNS: ⚙️ Open Settings App(webapp:https://sandbox.local/app/creator/)[success]
+    BTNS: Refresh(callback:creator:refresh) | Delete my data(callback:reset:open)
+  #8 Alice: /creator
+  #9 ImSub [edited]: <p><tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Group policy saved</b><br><br><b>Group:</b> VIP Lounge<br><b>Unverified members:</b> Remove now<br><br><tg-emoji emoji-id="5341715473882955310">⚙️</tg-emoji> <b>Group settings</b></p>\n<table bordered striped compact><caption>Current data</caption><tr><th>Group</th><td>VIP Lounge</td></tr><tr><th>Unverified members</th><td>Remove now</td></tr><tr><th>Current language</th><td>🇬🇧 English</td></tr><tr><th>Member tags</th><td>Disabled</td></tr><tr><th>Grace period</th><td>Remove now (inherited)</td></tr></table>
+    BTNS: Change policy(callback:creator:open:policy:-1001)
+    BTNS: Change language(callback:creator:open:language:-1001)
+    BTNS: Enable member tags(callback:creator:exec:member_tags:on:-1001)
+    BTNS: Change grace period(callback:creator:open:group_grace:-1001)
+    BTNS: Unlink group(callback:creator:open:group_confirm:-1001)[danger]
+    BTNS: Back(callback:creator:back:groups)
+
+--- EVENTSUBS ---
+  broadcaster="tw-alice" type=channel.subscribe status=enabled
+  broadcaster="tw-alice" type=channel.subscription.end status=enabled
+
+--- REDIS ---
+  imsub:creator:by_owner:100 (set) = [tw-alice]
+  imsub:creator:tw-alice (hash) = {access_token=access-<TOK>, auth_error_code=, auth_status=healthy, auth_status_changed_at=2026-03-11T10:00:00Z, blocklist_sync_enabled=0, granted_scopes=channel:read:subscriptions,moderation:read,channel:moderate, id=tw-alice, last_subscriber_sync_at=2026-03-11T10:00:00Z, owner_telegram_id=100, refresh_token=refresh-<TOK>, subscription_end_grace=off, twitch_display_name=AliceTV, twitch_login=alice_tv, updated_at=2026-03-11T10:00:00Z}
+  imsub:creators (set) = [tw-alice]
+  imsub:group:-1001 (hash) = {chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=kick, registered_at=2026-03-11T10:00:00Z, subscription_end_grace_override=, updated_at=2026-03-11T10:00:00Z}
+  imsub:groups (set) = [-1001]
+  imsub:groups:by_creator:tw-alice (set) = [-1001]

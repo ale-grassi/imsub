@@ -52,6 +52,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -79,6 +80,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -99,6 +101,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupReplyView(lang, msgGroupNotCreator, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -107,6 +110,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupPermissionsBlockedView(lang, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -205,36 +209,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 			c.dispatchGroupRegistrationFollowUp(ctx, lang, regRes)
 		}
 		return callbackAck(i18n.Translate(lang, msgCbGroupRegistered))
-	case callbackVerbExecute:
-		if action.resetAction == "" || c.groupUnregistration == nil {
-			setTelegramCallbackResponseResult(ctx, "unsupported")
-			c.log().Warn("unsupported group unregister callback action", "telegram_user_id", userID, "verb", action.verb, "action", action.resetAction, "chat_id", action.chatID)
-			return noCallbackFeedback()
-		}
-		res, err := c.groupUnregistration.UnregisterGroup(ctx, userID, chatID, action.resetAction)
-		if err != nil {
-			setTelegramCallbackResponseResult(ctx, "error")
-			c.log().Warn("UnregisterGroup from group callback failed", "chat_id", chatID, "owner_telegram_id", userID, "action", action.resetAction, "error", err)
-			return noCallbackFeedback()
-		}
-		switch res.Outcome {
-		case usecase.UnregisterGroupOutcomeNotManaged:
-			setTelegramCallbackResponseResult(ctx, "managed_noop")
-			return noCallbackFeedback()
-		case usecase.UnregisterGroupOutcomeNotOwner:
-			setTelegramCallbackResponseResult(ctx, "not_owner")
-			return callbackAlert(i18n.Translate(lang, msgGroupUnregisterNotOwner))
-		case usecase.UnregisterGroupOutcomeUnregistered, usecase.UnregisterGroupOutcomeUnregisteredCleanupLag:
-			setTelegramCallbackResponseResult(ctx, "unregistered")
-		default:
-			setTelegramCallbackResponseResult(ctx, "unsupported")
-			c.log().Warn("unsupported group unregistration outcome from callback", "chat_id", chatID, "outcome", res.Outcome)
-			return noCallbackFeedback()
-		}
-		view := buildGroupUnregisteredView(lang, editMsgID)
-		c.reply(ctx, chatID, editMsgID, view.text, &view.opts)
-		return noCallbackFeedback()
-	case callbackVerbRefresh, callbackVerbRegister, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbCancel, callbackVerbExport:
+	case callbackVerbRefresh, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbExecute, callbackVerbExport:
 		setTelegramCallbackResponseResult(ctx, "unsupported")
 		c.log().Warn("known but unsupported group callback verb", "telegram_user_id", userID, "verb", action.verb, "chat_id", action.chatID)
 		return noCallbackFeedback()
@@ -302,22 +277,33 @@ func (c *Bot) onUnregisterCommand(ctx *tghandler.Context, msg telego.Message) er
 		c.log().Warn("OwnedCreatorForUser failed before unregister prompt", "chat_id", msg.Chat.ID, "owner_telegram_id", msg.From.ID, "error", err)
 		return nil
 	}
+	ephemeralUID := ephemeralReplyUserID(msg)
+	if ephemeralUID == 0 {
+		setTelegramCommandResponseResult(ctx, "ignored")
+		c.observeTelegramCommandResponse(ctx, "ignored")
+		return nil
+	}
 	if !ok || group.CreatorID != creator.ID {
-		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.EphemeralUserID = ephemeralUID
+		view.opts.EphemeralStrict = true
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
 
-	prompt := buildGroupUnregisterPromptView(lang, msg.MessageID, msg.Chat.ID)
+	prompt := buildGroupUnlinkDMPromptView(lang, msg.MessageID, msg.Chat.ID, singleManagedGroupLabel(group), c.botUsername(ctx))
 	prompt.opts.MessageThreadID = threadID
+	prompt.opts.EphemeralUserID = ephemeralUID
+	prompt.opts.EphemeralStrict = true
+	prompt.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 	c.sendMsg(ctx, msg.Chat.ID, prompt.text, &prompt.opts)
 	return nil
 }
 
-func (c *Bot) activateCreatorOnFirstGroupRegistration(parent context.Context, creator core.Creator, lang string) {
+func (c *Bot) activateCreatorOnFirstGroupRegistration(parent context.Context, creator core.Creator, lang string) bool {
 	if parent == nil {
 		c.log().Warn("Activate creator called with nil context", "creator_id", creator.ID)
-		return
+		return false
 	}
 	baseCtx := context.WithoutCancel(parent)
 	ctx, cancel := context.WithTimeout(baseCtx, 3*time.Minute)
@@ -328,35 +314,48 @@ func (c *Bot) activateCreatorOnFirstGroupRegistration(parent context.Context, cr
 		if notifyErr := c.sendCreatorReconnectPrompt(baseCtx, creator.OwnerTelegramID, lang); notifyErr != nil {
 			c.log().Warn("creator reconnect prompt failed after first group registration", "creator_id", creator.ID, "owner_telegram_id", creator.OwnerTelegramID, "error", notifyErr)
 		}
-		return
+		return false
 	}
 	c.log().Info("creator activated on first group registration", "creator_id", creator.ID, "subscriber_count", res.SubscriberCount)
+	return true
 }
 
 func (c *Bot) dispatchGroupRegistrationFollowUp(ctx context.Context, lang string, regRes usecase.RegisterGroupResult) {
 	shouldBootstrap := regRes.Outcome == usecase.RegisterGroupOutcomeRegistered
-	if !regRes.FollowUp.NeedsActivation && !regRes.FollowUp.NeedsSettingsCheck && !shouldBootstrap {
+	needsActivation := regRes.FollowUp.NeedsActivation && c.creatorActivation != nil
+	if !needsActivation && !regRes.FollowUp.NeedsSettingsCheck && !shouldBootstrap {
 		return
 	}
-	if regRes.FollowUp.NeedsActivation && c.creatorActivation != nil {
-		c.runBackground(context.WithoutCancel(ctx), func(bg context.Context) {
-			c.activateCreatorOnFirstGroupRegistration(bg, regRes.Creator, lang)
-		})
+	runBootstrap := false
+	if shouldBootstrap {
+		if c.groupBootstrap == nil {
+			c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "disabled", "mtproto_not_configured")
+			c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", "mtproto_not_configured")
+		} else if supported, reason := c.groupBootstrapSupport(ctx, regRes.ExistingGroup); !supported {
+			c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "unsupported", reason)
+			c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", reason)
+		} else {
+			runBootstrap = true
+		}
 	}
-	if !shouldBootstrap {
+	if !needsActivation && !runBootstrap {
 		return
 	}
-	if c.groupBootstrap == nil {
-		c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "disabled", "mtproto_not_configured")
-		c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", "mtproto_not_configured")
-		return
-	}
-	if supported, reason := c.groupBootstrapSupport(ctx, regRes.ExistingGroup); !supported {
-		c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "unsupported", reason)
-		c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", reason)
-		return
-	}
+	// Run creator activation (initial Twitch subscriber dump) BEFORE MTProto
+	// group bootstrap in the same background sequence so kick-policy bootstrap
+	// never classifies existing subscribers against an unpopulated snapshot.
 	c.runBackground(context.WithoutCancel(ctx), func(bg context.Context) {
+		if needsActivation {
+			activated := c.activateCreatorOnFirstGroupRegistration(bg, regRes.Creator, lang)
+			if !activated && runBootstrap && regRes.ExistingGroup.Policy == core.GroupPolicyKick {
+				c.emitGroupBootstrapOutcome(bg, regRes.ExistingGroup, "skipped", "activation_failed")
+				c.log().Warn("group mtproto kick bootstrap skipped because creator activation failed", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID)
+				return
+			}
+		}
+		if !runBootstrap {
+			return
+		}
 		bootstrapCtx, cancel := context.WithTimeout(bg, groupBootstrapTimeout)
 		defer cancel()
 		if err := c.groupBootstrap.BootstrapGroup(bootstrapCtx, regRes.ExistingGroup); err != nil {

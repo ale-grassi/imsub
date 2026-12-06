@@ -35,9 +35,15 @@ var (
 	errEventSubDelete      = errors.New("eventsub delete failed")
 	errSubList             = errors.New("subscriptions list failed")
 	errBannedUsersList     = errors.New("banned users list failed")
+	errEventSubListPages   = errors.New("eventsub list exceeded max pagination pages")
 )
 
 const appTokenRefreshSkew = 30 * time.Second
+
+// eventSubListMaxPages bounds EventSub subscription list pagination so a
+// non-terminating cursor (Twitch bug or malformed response) can't hang the
+// calling background job indefinitely.
+const eventSubListMaxPages = 100
 
 const (
 	// Bounds on Helix request attempts: one initial try plus retries on 429
@@ -479,7 +485,10 @@ func (c *Client) EnabledEventSubTypes(ctx context.Context, creatorID string) (ma
 		core.EventTypeChannelSubEnd:    false,
 	}
 	var cursor string
-	for {
+	for page := 0; ; page++ {
+		if page >= eventSubListMaxPages {
+			return nil, fmt.Errorf("%w: creator %s", errEventSubListPages, creatorID)
+		}
 		endpoint := "https://api.twitch.tv/helix/eventsub/subscriptions?first=100"
 		endpoint += "&user_id=" + url.QueryEscape(creatorID)
 		if cursor != "" {
@@ -537,7 +546,10 @@ func (c *Client) EnabledEventSubTypes(ctx context.Context, creatorID string) (ma
 func (c *Client) ListEventSubs(ctx context.Context, opts core.ListEventSubsOpts) ([]core.EventSubSubscription, error) {
 	var all []core.EventSubSubscription
 	var cursor string
-	for {
+	for page := 0; ; page++ {
+		if page >= eventSubListMaxPages {
+			return nil, fmt.Errorf("%w: user %s", errEventSubListPages, opts.UserID)
+		}
 		endpoint := "https://api.twitch.tv/helix/eventsub/subscriptions?first=100"
 		if opts.UserID != "" {
 			endpoint += "&user_id=" + url.QueryEscape(opts.UserID)

@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"runtime/debug"
 	"sync"
@@ -56,11 +57,19 @@ const (
 	msgGroupCompromisedOwnerDM    = "group_functionality_compromised_owner_dm_html"
 	msgGroupPolicyPrompt          = "group_policy_prompt_html"
 	msgGroupPolicyExistingMembers = "group_policy_existing_members_html"
+	msgGroupPolicyExistingTitle   = "group_policy_existing_members_title"
+	msgGroupPolicyExistingDetail  = "group_policy_existing_members_detail"
 	msgGroupPolicyObserveLine     = "group_policy_observe_line"
 	msgGroupPolicyObserveWarnLine = "group_policy_observe_warn_line"
 	msgGroupPolicyKickLine        = "group_policy_kick_line"
 	msgGroupPolicyGraceLine       = "group_policy_grace_line"
 	msgGroupUntrackedJoinWarning  = "group_untracked_join_warning_html"
+	msgGroupJoinNoticeUserAllow   = "group_join_notice_user_allow_html"
+	msgGroupJoinNoticeUserGrace   = "group_join_notice_user_grace_html"
+	msgGroupJoinNoticeUserKickDM  = "group_join_notice_user_kick_dm_html"
+	msgGroupJoinNoticeAdminGrace  = "group_join_notice_admin_grace_html"
+	msgGroupJoinNoticeAdminKick   = "group_join_notice_admin_kick_html"
+	msgGroupUnlinkDMPrompt        = "group_unlink_dm_prompt_html"
 	msgGroupCheckingSettings      = "group_checking_settings"
 	msgGroupBotRemovedOwnerDM     = "group_bot_removed_owner_dm"
 	msgGroupUnregistered          = "group_unregistered"
@@ -72,45 +81,51 @@ const (
 	msgCbGroupTakenByOther        = "cb_group_taken_by_other"
 
 	// Buttons.
-	btnBack                   = "btn_back"
-	btnCopyLink               = "btn_copy_link"
-	btnGroupPolicyObserve     = "btn_group_policy_observe"
-	btnGroupPolicyObserveWarn = "btn_group_policy_observe_warn"
-	btnGroupPolicyKick        = "btn_group_policy_kick"
-	btnGroupPolicyGrace       = "btn_group_policy_grace"
-	btnMemberTagSyncEnable    = "btn_member_tag_sync_enable"
-	btnMemberTagSyncDisable   = "btn_member_tag_sync_disable"
-	btnPrivacyPolicy          = "btn_privacy_policy"
+	btnBack                 = "btn_back"
+	btnCopyLink             = "btn_copy_link"
+	btnLinkGroup            = "btn_link_group"
+	btnPickGroupToLink      = "btn_pick_group_to_link"
+	btnVerifySubscription   = "btn_verify_subscription"
+	btnOpenUnlinkDM         = "btn_open_unlink_dm"
+	btnGroupPolicyObserve   = "btn_group_policy_observe"
+	btnGroupPolicyKick      = "btn_group_policy_kick"
+	btnGroupPolicyGrace     = "btn_group_policy_grace"
+	btnMemberTagSyncEnable  = "btn_member_tag_sync_enable"
+	btnMemberTagSyncDisable = "btn_member_tag_sync_disable"
+	btnPrivacyPolicy        = "btn_privacy_policy"
 )
 
 // Dependencies configure Telegram bot construction.
 type Dependencies struct {
-	Config              config.Config
-	Store               controllerStore
-	TelegramLimiter     *ratelimit.RateLimiter
-	Logger              *slog.Logger
-	TelegramBot         *telego.Bot
-	TelegramHandler     *tghandler.BotHandler
-	TelegramClient      *client.Client
-	TelegramGroups      *telegramgroups.Client
-	CreatorStatus       *usecase.CreatorStatusUseCase
-	CreatorBlocklist    *core.CreatorBlocklistService
-	GodAccess           *core.GodAccessChecker
-	ViewerOAuth         *usecase.ViewerOAuthUseCase
-	CreatorOAuth        *usecase.CreatorOAuthUseCase
-	ViewerAccess        *usecase.ViewerAccessUseCase
-	GroupRegistration   *usecase.GroupRegistrationUseCase
-	GroupUnregistration *usecase.GroupUnregistrationUseCase
-	GroupPolicyUpdate   *usecase.GroupPolicyUpdateUseCase
-	GroupLanguageUpdate *usecase.GroupLanguageUpdateUseCase
-	GroupMemberTagSync  *usecase.GroupMemberTagUpdateUseCase
-	GroupBootstrap      *core.GroupBootstrapService
-	CreatorActivation   *usecase.CreatorActivationUseCase
-	SubscriptionEnd     *usecase.SubscriptionEndUseCase
-	Reset               *usecase.ResetUseCase
-	Privacy             *usecase.PrivacyUseCase
-	MemberTagSync       *core.MemberTagSyncService
-	Events              events.EventSink
+	Config                 config.Config
+	Store                  controllerStore
+	TelegramLimiter        *ratelimit.RateLimiter
+	Logger                 *slog.Logger
+	TelegramBot            *telego.Bot
+	TelegramHandler        *tghandler.BotHandler
+	TelegramClient         *client.Client
+	TelegramGroups         *telegramgroups.Client
+	CreatorStatus          *usecase.CreatorStatusUseCase
+	CreatorBlocklist       *core.CreatorBlocklistService
+	CreatorBlocklistUpdate *usecase.CreatorBlocklistUpdateUseCase
+	CreatorGraceUpdate     *usecase.CreatorGraceUpdateUseCase
+	GodAccess              *core.GodAccessChecker
+	ViewerOAuth            *usecase.ViewerOAuthUseCase
+	CreatorOAuth           *usecase.CreatorOAuthUseCase
+	ViewerAccess           *usecase.ViewerAccessUseCase
+	GroupRegistration      *usecase.GroupRegistrationUseCase
+	GroupUnregistration    *usecase.GroupUnregistrationUseCase
+	GroupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
+	GroupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
+	GroupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	GroupGraceUpdate       *usecase.GroupGraceUpdateUseCase
+	GroupBootstrap         *core.GroupBootstrapService
+	CreatorActivation      *usecase.CreatorActivationUseCase
+	SubscriptionEnd        *usecase.SubscriptionEndUseCase
+	Reset                  *usecase.ResetUseCase
+	Privacy                *usecase.PrivacyUseCase
+	MemberTagSync          *core.MemberTagSyncService
+	Events                 events.EventSink
 }
 
 type controllerStore interface {
@@ -152,24 +167,27 @@ type Bot struct {
 	telegramClient *client.Client
 	telegramGroups *telegramgroups.Client
 
-	creatorStatus       *usecase.CreatorStatusUseCase
-	creatorBlocklist    *core.CreatorBlocklistService
-	godAccess           *core.GodAccessChecker
-	viewerOAuth         *usecase.ViewerOAuthUseCase
-	creatorOAuth        *usecase.CreatorOAuthUseCase
-	viewerAccess        *usecase.ViewerAccessUseCase
-	groupRegistration   *usecase.GroupRegistrationUseCase
-	groupUnregistration *usecase.GroupUnregistrationUseCase
-	groupPolicyUpdate   *usecase.GroupPolicyUpdateUseCase
-	groupLanguageUpdate *usecase.GroupLanguageUpdateUseCase
-	groupMemberTagSync  *usecase.GroupMemberTagUpdateUseCase
-	groupBootstrap      *core.GroupBootstrapService
-	creatorActivation   *usecase.CreatorActivationUseCase
-	subscriptionEnd     *usecase.SubscriptionEndUseCase
-	reset               *usecase.ResetUseCase
-	privacy             *usecase.PrivacyUseCase
-	memberTagSync       *core.MemberTagSyncService
-	events              events.EventSink
+	creatorStatus          *usecase.CreatorStatusUseCase
+	creatorBlocklist       *core.CreatorBlocklistService
+	creatorBlocklistUpdate *usecase.CreatorBlocklistUpdateUseCase
+	creatorGraceUpdate     *usecase.CreatorGraceUpdateUseCase
+	godAccess              *core.GodAccessChecker
+	viewerOAuth            *usecase.ViewerOAuthUseCase
+	creatorOAuth           *usecase.CreatorOAuthUseCase
+	viewerAccess           *usecase.ViewerAccessUseCase
+	groupRegistration      *usecase.GroupRegistrationUseCase
+	groupUnregistration    *usecase.GroupUnregistrationUseCase
+	groupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
+	groupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
+	groupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	groupGraceUpdate       *usecase.GroupGraceUpdateUseCase
+	groupBootstrap         *core.GroupBootstrapService
+	creatorActivation      *usecase.CreatorActivationUseCase
+	subscriptionEnd        *usecase.SubscriptionEndUseCase
+	reset                  *usecase.ResetUseCase
+	privacy                *usecase.PrivacyUseCase
+	memberTagSync          *core.MemberTagSyncService
+	events                 events.EventSink
 
 	backgroundWG sync.WaitGroup
 
@@ -184,6 +202,9 @@ type Bot struct {
 	dauLastTracked     map[int64]time.Time
 	dauThrottleSweptAt time.Time
 
+	groupAdminsMu sync.RWMutex
+	groupAdmins   map[int64]cachedGroupAdmins
+
 	now func() time.Time
 }
 
@@ -194,32 +215,35 @@ func New(deps Dependencies) *Bot {
 		logger = slog.Default()
 	}
 	c := &Bot{
-		cfg:                 deps.Config,
-		store:               deps.Store,
-		tgLimiter:           deps.TelegramLimiter,
-		logger:              logger,
-		tg:                  deps.TelegramBot,
-		tgHandler:           deps.TelegramHandler,
-		telegramClient:      deps.TelegramClient,
-		telegramGroups:      deps.TelegramGroups,
-		creatorStatus:       deps.CreatorStatus,
-		creatorBlocklist:    deps.CreatorBlocklist,
-		godAccess:           deps.GodAccess,
-		viewerOAuth:         deps.ViewerOAuth,
-		creatorOAuth:        deps.CreatorOAuth,
-		viewerAccess:        deps.ViewerAccess,
-		groupRegistration:   deps.GroupRegistration,
-		groupUnregistration: deps.GroupUnregistration,
-		groupPolicyUpdate:   deps.GroupPolicyUpdate,
-		groupLanguageUpdate: deps.GroupLanguageUpdate,
-		groupMemberTagSync:  deps.GroupMemberTagSync,
-		groupBootstrap:      deps.GroupBootstrap,
-		creatorActivation:   deps.CreatorActivation,
-		subscriptionEnd:     deps.SubscriptionEnd,
-		reset:               deps.Reset,
-		privacy:             deps.Privacy,
-		memberTagSync:       deps.MemberTagSync,
-		events:              events.EnsureSink(deps.Events),
+		cfg:                    deps.Config,
+		store:                  deps.Store,
+		tgLimiter:              deps.TelegramLimiter,
+		logger:                 logger,
+		tg:                     deps.TelegramBot,
+		tgHandler:              deps.TelegramHandler,
+		telegramClient:         deps.TelegramClient,
+		telegramGroups:         deps.TelegramGroups,
+		creatorStatus:          deps.CreatorStatus,
+		creatorBlocklist:       deps.CreatorBlocklist,
+		creatorBlocklistUpdate: deps.CreatorBlocklistUpdate,
+		creatorGraceUpdate:     deps.CreatorGraceUpdate,
+		godAccess:              deps.GodAccess,
+		viewerOAuth:            deps.ViewerOAuth,
+		creatorOAuth:           deps.CreatorOAuth,
+		viewerAccess:           deps.ViewerAccess,
+		groupRegistration:      deps.GroupRegistration,
+		groupUnregistration:    deps.GroupUnregistration,
+		groupPolicyUpdate:      deps.GroupPolicyUpdate,
+		groupLanguageUpdate:    deps.GroupLanguageUpdate,
+		groupMemberTagSync:     deps.GroupMemberTagSync,
+		groupGraceUpdate:       deps.GroupGraceUpdate,
+		groupBootstrap:         deps.GroupBootstrap,
+		creatorActivation:      deps.CreatorActivation,
+		subscriptionEnd:        deps.SubscriptionEnd,
+		reset:                  deps.Reset,
+		privacy:                deps.Privacy,
+		memberTagSync:          deps.MemberTagSync,
+		events:                 events.EnsureSink(deps.Events),
 	}
 	return c
 }
@@ -235,7 +259,7 @@ func (c *Bot) clock() time.Time {
 	if c != nil && c.now != nil {
 		return c.now()
 	}
-	return time.Now().UTC()
+	return clock.Now()
 }
 
 // SetViewerAccessUseCase wires the Telegram viewer access use case after controller construction.

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"imsub/internal/platform/clock"
 	"slices"
 	"time"
 )
@@ -88,9 +89,7 @@ func NewOAuthService(store oauthStore, api TwitchAPI) *OAuthService {
 	return &OAuthService{
 		store: store,
 		api:   api,
-		now: func() time.Time {
-			return time.Now().UTC()
-		},
+		now:   clock.Now,
 	}
 }
 
@@ -159,7 +158,10 @@ func (o *OAuthService) LinkCreator(ctx context.Context, code string, payload OAu
 			return CreatorResult{}, &FlowError{Kind: KindCreatorMismatch, Cause: errReconnectCreatorMismatch}
 		}
 		creator.LastSyncAt = existing.LastSyncAt
+		creator.LastBanSyncAt = existing.LastBanSyncAt
 		creator.LastNoticeAt = existing.LastNoticeAt
+		creator.BlocklistSyncEnabled = existing.BlocklistSyncEnabled
+		creator.SubscriptionEndGrace = existing.SubscriptionEndGrace
 	}
 	if err := o.store.UpsertCreator(ctx, creator); err != nil {
 		return CreatorResult{}, &FlowError{Kind: KindStore, Cause: err}

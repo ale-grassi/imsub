@@ -139,22 +139,98 @@ func TestSendEphemeralMessageFallsBackOnBadRequest(t *testing.T) {
 	}
 }
 
-func TestSendDraftIncludesMessageThreadID(t *testing.T) {
+func TestSendEphemeralStrictNeverFallsBackToPublic(t *testing.T) {
 	t.Parallel()
 
 	caller := &recordingCaller{
+		firstErrFor: map[string]error{
+			"sendMessage": errors.New("Bad Request: ephemeral messages are not supported in this chat"),
+		},
 		results: map[string]json.RawMessage{
-			"sendMessageDraft": json.RawMessage(`true`),
+			"sendMessage": json.RawMessage(`{"message_id":88,"date":0,"chat":{"id":-1001,"type":"group"}}`),
 		},
 	}
 	c := newTestClient(t, caller)
 
-	c.SendDraft(t.Context(), 100, 7, "draft", &MessageOptions{
-		MessageThreadID: 456,
+	got := c.Send(t.Context(), -1001, "private-only notice", &MessageOptions{
+		EphemeralUserID: 77,
+		EphemeralStrict: true,
 	})
+	if got != 0 {
+		t.Fatalf("Send() strict ephemeral id = %d, want 0", got)
+	}
+	if len(caller.requests) != 1 {
+		t.Fatalf("sendMessage call count = %d, want 1 (no public fallback)", len(caller.requests))
+	}
+}
 
-	caller.assertJSONField(t, "sendMessageDraft", "message_thread_id", float64(456))
-	caller.assertJSONField(t, "sendMessageDraft", "parse_mode", telego.ModeHTML)
+func TestSendEphemeralStrictWithZeroUserNeverSendsPublic(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"sendMessage": json.RawMessage(`{"message_id":88,"date":0,"chat":{"id":-1001,"type":"group"}}`),
+		},
+	}
+	c := newTestClient(t, caller)
+
+	id, ok := c.SendWithStatus(t.Context(), -1001, "private-only notice", &MessageOptions{
+		EphemeralUserID: 0,
+		EphemeralStrict: true,
+	})
+	if id != 0 || ok {
+		t.Fatalf("SendWithStatus() = (%d, %v), want (0, false)", id, ok)
+	}
+	if len(caller.requests) != 0 {
+		t.Fatalf("sendMessage call count = %d, want 0 (must not leak public message)", len(caller.requests))
+	}
+}
+
+func TestSendWithStatusReportsOKForSuccessfulEphemeralMessage(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"sendMessage": json.RawMessage(`{"message_id":0,"ephemeral_message_id":42,"date":0,"chat":{"id":-1001,"type":"supergroup"}}`),
+		},
+	}
+	c := newTestClient(t, caller)
+
+	id, ok := c.SendWithStatus(t.Context(), -1001, "ephemeral reply", &MessageOptions{
+		EphemeralUserID:           77,
+		EphemeralStrict:           true,
+		ReplyToEphemeralMessageID: 19,
+	})
+	if id != 0 || !ok {
+		t.Fatalf("SendWithStatus() = (%d, %v), want (0, true)", id, ok)
+	}
+	rp, hasRP := caller.request["sendMessage"]["reply_parameters"].(map[string]any)
+	if !hasRP || rp["ephemeral_message_id"] != float64(19) {
+		t.Fatalf("reply_parameters = %#v, want ephemeral_message_id=19", caller.request["sendMessage"]["reply_parameters"])
+	}
+}
+
+func TestSendSupportsCustomReplyMarkup(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"sendMessage": json.RawMessage(`{"message_id":55,"date":0,"chat":{"id":100,"type":"private"}}`),
+		},
+	}
+	c := newTestClient(t, caller)
+
+	got := c.Send(t.Context(), 100, "pick a group", &MessageOptions{
+		ReplyMarkup: &telego.ReplyKeyboardRemove{RemoveKeyboard: true},
+	})
+	if got != 55 {
+		t.Fatalf("Send() message id = %d, want 55", got)
+	}
+	rm, ok := caller.request["sendMessage"]["reply_markup"].(map[string]any)
+	removeKB, _ := rm["remove_keyboard"].(bool)
+	if !ok || !removeKB {
+		t.Fatalf("reply_markup = %#v, want remove_keyboard=true", caller.request["sendMessage"]["reply_markup"])
+	}
 }
 
 func TestSendTransformsConfiguredEmojiForHTMLByDefault(t *testing.T) {
@@ -283,21 +359,6 @@ func TestEditCanDisableHTML(t *testing.T) {
 	c.Edit(t.Context(), 100, 10, "hello", &MessageOptions{DisableHTML: true})
 
 	caller.assertJSONFieldMissing(t, "editMessageText", "parse_mode")
-}
-
-func TestSendDraftCanDisableHTML(t *testing.T) {
-	t.Parallel()
-
-	caller := &recordingCaller{
-		results: map[string]json.RawMessage{
-			"sendMessageDraft": json.RawMessage(`true`),
-		},
-	}
-	c := newTestClient(t, caller)
-
-	c.SendDraft(t.Context(), 100, 7, "draft", &MessageOptions{DisableHTML: true})
-
-	caller.assertJSONFieldMissing(t, "sendMessageDraft", "parse_mode")
 }
 
 func TestAnswerCallbackEmitsNormalizedAPIError(t *testing.T) {
@@ -506,4 +567,79 @@ func (c *recordingCaller) assertJSONFieldMissing(t *testing.T, method, field str
 	if got, ok := payload[field]; ok {
 		t.Fatalf("%s payload[%q] = %#v, want field omitted", method, field, got)
 	}
+}
+
+func TestSendRichMessagePreservesStrictEphemeralAndTransformsEmojiTagSafely(t *testing.T) {
+	t.Parallel()
+
+	t.Run("strict_ephemeral_without_receiver_skips_send", func(t *testing.T) {
+		t.Parallel()
+		caller := &recordingCaller{}
+		c := newTestClient(t, caller)
+		id, ok := c.SendWithStatus(t.Context(), -1001, "", &MessageOptions{
+			RichMessage:     &telego.InputRichMessage{HTML: "<p>Secret</p>"},
+			EphemeralStrict: true,
+		})
+		if id != 0 || ok {
+			t.Fatalf("SendWithStatus() = (%d, %v), want (0, false)", id, ok)
+		}
+		if len(caller.requests) != 0 {
+			t.Fatalf("sendRichMessage calls = %d, want 0", len(caller.requests))
+		}
+	})
+
+	t.Run("tag_safe_custom_emoji_and_external_markup", func(t *testing.T) {
+		t.Parallel()
+		caller := &recordingCaller{
+			results: map[string]json.RawMessage{
+				"sendRichMessage": json.RawMessage(`{"message_id":77,"date":0,"chat":{"id":100,"type":"private"}}`),
+			},
+		}
+		c := newTestClient(t, caller)
+		markup := &telego.InlineKeyboardMarkup{
+			InlineKeyboard: [][]telego.InlineKeyboardButton{{{Text: "Back", CallbackData: "cb:back"}}},
+		}
+		id, ok := c.SendWithStatus(t.Context(), 100, "", &MessageOptions{
+			RichMessage: &telego.InputRichMessage{
+				HTML: `<p>⚙️ <b>Settings</b> <tg-emoji emoji-id="999">✅</tg-emoji></p>`,
+			},
+			Markup: markup,
+		})
+		if id != 77 || !ok {
+			t.Fatalf("SendWithStatus() = (%d, %v), want (77, true)", id, ok)
+		}
+		rich, _ := caller.request["sendRichMessage"]["rich_message"].(map[string]any)
+		gotHTML, _ := rich["html"].(string)
+		if !strings.Contains(gotHTML, `<tg-emoji emoji-id="5341715473882955310">⚙️</tg-emoji>`) {
+			t.Fatalf("rich html = %q, want ⚙️ replaced with tg-emoji", gotHTML)
+		}
+		if strings.Count(gotHTML, `<tg-emoji emoji-id="999">✅</tg-emoji>`) != 1 {
+			t.Fatalf("rich html = %q, existing tg-emoji must not be double-wrapped", gotHTML)
+		}
+		if _, hasMarkup := caller.request["sendRichMessage"]["reply_markup"]; !hasMarkup {
+			t.Fatalf("sendRichMessage missing reply_markup")
+		}
+	})
+
+	t.Run("edit_rich_message_clears_text_and_link_preview", func(t *testing.T) {
+		t.Parallel()
+		caller := &recordingCaller{
+			results: map[string]json.RawMessage{
+				"editMessageText": json.RawMessage(`{"message_id":42,"date":0,"chat":{"id":100,"type":"private"}}`),
+			},
+		}
+		c := newTestClient(t, caller)
+		id := c.Edit(t.Context(), 100, 42, "fallback", &MessageOptions{
+			RichMessage: &telego.InputRichMessage{HTML: `<table bordered><tr><th>A</th><td>B</td></tr></table>`},
+		})
+		if id != 42 {
+			t.Fatalf("Edit() = %d, want 42", id)
+		}
+		caller.assertJSONFieldMissing(t, "editMessageText", "text")
+		caller.assertJSONFieldMissing(t, "editMessageText", "parse_mode")
+		caller.assertJSONFieldMissing(t, "editMessageText", "link_preview_options")
+		if _, hasRich := caller.request["editMessageText"]["rich_message"]; !hasRich {
+			t.Fatalf("editMessageText missing rich_message")
+		}
+	})
 }

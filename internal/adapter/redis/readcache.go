@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"imsub/internal/platform/clock"
 	"slices"
 	"strconv"
 	"strings"
@@ -120,7 +121,7 @@ func (c *readCache) clock() time.Time {
 	if c.now != nil {
 		return c.now()
 	}
-	return time.Now()
+	return clock.Now()
 }
 
 // cachedGroups returns the cached group list and the generation to use when

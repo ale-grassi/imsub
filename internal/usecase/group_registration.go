@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"time"
 
 	"imsub/internal/core"
@@ -60,9 +61,7 @@ func NewGroupRegistrationUseCase(store groupRegistrationStore, sink events.Event
 	return &GroupRegistrationUseCase{
 		store:  store,
 		events: events.EnsureSink(sink),
-		now: func() time.Time {
-			return time.Now().UTC()
-		},
+		now:    clock.Now,
 	}
 }
 

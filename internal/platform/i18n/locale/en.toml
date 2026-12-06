@@ -22,35 +22,50 @@ other = "Reconnect Creator Account"
 [btn_manage_groups]
 other = "Manage groups"
 
+[btn_link_group]
+other = "Link a group"
+
+[btn_pick_group_to_link]
+other = "Choose a Telegram group"
+
+[btn_verify_subscription]
+other = "Verify subscription"
+
+[btn_open_unlink_dm]
+other = "Open unlink options in DM"
+
 [btn_grace_period]
-other = "Grace period"
+other = "After sub ends"
 
 [btn_blocklist_sync]
 other = "Remove banned users"
 
+[btn_open_settings_app]
+other = "⚙️ Open Settings App"
+
 [btn_grace_period_off]
-other = "Off, remove immediately"
+other = "Remove now"
 
 [btn_grace_period_24h]
-other = "24 hours"
+other = "Keep 1 day"
 
 [btn_grace_period_48h]
-other = "48 hours"
+other = "Keep 2 days"
 
 [btn_grace_period_72h]
-other = "72 hours"
+other = "Keep 3 days"
 
 [btn_group_policy_observe]
 other = "Allow"
 
 [btn_group_policy_observe_warn]
-other = "Allow, but warn on unverified joins"
+other = "Allow"
 
 [btn_group_policy_kick]
-other = "Remove immediately"
+other = "Remove now"
 
 [btn_group_policy_grace]
-other = "Allow 7 days, then remove"
+other = "Remove after 7 days"
 
 [btn_manage_group]
 other = "Manage: %s"
@@ -60,6 +75,13 @@ other = "Change policy"
 
 [btn_change_group_language]
 other = "Change language"
+
+[btn_change_group_grace]
+other = "Change grace period"
+
+[btn_grace_period_inherit]
+description = "Button to clear a group's grace override, showing the creator's current default in parentheses"
+other = "Use creator default (%s)"
 
 [btn_member_tag_sync_enable]
 other = "Enable member tags"
@@ -80,13 +102,19 @@ other = "🇮🇹 Italiano"
 other = "Connect Creator Account"
 
 [btn_reset]
-other = "Manage data"
+other = "Delete my data"
 
 [btn_reset_all_data]
 other = "All data"
 
 [btn_reset_confirm]
 other = "Delete now"
+
+[btn_reset_delete_keep]
+other = "Delete & keep members"
+
+[btn_reset_delete_kick]
+other = "Delete & remove members"
 
 [btn_reset_creator_data]
 other = "Creator data"
@@ -129,11 +157,11 @@ other = "Your viewer account is connected. Use /start to refresh your access or 
 # Creator auth / onboarding prompts
 [creator_register_info]
 description = "Private-chat onboarding prompt for starting creator setup"
-other = "🎙️ <b>Set up your creator account</b>\n\n⚠️ <b>Creator only</b>\nThese steps are only for creators who want to protect a group. If you want to join a group as a subscriber, use /start instead.\n\n➡️ <b>Step 1 of 4</b>\nConnect your <b>Twitch creator account</b>.\n\n<b>Setup flow</b>\n1. Link Twitch account\n2. Add the bot to the group\n3. Give the bot the required permissions\n4. Run <code>/linkgroup</code> and choose the group policy\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch creator account, creator OAuth tokens, and managed-group settings to operate access control. Use /reset to export or delete your bot data.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /creator to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>"
+other = "🎙️ <b>Set up your creator account</b>\n\n⚠️ <b>Creator only</b>\nThese steps are only for creators who want to protect a group. If you want to join a group as a subscriber, use /start instead.\n\n<b>Setup flow</b>\n1. Connect your Twitch creator account\n2. Tap <b>Link a group</b> to select your Telegram group and grant bot permissions\n3. Choose how unverified members are handled\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch creator account, creator OAuth tokens, and managed-group settings to operate access control. Use /info to export your data or /reset to delete it.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /creator to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>"
 
 [creator_reconnect_info]
 description = "Private-chat prompt shown when a creator must reconnect Twitch auth"
-other = "🔄 <b>Reconnect Creator Account</b>\n\n<b>Reconnect</b> your creator account to continue managing your groups.\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch creator account, creator OAuth tokens, and managed-group settings to operate access control. Use /reset to export or delete your bot data.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /creator to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>"
+other = "🔄 <b>Reconnect Creator Account</b>\n\n<b>Reconnect</b> your creator account to continue managing your groups.\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch creator account, creator OAuth tokens, and managed-group settings to operate access control. Use /info to export your data or /reset to delete it.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /creator to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>"
 
 # Creator status menu
 # Header
@@ -179,13 +207,61 @@ other = "Current data"
 description = "Details label for the connected creator account"
 other = "Account"
 
+[label_twitch_connection]
+description = "Requirement label for the creator Twitch connection"
+other = "Twitch connection"
+
+[label_after_sub_ends]
+description = "Details label for subscription-end grace setting"
+other = "After a sub ends"
+
+[label_remove_banned_users]
+description = "Details label for Twitch blocklist sync setting"
+other = "Remove Twitch-banned users"
+
+[label_active_subscribers]
+description = "Details label for cached active subscribers"
+other = "Active subscribers"
+
+[label_synced_banned_users]
+description = "Details label for cached synced banned users"
+other = "Synced banned users"
+
+[label_receipt_id]
+description = "Label for GDPR deletion receipt identifier"
+other = "Receipt ID"
+
+[label_affected_unverified]
+description = "Details label showing count of unverified members affected by a policy change"
+other = "Affected unverified members"
+
+[label_affected_tracked]
+description = "Details label showing count of tracked members in a group"
+other = "Tracked members"
+
+[value_connected]
+description = "Status value indicating Twitch connection is active"
+other = "Connected"
+
+[value_reconnect_required]
+description = "Status value indicating Twitch connection needs reauthorization"
+other = "Reconnect required"
+
+[value_enabled]
+description = "Generic enabled status label"
+other = "Enabled"
+
+[value_disabled]
+description = "Generic disabled status label"
+other = "Disabled"
+
 [creator_grace_enabled]
 description = "Details row showing grace period is enabled with a selected duration"
-other = "• Grace period after subscription ends: ▶️ <b>%s</b>"
+other = "• After a sub ends: ▶️ <b>%s</b>"
 
 [creator_grace_disabled]
 description = "Details row showing grace period is disabled"
-other = "• Grace period after subscription ends: ⏸️ <b>Off, remove immediately</b>"
+other = "• After a sub ends: ⏸️ <b>Remove now</b>"
 
 [creator_blocklist_enabled]
 description = "Details row showing Twitch ban removal sync is enabled"
@@ -217,8 +293,16 @@ description = "Body text on creator status when setup is complete"
 other = "Use the buttons below to manage your groups or change access settings."
 
 [creator_registered_no_group_body]
-description = "Body text on creator status when the next setup step is to add the bot to a group"
-other = "Step 2 of 4\nAdd the bot to the group you want to protect."
+description = "Body text on creator status when no groups are linked yet"
+other = "Tap <b>Link a group</b> below to pick your Telegram group and grant ImSub admin rights automatically.\n\n<i>For forum groups with topics, add the bot to the group and run <code>/linkgroup</code> inside the topic.</i>"
+
+[creator_link_group_prompt_html]
+description = "Prompt shown in creator DM with the native RequestChat group picker keyboard"
+other = "🔗 <b>Link a Telegram group</b>\n\nTap <b>Choose a Telegram group</b> below to pick a group where you are an admin. Telegram will add ImSub and grant the required admin permissions automatically.\n\n<i>For forum groups with topics, add ImSub to the group and run <code>/linkgroup</code> inside the topic instead.</i>"
+
+[creator_group_linked_dm_notice_html]
+description = "Success notice shown in creator DM after linking a group via RequestChat"
+other = "✅ <b>Group linked</b>\n\n<b>Group:</b> %s\n<b>Unverified members:</b> %s"
 
 [creator_section_managed_groups]
 description = "Body section title listing the creator's managed groups"
@@ -238,7 +322,11 @@ other = "Manage groups"
 # Body
 [creator_manage_groups_body]
 description = "Body text for the managed groups picker menu"
-other = "Select a group to review its settings, change how unverified members are handled, or unlink it."
+other = "Select a group to manage its settings, or link another group."
+
+[creator_manage_groups_empty]
+description = "Body text for the managed groups screen when no groups are linked yet"
+other = "No groups are linked yet. Tap <b>Link a group</b> below to connect your first Telegram group."
 
 # Actions / Navigation
 # Uses shared button keys:
@@ -257,7 +345,7 @@ other = "Group"
 
 [label_current_policy]
 description = "Details label for the currently selected group policy"
-other = "Current policy"
+other = "Unverified members"
 
 [label_current_language]
 description = "Details label for the current group language"
@@ -266,6 +354,23 @@ other = "Current language"
 [label_member_tags]
 description = "Details label for the member tag sync state"
 other = "Member tags"
+
+[label_current_grace]
+description = "Details label for the group's effective subscription-end grace period"
+other = "Grace period"
+
+[label_grace_inherited]
+description = "Suffix shown next to the grace period value when the group has no override and is using the creator's default"
+other = "inherited"
+
+# Group grace period menu
+[creator_group_grace_title]
+description = "Header title for the per-group subscription-end grace override picker menu"
+other = "Change group grace period"
+
+[creator_group_grace_body]
+description = "Body text for the per-group subscription-end grace override picker menu"
+other = "Choose how long viewers keep access to this group after their Twitch subscription expires, or use the creator's default."
 
 # Actions / Navigation
 # Uses shared button keys:
@@ -329,7 +434,7 @@ other = "Choose the language for bot messages sent in this group."
 # Header
 [creator_group_policy_title]
 description = "Header title for the group policy picker menu"
-other = "Change group policy"
+other = "Unverified members"
 
 # Details
 # Uses shared detail labels:
@@ -338,18 +443,17 @@ other = "Change group policy"
 # Body
 [creator_group_policy_body]
 description = "Body text for the group policy picker menu"
-other = "Choose what should happen when the bot sees an unverified member in this group."
+other = "Choose what happens when someone joins or chats without a verified Twitch subscription."
 
 # Actions / Navigation
 # Uses shared button keys:
-# btn_group_policy_observe, btn_group_policy_observe_warn,
-# btn_group_policy_kick, btn_group_policy_grace, btn_back.
+# btn_group_policy_observe, btn_group_policy_kick, btn_group_policy_grace, btn_back.
 
 # Group policy confirm menu
 # Header
 [creator_group_policy_confirm_title]
 description = "Header title for confirming a new group policy"
-other = "Change group policy?"
+other = "Apply stricter policy?"
 
 # Details
 [label_new_policy]
@@ -364,7 +468,7 @@ other = "New policy"
 # Header
 [creator_grace_title]
 description = "Header title for the subscription grace period menu"
-other = "Subscription grace period"
+other = "After a subscription ends"
 
 # Details
 # Uses shared detail label:
@@ -373,7 +477,7 @@ other = "Subscription grace period"
 # Body
 [creator_grace_body]
 description = "Body text explaining how the subscription grace period works"
-other = "Choose how long viewers can keep access to your subscribers-only groups after their Twitch subscription expires.\n\n<i>During grace, users cannot get new invite links, but they stay in the group until the selected time expires.</i>"
+other = "Choose how long viewers keep access to your subscribers-only groups after their Twitch subscription ends.\n\n<i>During grace, users stay in the group until the timer expires, but cannot generate new invite links.</i>"
 
 # Actions / Navigation
 # Uses shared button keys:
@@ -393,7 +497,7 @@ other = "Unlink this group?"
 # Body
 [creator_unregister_body]
 description = "Body text explaining the unlink-group confirmation menu"
-other = "Choose what to do with current group members."
+other = "Choose what to do with current tracked members before unlinking this group."
 
 # Actions / Navigation
 # Uses shared reset + navigation keys:
@@ -410,15 +514,19 @@ other = "✅ <b>Group unlinked</b>\n\n<b>Group:</b> %s"
 
 [creator_group_policy_updated_html]
 description = "Success notice after saving a new group policy"
-other = "✅ <b>Group policy saved</b>\n\n<b>Group:</b> %s\n<b>Current policy:</b> %s"
+other = "✅ <b>Group policy saved</b>\n\n<b>Group:</b> %s\n<b>Unverified members:</b> %s"
 
 [creator_group_language_updated_html]
 description = "Success notice after saving a new group language"
 other = "✅ <b>Group language saved</b>\n\n<b>Group:</b> %s\n<b>Current language:</b> %s"
 
+[creator_group_grace_updated_html]
+description = "Success notice after saving a new group grace-period override"
+other = "✅ <b>Group grace period saved</b>\n\n<b>Group:</b> %s\n<b>Current setting:</b> %s"
+
 [creator_grace_updated]
 description = "Success notice after updating the creator grace period"
-other = "✅ <b>Grace period updated</b>\n\n<b>Current setting:</b> %s"
+other = "✅ <b>Setting updated</b>\n\n<b>After a sub ends:</b> %s"
 
 [creator_blocklist_on_notice]
 description = "Success notice after enabling Twitch ban removal sync"
@@ -612,8 +720,8 @@ description = "Reply shown when a group-linking command is used outside of a Tel
 other = "⚠️ Use this command in a group to make it subscribers-only."
 
 [group_registered]
-description = "Success message posted in a Telegram group after the creator completes Step 4 and the group is linked"
-other = "✅ <b>Step 4 of 4 completed</b>\nGroup linked."
+description = "Success message posted after a group is linked"
+other = "✅ <b>Group linked</b>"
 
 [group_registered_links]
 description = "Follow-up line after a group is linked, explaining which bot commands subscribers can use to get access"
@@ -636,32 +744,64 @@ description = "Direct message sent to the creator when a managed group loses req
 other = "⚠️ <b>Group functionality compromised</b>\n\nImSub is missing required permissions in <b>%s</b>. Subscription-based access control may not work correctly until the permissions are restored.\n\n<b>Missing permissions</b>\n%s"
 
 [group_policy_prompt_html]
-description = "Step 4 setup prompt asking the creator to choose how unverified members should be handled in the linked group"
-other = "➡️ <b>Step 4 of 4</b>\nChoose the group policy.\n\nChoose what should happen when the bot sees an unverified member in this group."
+description = "Setup prompt asking the creator how unverified members should be handled in the linked group"
+other = "🛡️ <b>Choose how to handle unverified members</b>\n\nChoose what happens when someone joins or chats without a verified Twitch subscription."
 
 [group_policy_existing_members_html]
 description = "Warning shown during policy selection when the group already contains non-admin members who were present before linking"
 other = "⚠️ <b>%d existing non-admin members detected</b>\nMembers who were already in this group before linking are not verified immediately.\n\n<i>Linked eligible members are verified when they open <code>/start</code> or when the bot sees them again. Members who remain unlinked or ineligible stay subject to this policy and may still need to rejoin through the bot.</i>"
 
+[group_policy_existing_members_title]
+description = "Compact warning title shown before expandable details during group policy selection"
+other = "⚠️ <b>%d existing non-admin members detected</b>"
+
+[group_policy_existing_members_detail]
+description = "Expandable explanation for existing members during group policy selection"
+other = "Members who were already in this group before linking are not verified immediately. Linked eligible members are verified when they open the bot's private chat or when the bot sees them again. Members who remain unlinked or ineligible stay subject to this policy and may still need to rejoin through the bot."
+
 [group_policy_observe_line]
-description = "One-line summary of the current group policy when unverified members are allowed with no warning"
-other = "<b>Current policy:</b> Allow"
+description = "One-line summary of the current group policy when unverified members are allowed"
+other = "<b>Unverified members:</b> Allow"
 
 [group_policy_observe_warn_line]
-description = "One-line summary of the current group policy when unverified members are allowed but warned"
-other = "<b>Current policy:</b> Allow, but warn when an unverified member joins"
+description = "One-line summary of legacy observe_warn policy mapped to Allow"
+other = "<b>Unverified members:</b> Allow"
 
 [group_policy_kick_line]
 description = "One-line summary of the current group policy when unverified members are removed immediately"
-other = "<b>Current policy:</b> Remove immediately"
+other = "<b>Unverified members:</b> Remove now"
 
 [group_policy_grace_line]
 description = "One-line summary of the current group policy when unverified members are allowed temporarily before removal"
-other = "<b>Current policy:</b> Allow 7 days, then remove"
+other = "<b>Unverified members:</b> Remove after 7 days"
 
 [group_untracked_join_warning_html]
-description = "Warning posted in a Telegram group when someone joins without subscription verification under a non-blocking policy"
-other = "⚠️ <b>Unverified member</b>\n%s joined without subscription verification."
+description = "Ephemeral warning shown to group admins when someone joins without subscription verification under Allow"
+other = "⚠️ <b>Unverified member joined</b>\n%s joined without subscription verification. They are allowed to stay under the current policy."
+
+[group_join_notice_user_allow_html]
+description = "Ephemeral in-group notice sent to an unverified joining member under Allow policy"
+other = "ℹ️ <b>Subscribers-only group</b>\n\nYour Twitch subscription is not verified yet. Tap the button below to verify your subscription with ImSub."
+
+[group_join_notice_user_grace_html]
+description = "Ephemeral in-group notice sent to an unverified joining member under Remove after 7 days policy"
+other = "⚠️ <b>Verification required within 7 days</b>\n\nThis is a subscribers-only group. Verify your Twitch subscription with ImSub within <b>7 days</b> or you will be removed automatically."
+
+[group_join_notice_user_kick_dm_html]
+description = "Best-effort direct message sent to an unverified member removed immediately upon joining"
+other = "⚠️ <b>Removed from %s</b>\n\nYou were removed because your Twitch subscription is not verified for this group.\n\nUse /start to link your Twitch account and get a verified invite link."
+
+[group_join_notice_admin_grace_html]
+description = "Ephemeral in-group notice sent to group admins when an unverified member joins under Remove after 7 days policy"
+other = "⚠️ <b>Unverified member joined</b>\n%s joined without subscription verification and will be removed in <b>7 days</b> unless they verify."
+
+[group_join_notice_admin_kick_html]
+description = "Ephemeral in-group notice sent to group admins when an unverified member is removed immediately on join"
+other = "⚠️ <b>Unverified member removed</b>\n%s joined without subscription verification and was removed immediately."
+
+[group_unlink_dm_prompt_html]
+description = "Ephemeral in-group reply to /unlinkgroup directing the creator owner to unlink privately in DM"
+other = "⚠️ <b>Unlink %s</b>\n\nContinue in private chat with ImSub to choose whether to keep or remove tracked members."
 
 [group_checking_settings]
 description = "Temporary status message shown while the bot checks Telegram group settings and permissions during setup"
@@ -713,7 +853,7 @@ other = "⚠️ This group is already linked to another creator account (<b>%s</
 
 [link_prompt_html]
 description = "Viewer onboarding message in Telegram private chat explaining how to connect Twitch and why the bot stores access data"
-other = "😊 <b>Welcome, %s</b>\n\nConnect your <b>Twitch account</b> to see which <b>Telegram groups</b> you can join.\n\n<b>Get started</b>\n1. Tap <b>Connect Twitch</b>\n2. Log in on Twitch and approve access\n3. Come back here to see your available groups\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch account, and group-access state to verify subscriptions and manage Telegram access. Use /reset to export or delete your bot data.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /start to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>"
+other = "😊 <b>Welcome, %s</b>\n\nConnect your <b>Twitch account</b> to see which <b>Telegram groups</b> you can join.\n\n<b>Get started</b>\n1. Tap <b>Connect Twitch</b>\n2. Log in on Twitch and approve access\n3. Come back here to see your available groups\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch account, and group-access state to verify subscriptions and manage Telegram access. Use /info to export your data or /reset to delete it.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /start to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>"
 
 # Viewer account linking and linked-status screens
 [linked_status_heading_html]
@@ -887,5 +1027,5 @@ description = "URL button label linking to the configured privacy policy from /i
 other = "Privacy Policy"
 
 [cmd_info_html]
-description = "Informational /info screen describing what ImSub does, the main bot commands, and the project link"
-other = "ℹ️ <b>About ImSub</b>\n\nImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\n<b>How it works</b>\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\n<b>Commands</b>\n/start — connect Twitch and see available groups\n/creator — set up a creator account\n/reset — delete your linked data\n/info — this screen\n\n<b>Project</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicense: MIT"
+description = "Informational /info screen describing what ImSub does, privacy export, the main bot commands, and the project link"
+other = "ℹ️ <b>About ImSub &amp; Privacy</b>\n\nImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\n<b>How it works</b>\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\n<b>Commands</b>\n/start — connect Twitch and see available groups\n/creator — set up and manage creator groups\n/reset — delete your linked data\n/info — privacy, data export, and bot info\n\n<b>Project</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicense: MIT"

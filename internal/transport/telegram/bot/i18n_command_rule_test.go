@@ -16,21 +16,24 @@ import (
 // i18n keys sent only in private (DM) chats. DM-only commands must appear bare
 // so Telegram auto-links them; group-only commands must be wrapped in <code>…</code>.
 var i18nPrivateKeys = map[string]struct{}{
-	"cmd_help":                                     {},
-	"cmd_help_both":                                {},
-	"cmd_help_creator":                             {},
-	"cmd_help_viewer":                              {},
-	"cmd_info_html":                                {},
-	"creator_register_info":                        {},
-	"creator_reconnect_info":                       {},
-	"creator_reconnect_mismatch":                   {},
-	"err_creator_link":                             {},
-	"err_viewer_generic":                           {},
-	"link_prompt_html":                             {},
-	"linked_status_no_subs_body_html_no_account":   {},
-	"linked_status_with_subs_body_html_no_account": {},
+	"cmd_help":                                               {},
+	"cmd_help_both":                                          {},
+	"cmd_help_creator":                                       {},
+	"cmd_help_viewer":                                        {},
+	"cmd_info_html":                                          {},
+	"creator_register_info":                                  {},
+	"creator_registered_no_group_body":                       {},
+	"creator_link_group_prompt_html":                         {},
+	"creator_reconnect_info":                                 {},
+	"creator_reconnect_mismatch":                             {},
+	"err_creator_link":                                       {},
+	"err_viewer_generic":                                     {},
+	"group_join_notice_user_kick_dm_html":                    {},
+	"link_prompt_html":                                       {},
+	"linked_status_no_subs_body_html_no_account":             {},
+	"linked_status_with_subs_body_html_no_account":           {},
 	"linked_status_with_subs_no_groups_body_html_no_account": {},
-	"sub_end_partial": {},
+	"sub_end_partial":                                        {},
 }
 
 // i18n keys sent only in group chats. Every slash-command must be wrapped in

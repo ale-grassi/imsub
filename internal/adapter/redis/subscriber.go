@@ -121,7 +121,7 @@ func (s *Store) CreatorSubscriberCount(ctx context.Context, creatorID string) (i
 // dump and starts journaling live subscriber events so ones racing the dump
 // survive the finalize RENAME.
 func (s *Store) NewSubscriberDumpKey(creatorID string) string {
-	tmpKey := fmt.Sprintf("%s:tmp:%d", keyCreatorSubscribers(creatorID), time.Now().UnixNano())
+	tmpKey := fmt.Sprintf("%s:tmp:%d", keyCreatorSubscribers(creatorID), time.Now().UnixNano()) //nolint:forbidigo // Unique temporary key nonce.
 	s.dumps.beginWithGen(keyCreatorSubscribers(creatorID), tmpKey, s.reads.subscriberDigestGen(creatorID))
 	return tmpKey
 }

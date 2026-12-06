@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"strings"
 	"time"
@@ -67,9 +68,9 @@ func (c *Client) buildInviteLink(ctx context.Context, groupChatID int64, linkNam
 	if c == nil || c.bot == nil {
 		return "", &core.InviteLinkError{Reason: core.InviteLinkErrorReasonUnknown, Err: errBotNotInitialized}
 	}
-	expire := time.Now().Add(core.ViewerInviteLinkTTL).Unix()
+	expire := clock.Now().Add(core.ViewerInviteLinkTTL).Unix()
 	if memberLimit > 0 {
-		expire = time.Now().Add(core.BootstrapInviteLinkTTL).Unix()
+		expire = clock.Now().Add(core.BootstrapInviteLinkTTL).Unix()
 	}
 	if c.limiter != nil {
 		if err := c.limiter.Wait(ctx, groupChatID); err != nil {
@@ -133,8 +134,11 @@ func (c *Client) IsGroupMember(ctx context.Context, groupChatID, telegramUserID 
 	if err != nil {
 		return false
 	}
+	if restricted, ok := member.(*telego.ChatMemberRestricted); ok {
+		return restricted.IsMember
+	}
 	switch member.MemberStatus() {
-	case telego.MemberStatusMember, telego.MemberStatusAdministrator, telego.MemberStatusCreator, telego.MemberStatusRestricted:
+	case telego.MemberStatusMember, telego.MemberStatusAdministrator, telego.MemberStatusCreator:
 		return true
 	}
 	return false
@@ -145,7 +149,7 @@ func (c *Client) KickFromGroup(ctx context.Context, groupChatID int64, telegramU
 	if c == nil || c.bot == nil {
 		return nil
 	}
-	until := time.Now().Add(60 * time.Second).Unix()
+	until := clock.Now().Add(60 * time.Second).Unix()
 	if c.limiter != nil {
 		if err := c.limiter.Wait(ctx, groupChatID); err != nil {
 			c.recordKick(ctx, reason, "failed")
@@ -177,6 +181,11 @@ func (c *Client) KickFromGroup(ctx context.Context, groupChatID int64, telegramU
 		OnlyIfBanned: true,
 	})
 	if err != nil {
+		if telegram.IsForbidden(err) || telegram.IsBadRequest(err) {
+			c.logger.Warn("unban after kick returned permanent telegram error; treating kick as completed", "group_chat_id", groupChatID, "telegram_user_id", telegramUserID, "error", err)
+			c.recordKick(ctx, reason, "ok")
+			return nil
+		}
 		c.recordKick(ctx, reason, "failed")
 		return fmt.Errorf("unban chat member: %w", err)
 	}

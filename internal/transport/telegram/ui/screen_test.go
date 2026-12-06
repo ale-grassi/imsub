@@ -173,6 +173,7 @@ func TestRenderScreenActionButtonKinds(t *testing.T) {
 		Actions: []ActionGroup{
 			{Items: []ActionItem{{Kind: ActionKindURL, Label: "Open", Target: "https://example.com", IconEmojiID: "123", Style: "primary", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCopy, Label: "Copy", Target: "https://t.me/bot", Available: true}}},
+			{Items: []ActionItem{{Kind: ActionKindWebApp, Label: "Open App", Target: "https://example.com/app", Style: "primary", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCallback, Label: "Do", Target: "cb:do", IconEmojiID: "456", Style: "danger", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCallback, Label: "", Target: "cb:nolabel", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCallback, Label: "No target", Target: "  ", Available: true}}},
@@ -180,8 +181,8 @@ func TestRenderScreenActionButtonKinds(t *testing.T) {
 	})
 
 	markup := rendered.Opts.Markup
-	if markup == nil || len(markup.InlineKeyboard) != 3 {
-		t.Fatalf("RenderScreen() markup = %+v, want 3 rows (label-less and target-less buttons dropped)", markup)
+	if markup == nil || len(markup.InlineKeyboard) != 4 {
+		t.Fatalf("RenderScreen() markup = %+v, want 4 rows (label-less and target-less buttons dropped)", markup)
 	}
 	urlButton := markup.InlineKeyboard[0][0]
 	if urlButton.URL != "https://example.com" || urlButton.IconCustomEmojiID != "123" || urlButton.Style != "primary" {
@@ -191,7 +192,11 @@ func TestRenderScreenActionButtonKinds(t *testing.T) {
 	if copyButton.CopyText == nil || copyButton.CopyText.Text != "https://t.me/bot" {
 		t.Errorf("RenderScreen() copy button = %+v, want copy text %q", copyButton, "https://t.me/bot")
 	}
-	cbButton := markup.InlineKeyboard[2][0]
+	webAppButton := markup.InlineKeyboard[2][0]
+	if webAppButton.WebApp == nil || webAppButton.WebApp.URL != "https://example.com/app" || webAppButton.Style != "primary" {
+		t.Errorf("RenderScreen() webapp button = %+v, want WebApp URL, primary style", webAppButton)
+	}
+	cbButton := markup.InlineKeyboard[3][0]
 	if cbButton.CallbackData != "cb:do" || cbButton.IconCustomEmojiID != "456" || cbButton.Style != "danger" {
 		t.Errorf("RenderScreen() callback button = %+v, want cb:do, icon 456, danger style", cbButton)
 	}
@@ -293,5 +298,70 @@ func TestRenderScreenPartialItems(t *testing.T) {
 		if !strings.Contains(rendered.Text, want) {
 			t.Errorf("RenderScreen() text = %q, want substring %q", rendered.Text, want)
 		}
+	}
+}
+
+func TestRenderScreenRichDetailsTablePreservesOrderAndExternalMarkup(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Rich:           true,
+		DetailsAsTable: true,
+		Header:         HeaderSection{Emoji: "⚙️", Title: "Group Settings"},
+		Details: DetailsSection{
+			Title: "Current data",
+			Items: []DetailItem{
+				{Label: "Group:", ValueHTML: EscapeHTML("VIP")},
+				{Label: "Policy:", ValueHTML: EscapeHTML("Allow")},
+			},
+		},
+		Body: []BodySection{{TextHTML: EscapeHTML("After details")}},
+		Quotes: []ExpandableQuote{{
+			Text: "Collapsible note",
+		}},
+		Actions: []ActionGroup{{
+			Items: []ActionItem{{Kind: ActionKindCallback, Label: "Change", Target: "cb:change", Available: true}},
+		}},
+		Navigation: []NavigationItem{{Label: "Back", Target: "cb:back"}},
+	})
+
+	if rendered.Opts.RichMessage == nil {
+		t.Fatal("RenderScreen(Rich: true).Opts.RichMessage = nil, want rich message")
+	}
+	if rendered.Opts.Markup == nil || len(rendered.Opts.Markup.InlineKeyboard) != 2 {
+		t.Fatalf("RenderScreen(Rich: true) Markup = %+v, want external inline keyboard preserved by default", rendered.Opts.Markup)
+	}
+	gotHTML := rendered.Opts.RichMessage.HTML
+	wantSubstrings := []string{
+		"<table bordered striped compact><caption>Current data</caption><tr><th>Group</th><td>VIP</td></tr><tr><th>Policy</th><td>Allow</td></tr></table>",
+		"<p>After details</p>",
+		"<blockquote expandable>Collapsible note</blockquote>",
+	}
+	for _, want := range wantSubstrings {
+		if !strings.Contains(gotHTML, want) {
+			t.Errorf("RichMessage.HTML = %q, want substring %q", gotHTML, want)
+		}
+	}
+	if strings.Index(gotHTML, "<table") > strings.Index(gotHTML, "After details") {
+		t.Errorf("RichMessage.HTML = %q, Details table must precede Body", gotHTML)
+	}
+	if strings.Contains(gotHTML, "<tg-button") {
+		t.Errorf("RichMessage.HTML = %q, unexpected inline <tg-button> when InlineRichButtons=false", gotHTML)
+	}
+}
+
+func TestRenderScreenRichDocumentPreservesHeaderAndBodyBlocks(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Rich:   true,
+		Header: HeaderSection{Emoji: "📦", Title: "Export"},
+		Body:   []BodySection{{TextHTML: EscapeHTML("Your JSON export is attached.")}},
+		Documents: []DocumentSection{{
+			Caption: "export.json",
+		}},
+	})
+	if rendered.Opts.RichMessage == nil || len(rendered.Opts.RichMessage.Blocks) != 3 {
+		t.Fatalf("RichMessage.Blocks = %#v, want 3 blocks (header, body, document)", rendered.Opts.RichMessage)
 	}
 }

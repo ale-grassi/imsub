@@ -30,14 +30,26 @@ type MessageOptions struct {
 	DisableHTML        bool
 	DisableCustomEmoji bool
 	Markup             *telego.InlineKeyboardMarkup
-	DisablePreview     bool
-	EnablePreview      bool
-	MessageThreadID    int
-	ReplyToMessageID   int
+	// RichMessage sends or edits a Bot API 10.3+ rich message instead of a
+	// standard text message while preserving ReplyMarkup, EphemeralUserID, and
+	// EphemeralStrict behavior.
+	RichMessage *telego.InputRichMessage
+	// ReplyMarkup sends any Telegram ReplyMarkup (e.g. ReplyKeyboardMarkup or
+	// ReplyKeyboardRemove). When set on Send, it takes precedence over Markup.
+	ReplyMarkup               telego.ReplyMarkup
+	DisablePreview            bool
+	EnablePreview             bool
+	MessageThreadID           int
+	ReplyToMessageID          int
+	ReplyToEphemeralMessageID int
 	// EphemeralUserID sends a Bot API 10.2 ephemeral message visible only to
 	// this Telegram user. Send returns 0 for ephemeral messages so their
 	// separate EphemeralMessageID namespace cannot be passed to Edit/Delete.
 	EphemeralUserID int64
+	// EphemeralStrict disables the public-message fallback when Telegram
+	// rejects an ephemeral send (e.g. offline recipient or unsupported chat),
+	// and suppresses the send entirely when EphemeralUserID <= 0.
+	EphemeralStrict bool
 }
 
 // Client wraps Telegram send/edit/delete/callback operations with limiter and
@@ -109,21 +121,42 @@ func isEphemeralSendRejected(err error) bool {
 	if normalizeTelegramAPIErrorReason(err) != "bad_request" {
 		return false
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "ephemeral")
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "ephemeral") ||
+		strings.Contains(msg, "not enough rights") ||
+		strings.Contains(msg, "chat_admin_required")
 }
 
 // Send sends a Telegram message and returns its message ID, or 0 on failure or
 // when sending an ephemeral message (whose ID lives in a separate namespace).
 func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *MessageOptions) int {
+	messageID, _ := c.SendWithStatus(ctx, chatID, text, opts)
+	return messageID
+}
+
+// SendWithStatus sends a Telegram message and returns its editable message ID
+// along with whether Telegram accepted the send. For Bot API 10.2 ephemeral
+// messages, ok is true while messageID is 0 because ephemeral IDs live in a
+// separate namespace that cannot be passed to Edit or Delete.
+func (c *Client) SendWithStatus(ctx context.Context, chatID int64, text string, opts *MessageOptions) (int, bool) {
 	if c == nil || c.bot == nil {
-		return 0
+		return 0, false
+	}
+	if opts != nil && opts.EphemeralStrict && opts.EphemeralUserID <= 0 {
+		c.logger.Debug("Strict ephemeral send skipped; missing receiver user ID", "chat_id", chatID)
+		return 0, false
+	}
+	if opts != nil && opts.RichMessage != nil {
+		return c.sendRichWithStatus(ctx, chatID, opts)
 	}
 	text = transformOutgoingText(text, opts)
 	params := tu.Message(tu.ID(chatID), text)
 	params.WithParseMode(telego.ModeHTML)
 	params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
 	if opts != nil {
-		if opts.Markup != nil {
+		if opts.ReplyMarkup != nil {
+			params.WithReplyMarkup(opts.ReplyMarkup)
+		} else if opts.Markup != nil {
 			params.WithReplyMarkup(opts.Markup)
 		}
 		if opts.DisableHTML {
@@ -137,10 +170,15 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 		if opts.MessageThreadID > 0 {
 			params.WithMessageThreadID(opts.MessageThreadID)
 		}
-		if opts.ReplyToMessageID > 0 {
+		if opts.ReplyToEphemeralMessageID > 0 && opts.EphemeralUserID > 0 {
 			params.WithReplyParameters((&telego.ReplyParameters{}).
-				WithMessageID(opts.ReplyToMessageID).
-				WithAllowSendingWithoutReply())
+				WithEphemeralMessageID(opts.ReplyToEphemeralMessageID))
+		} else if opts.ReplyToMessageID > 0 {
+			rp := (&telego.ReplyParameters{}).WithMessageID(opts.ReplyToMessageID)
+			if opts.EphemeralUserID <= 0 {
+				rp.WithAllowSendingWithoutReply()
+			}
+			params.WithReplyParameters(rp)
 		}
 		if opts.EphemeralUserID > 0 {
 			params.WithEphemeralMessageParameters((&telego.EphemeralMessageParameters{}).
@@ -150,17 +188,24 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	if c.limiter != nil {
 		if err := c.limiter.Wait(ctx, chatID); err != nil {
 			c.logger.Warn("Send message rate limit wait failed", "chat_id", chatID, "error", err)
-			return 0
+			return 0, false
 		}
 	}
 	msg, err := c.bot.SendMessage(ctx, params)
 	if err != nil && params.EphemeralMessageParameters != nil && isEphemeralSendRejected(err) {
+		if opts.EphemeralStrict {
+			c.logger.Debug("Strict ephemeral send rejected; skipping public fallback", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
+			return 0, false
+		}
 		c.logger.Debug("Ephemeral send rejected; retrying as standard message", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
 		params.EphemeralMessageParameters = nil
+		if opts.ReplyToEphemeralMessageID > 0 {
+			params.ReplyParameters = nil
+		}
 		if c.limiter != nil {
 			if waitErr := c.limiter.Wait(ctx, chatID); waitErr != nil {
 				c.logger.Warn("Send message fallback rate limit wait failed", "chat_id", chatID, "error", waitErr)
-				return 0
+				return 0, false
 			}
 		}
 		msg, err = c.bot.SendMessage(ctx, params)
@@ -170,12 +215,81 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 			c.logger.Warn("Send message failed", "chat_id", chatID, "error", err)
 		}
 		c.emitTelegramAPIError(ctx, "send_message", err)
-		return 0
+		return 0, false
 	}
 	if msg == nil {
-		return 0
+		return 0, false
 	}
-	return msg.MessageID
+	return msg.MessageID, true
+}
+
+func (c *Client) sendRichWithStatus(ctx context.Context, chatID int64, opts *MessageOptions) (int, bool) {
+	rich := *opts.RichMessage
+	if rich.HTML != "" {
+		rich.HTML = transformOutgoingRichHTML(rich.HTML, opts)
+	}
+	params := &telego.SendRichMessageParams{
+		ChatID:      tu.ID(chatID),
+		RichMessage: rich,
+	}
+	if opts.ReplyMarkup != nil {
+		params.ReplyMarkup = opts.ReplyMarkup
+	} else if opts.Markup != nil {
+		params.ReplyMarkup = opts.Markup
+	}
+	if opts.MessageThreadID > 0 {
+		params.MessageThreadID = opts.MessageThreadID
+	}
+	if opts.ReplyToEphemeralMessageID > 0 && opts.EphemeralUserID > 0 {
+		params.ReplyParameters = (&telego.ReplyParameters{}).
+			WithEphemeralMessageID(opts.ReplyToEphemeralMessageID)
+	} else if opts.ReplyToMessageID > 0 {
+		rp := (&telego.ReplyParameters{}).WithMessageID(opts.ReplyToMessageID)
+		if opts.EphemeralUserID <= 0 {
+			rp.WithAllowSendingWithoutReply()
+		}
+		params.ReplyParameters = rp
+	}
+	if opts.EphemeralUserID > 0 {
+		params.EphemeralMessageParameters = (&telego.EphemeralMessageParameters{}).
+			WithReceiverUserID(int(opts.EphemeralUserID))
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, chatID); err != nil {
+			c.logger.Warn("Send rich message rate limit wait failed", "chat_id", chatID, "error", err)
+			return 0, false
+		}
+	}
+	msg, err := c.bot.SendRichMessage(ctx, params)
+	if err != nil && params.EphemeralMessageParameters != nil && isEphemeralSendRejected(err) {
+		if opts.EphemeralStrict {
+			c.logger.Debug("Strict ephemeral rich send rejected; skipping public fallback", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
+			return 0, false
+		}
+		c.logger.Debug("Ephemeral rich send rejected; retrying as standard rich message", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
+		params.EphemeralMessageParameters = nil
+		if opts.ReplyToEphemeralMessageID > 0 {
+			params.ReplyParameters = nil
+		}
+		if c.limiter != nil {
+			if waitErr := c.limiter.Wait(ctx, chatID); waitErr != nil {
+				c.logger.Warn("Send rich message fallback rate limit wait failed", "chat_id", chatID, "error", waitErr)
+				return 0, false
+			}
+		}
+		msg, err = c.bot.SendRichMessage(ctx, params)
+	}
+	if err != nil {
+		if !telegram.IsForbidden(err) {
+			c.logger.Warn("Send rich message failed", "chat_id", chatID, "error", err)
+		}
+		c.emitTelegramAPIError(ctx, "send_rich_message", err)
+		return 0, false
+	}
+	if msg == nil {
+		return 0, false
+	}
+	return msg.MessageID, true
 }
 
 // Edit edits a Telegram message in place and returns the edited message ID, or 0 on failure.
@@ -188,16 +302,28 @@ func (c *Client) Edit(ctx context.Context, chatID int64, messageID int, text str
 	params.WithParseMode(telego.ModeHTML)
 	params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
 	if opts != nil {
+		if opts.RichMessage != nil {
+			rich := *opts.RichMessage
+			if rich.HTML != "" {
+				rich.HTML = transformOutgoingRichHTML(rich.HTML, opts)
+			}
+			params.Text = ""
+			params.ParseMode = ""
+			params.LinkPreviewOptions = nil
+			params.RichMessage = &rich
+		}
 		if opts.Markup != nil {
 			params.WithReplyMarkup(opts.Markup)
 		}
-		if opts.DisableHTML {
+		if opts.DisableHTML && opts.RichMessage == nil {
 			params.ParseMode = ""
 		}
-		if opts.EnablePreview && !opts.DisablePreview {
-			params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: false})
-		} else if opts.DisablePreview {
-			params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
+		if opts.RichMessage == nil {
+			if opts.EnablePreview && !opts.DisablePreview {
+				params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: false})
+			} else if opts.DisablePreview {
+				params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
+			}
 		}
 	}
 	if c.limiter != nil {
@@ -219,13 +345,21 @@ func (c *Client) Edit(ctx context.Context, chatID int64, messageID int, text str
 
 // Reply edits when messageID != 0, otherwise sends a new message.
 func (c *Client) Reply(ctx context.Context, chatID int64, messageID int, text string, opts *MessageOptions) int {
+	replyID, _ := c.ReplyWithStatus(ctx, chatID, messageID, text, opts)
+	return replyID
+}
+
+// ReplyWithStatus edits when messageID != 0, otherwise sends a new message,
+// reporting whether Telegram accepted the edit or send.
+func (c *Client) ReplyWithStatus(ctx context.Context, chatID int64, messageID int, text string, opts *MessageOptions) (int, bool) {
 	if messageID != 0 {
 		if c == nil || c.bot == nil {
-			return messageID
+			return messageID, true
 		}
-		return c.Edit(ctx, chatID, messageID, text, opts)
+		edited := c.Edit(ctx, chatID, messageID, text, opts)
+		return edited, edited != 0
 	}
-	return c.Send(ctx, chatID, text, opts)
+	return c.SendWithStatus(ctx, chatID, text, opts)
 }
 
 // Delete deletes a Telegram message.
@@ -282,41 +416,6 @@ func (c *Client) SendDocument(ctx context.Context, chatID int64, filename string
 		return 0
 	}
 	return msg.MessageID
-}
-
-// SendDraft streams a partial message draft to a private chat.
-// The draft is shown as a typing indicator with text that updates in place.
-func (c *Client) SendDraft(ctx context.Context, chatID int64, draftID int, text string, opts *MessageOptions) {
-	if c == nil || c.bot == nil {
-		return
-	}
-	text = transformOutgoingText(text, opts)
-	if c.limiter != nil {
-		if err := c.limiter.Wait(ctx, chatID); err != nil {
-			c.logger.Warn("Send draft rate limit wait failed", "chat_id", chatID, "error", err)
-			return
-		}
-	}
-	params := &telego.SendMessageDraftParams{
-		ChatID:    chatID,
-		DraftID:   draftID,
-		Text:      text,
-		ParseMode: telego.ModeHTML,
-	}
-	if opts != nil {
-		if opts.DisableHTML {
-			params.ParseMode = ""
-		}
-		if opts.MessageThreadID > 0 {
-			params.MessageThreadID = opts.MessageThreadID
-		}
-	}
-	if err := c.bot.SendMessageDraft(ctx, params); err != nil {
-		if !telegram.IsForbidden(err) {
-			c.logger.Warn("Send draft failed", "chat_id", chatID, "draft_id", draftID, "error", err)
-		}
-		c.emitTelegramAPIError(ctx, "send_message_draft", err)
-	}
 }
 
 // AnswerCallback sends callback query acknowledgement.

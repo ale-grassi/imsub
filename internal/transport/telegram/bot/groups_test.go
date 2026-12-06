@@ -120,6 +120,15 @@ func TestBuildGroupReplyView(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesFromChatMemberOwnerSetsCanManageTags(t *testing.T) {
+	t.Parallel()
+
+	caps := capabilitiesFromChatMember(&telego.ChatMemberOwner{User: telego.User{ID: 1}})
+	if !caps.isAdmin || !caps.canInviteUsers || !caps.canRestrictMembers || !caps.canManageTags {
+		t.Fatalf("owner capabilities = %+v, want all rights including canManageTags", caps)
+	}
+}
+
 func TestBuildGroupSettingWarningsView(t *testing.T) {
 	t.Parallel()
 	view := buildGroupSettingWarningsView("en", 10, []string{"warn"})
@@ -135,11 +144,17 @@ func TestBuildGroupRegistrationPolicyPromptView(t *testing.T) {
 	if view.text == "" || view.opts.ReplyToMessageID != 10 || view.opts.Markup == nil {
 		t.Fatalf("buildGroupRegistrationPolicyPromptView() = %+v, want text reply target and markup", view)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != "5253959125838090076" {
-		t.Fatalf("buildGroupRegistrationPolicyPromptView() first icon = %q, want %q", got, "5253959125838090076")
+	if len(view.opts.Markup.InlineKeyboard) != 3 {
+		t.Fatalf("buildGroupRegistrationPolicyPromptView() rows = %d, want 3 policies", len(view.opts.Markup.InlineKeyboard))
 	}
-	if got := view.opts.Markup.InlineKeyboard[1][0].IconCustomEmojiID; got != "5253959125838090076" {
-		t.Fatalf("buildGroupRegistrationPolicyPromptView() second icon = %q, want %q", got, "5253959125838090076")
+	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != iconPolicyAllow {
+		t.Fatalf("buildGroupRegistrationPolicyPromptView() first icon = %q, want %q", got, iconPolicyAllow)
+	}
+	if got := view.opts.Markup.InlineKeyboard[1][0].IconCustomEmojiID; got != iconPolicyGrace {
+		t.Fatalf("buildGroupRegistrationPolicyPromptView() second icon = %q, want %q", got, iconPolicyGrace)
+	}
+	if got := view.opts.Markup.InlineKeyboard[2][0].IconCustomEmojiID; got != iconPolicyShield {
+		t.Fatalf("buildGroupRegistrationPolicyPromptView() third icon = %q, want %q", got, iconPolicyShield)
 	}
 }
 

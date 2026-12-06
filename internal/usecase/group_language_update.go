@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"time"
 
 	"imsub/internal/core"
@@ -49,9 +50,7 @@ func NewGroupLanguageUpdateUseCase(store groupLanguageUpdateStore, sink events.E
 	return &GroupLanguageUpdateUseCase{
 		store:  store,
 		events: events.EnsureSink(sink),
-		now: func() time.Time {
-			return time.Now().UTC()
-		},
+		now:    clock.Now,
 	}
 }
 

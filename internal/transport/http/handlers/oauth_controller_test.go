@@ -108,13 +108,13 @@ func TestTwitchCallbackExpiredLinkRendersNeutralRecoverySteps(t *testing.T) {
 	obs := &oauthFakeObserver{}
 	c := testController(&oauthFakeStore{
 		deleteOAuthStateFn: func(_ context.Context, state string) (core.OAuthStatePayload, error) {
-			if state != "missing" {
-				t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "missing")
+			if state != "missing0000000000000000000000000" {
+				t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "missing0000000000000000000000000")
 			}
 			return core.OAuthStatePayload{}, errors.New("missing state")
 		},
 	}, obs, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=missing&code=code-1", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=missing0000000000000000000000000&code=code-1", nil)
 	rec := httptest.NewRecorder()
 
 	c.TwitchCallback(rec, req)
@@ -143,13 +143,13 @@ func TestTwitchCallbackViewerSaveFailedRendersStartGuidance(t *testing.T) {
 	obs := &oauthFakeObserver{}
 	c := testController(&oauthFakeStore{
 		deleteOAuthStateFn: func(_ context.Context, state string) (core.OAuthStatePayload, error) {
-			if state != "viewer-state" {
-				t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "viewer-state")
+			if state != "viewer-state00000000000000000000" {
+				t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "viewer-state00000000000000000000")
 			}
 			return core.OAuthStatePayload{Mode: core.OAuthModeViewer, Language: "en"}, nil
 		},
 	}, obs, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=viewer-state&code=code-1", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=viewer-state00000000000000000000&code=code-1", nil)
 	rec := httptest.NewRecorder()
 
 	c.viewer = func(context.Context, string, core.OAuthStatePayload, string) (string, string, error) {
@@ -190,7 +190,7 @@ func TestTwitchCallbackHappyPathSkipsPreviewOAuthStateGet(t *testing.T) {
 		return "ok", "Alice", nil
 	}
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/callback?state=good&code=code-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/callback?state=good-state0000000000000000000000&code=code-1", nil)
 	rec := httptest.NewRecorder()
 	c.TwitchCallback(rec, req)
 
@@ -208,17 +208,18 @@ func TestOAuthStartCreatorScope(t *testing.T) {
 		t.Fatalf("i18n.Ensure() error = %v", err)
 	}
 
+	const validState = "state-1-000000000000000000000000"
 	obs := &oauthFakeObserver{}
 	c := testController(&oauthFakeStore{
 		getOAuthStateFn: func(_ context.Context, state string) (core.OAuthStatePayload, error) {
-			if state != "state-1" {
-				t.Fatalf("OAuthState(state=%q) got unexpected state, want %q", state, "state-1")
+			if state != validState {
+				t.Fatalf("OAuthState(state=%q) got unexpected state, want %q", state, validState)
 			}
 			return core.OAuthStatePayload{Mode: core.OAuthModeCreator}, nil
 		},
 	}, obs, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-1", nil)
-	req.SetPathValue("state", "state-1")
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/"+validState, nil)
+	req.SetPathValue("state", validState)
 	rec := httptest.NewRecorder()
 
 	c.OAuthStart(rec, req)
@@ -253,13 +254,13 @@ func TestTwitchCallbackCreatorScopeMissingReturnsForbidden(t *testing.T) {
 	obs := &oauthFakeObserver{}
 	c := testController(&oauthFakeStore{
 		deleteOAuthStateFn: func(_ context.Context, state string) (core.OAuthStatePayload, error) {
-			if state != "creator-state" {
-				t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "creator-state")
+			if state != "creator-state0000000000000000000" {
+				t.Fatalf("DeleteOAuthState(state=%q) got unexpected state, want %q", state, "creator-state0000000000000000000")
 			}
 			return core.OAuthStatePayload{Mode: core.OAuthModeCreator, Language: "en"}, nil
 		},
 	}, obs, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=creator-state&code=code-1", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/callback?state=creator-state0000000000000000000&code=code-1", nil)
 	rec := httptest.NewRecorder()
 
 	c.viewer = func(context.Context, string, core.OAuthStatePayload, string) (string, string, error) {
@@ -362,14 +363,15 @@ func TestTelegramWebhookUnauthorized(t *testing.T) {
 func TestOAuthStartViewerNoScope(t *testing.T) {
 	t.Parallel()
 
+	const validState = "state-2-000000000000000000000000"
 	obs := &oauthFakeObserver{}
 	c := testController(&oauthFakeStore{
 		getOAuthStateFn: func(_ context.Context, _ string) (core.OAuthStatePayload, error) {
 			return core.OAuthStatePayload{Mode: core.OAuthModeViewer}, nil
 		},
 	}, obs, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-2", nil)
-	req.SetPathValue("state", "state-2")
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/"+validState, nil)
+	req.SetPathValue("state", validState)
 	rec := httptest.NewRecorder()
 
 	c.OAuthStart(rec, req)
@@ -400,8 +402,9 @@ func TestOAuthStartIncludesPKCEChallenge(t *testing.T) {
 			}, nil
 		},
 	}, nil, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-pkce", nil)
-	req.SetPathValue("state", "state-pkce")
+	const validState = "state-pkce-000000000000000000000"
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/"+validState, nil)
+	req.SetPathValue("state", validState)
 	rec := httptest.NewRecorder()
 
 	c.OAuthStart(rec, req)

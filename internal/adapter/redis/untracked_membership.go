@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"strconv"
 	"time"
 
@@ -31,7 +32,7 @@ func (s *Store) UpsertUntrackedGroupMember(ctx context.Context, chatID, telegram
 	defer unlock()
 
 	if at.IsZero() {
-		at = time.Now().UTC()
+		at = clock.Now()
 	}
 	tgStr := strconv.FormatInt(telegramUserID, 10)
 	metaKey := keyTrackedGroupMemberMeta(chatID, telegramUserID)
