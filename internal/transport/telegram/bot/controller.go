@@ -103,17 +103,20 @@ type Dependencies struct {
 	TelegramHandler     *tghandler.BotHandler
 	TelegramClient      *client.Client
 	TelegramGroups      *telegramgroups.Client
-	CreatorStatus       *usecase.CreatorStatusUseCase
-	CreatorBlocklist    *core.CreatorBlocklistService
-	GodAccess           *core.GodAccessChecker
-	ViewerOAuth         *usecase.ViewerOAuthUseCase
-	CreatorOAuth        *usecase.CreatorOAuthUseCase
-	ViewerAccess        *usecase.ViewerAccessUseCase
-	GroupRegistration   *usecase.GroupRegistrationUseCase
-	GroupUnregistration *usecase.GroupUnregistrationUseCase
-	GroupPolicyUpdate   *usecase.GroupPolicyUpdateUseCase
-	GroupLanguageUpdate *usecase.GroupLanguageUpdateUseCase
-	GroupMemberTagSync  *usecase.GroupMemberTagUpdateUseCase
+	CreatorStatus          *usecase.CreatorStatusUseCase
+	CreatorBlocklist       *core.CreatorBlocklistService
+	CreatorBlocklistUpdate *usecase.CreatorBlocklistUpdateUseCase
+	CreatorGraceUpdate     *usecase.CreatorGraceUpdateUseCase
+	GodAccess              *core.GodAccessChecker
+	ViewerOAuth            *usecase.ViewerOAuthUseCase
+	CreatorOAuth           *usecase.CreatorOAuthUseCase
+	ViewerAccess           *usecase.ViewerAccessUseCase
+	GroupRegistration      *usecase.GroupRegistrationUseCase
+	GroupUnregistration    *usecase.GroupUnregistrationUseCase
+	GroupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
+	GroupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
+	GroupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	GroupGraceUpdate       *usecase.GroupGraceUpdateUseCase
 	GroupBootstrap      *core.GroupBootstrapService
 	CreatorActivation   *usecase.CreatorActivationUseCase
 	SubscriptionEnd     *usecase.SubscriptionEndUseCase
@@ -162,17 +165,20 @@ type Bot struct {
 	telegramClient *client.Client
 	telegramGroups *telegramgroups.Client
 
-	creatorStatus       *usecase.CreatorStatusUseCase
-	creatorBlocklist    *core.CreatorBlocklistService
-	godAccess           *core.GodAccessChecker
-	viewerOAuth         *usecase.ViewerOAuthUseCase
-	creatorOAuth        *usecase.CreatorOAuthUseCase
-	viewerAccess        *usecase.ViewerAccessUseCase
-	groupRegistration   *usecase.GroupRegistrationUseCase
-	groupUnregistration *usecase.GroupUnregistrationUseCase
-	groupPolicyUpdate   *usecase.GroupPolicyUpdateUseCase
-	groupLanguageUpdate *usecase.GroupLanguageUpdateUseCase
-	groupMemberTagSync  *usecase.GroupMemberTagUpdateUseCase
+	creatorStatus          *usecase.CreatorStatusUseCase
+	creatorBlocklist       *core.CreatorBlocklistService
+	creatorBlocklistUpdate *usecase.CreatorBlocklistUpdateUseCase
+	creatorGraceUpdate     *usecase.CreatorGraceUpdateUseCase
+	godAccess              *core.GodAccessChecker
+	viewerOAuth            *usecase.ViewerOAuthUseCase
+	creatorOAuth           *usecase.CreatorOAuthUseCase
+	viewerAccess           *usecase.ViewerAccessUseCase
+	groupRegistration      *usecase.GroupRegistrationUseCase
+	groupUnregistration    *usecase.GroupUnregistrationUseCase
+	groupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
+	groupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
+	groupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	groupGraceUpdate       *usecase.GroupGraceUpdateUseCase
 	groupBootstrap      *core.GroupBootstrapService
 	creatorActivation   *usecase.CreatorActivationUseCase
 	subscriptionEnd     *usecase.SubscriptionEndUseCase
@@ -215,17 +221,20 @@ func New(deps Dependencies) *Bot {
 		tgHandler:           deps.TelegramHandler,
 		telegramClient:      deps.TelegramClient,
 		telegramGroups:      deps.TelegramGroups,
-		creatorStatus:       deps.CreatorStatus,
-		creatorBlocklist:    deps.CreatorBlocklist,
-		godAccess:           deps.GodAccess,
-		viewerOAuth:         deps.ViewerOAuth,
-		creatorOAuth:        deps.CreatorOAuth,
-		viewerAccess:        deps.ViewerAccess,
-		groupRegistration:   deps.GroupRegistration,
-		groupUnregistration: deps.GroupUnregistration,
-		groupPolicyUpdate:   deps.GroupPolicyUpdate,
-		groupLanguageUpdate: deps.GroupLanguageUpdate,
-		groupMemberTagSync:  deps.GroupMemberTagSync,
+		creatorStatus:          deps.CreatorStatus,
+		creatorBlocklist:       deps.CreatorBlocklist,
+		creatorBlocklistUpdate: deps.CreatorBlocklistUpdate,
+		creatorGraceUpdate:     deps.CreatorGraceUpdate,
+		godAccess:              deps.GodAccess,
+		viewerOAuth:            deps.ViewerOAuth,
+		creatorOAuth:           deps.CreatorOAuth,
+		viewerAccess:           deps.ViewerAccess,
+		groupRegistration:      deps.GroupRegistration,
+		groupUnregistration:    deps.GroupUnregistration,
+		groupPolicyUpdate:      deps.GroupPolicyUpdate,
+		groupLanguageUpdate:    deps.GroupLanguageUpdate,
+		groupMemberTagSync:     deps.GroupMemberTagSync,
+		groupGraceUpdate:       deps.GroupGraceUpdate,
 		groupBootstrap:      deps.GroupBootstrap,
 		creatorActivation:   deps.CreatorActivation,
 		subscriptionEnd:     deps.SubscriptionEnd,

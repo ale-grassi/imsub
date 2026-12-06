@@ -97,6 +97,42 @@ func TestDeleteSubscriptionEndGraceRemovesLegacyGraceSuffixedIDs(t *testing.T) {
 	}
 }
 
+func TestDeleteSubscriptionEndGraceBucketPreservesOtherBuckets(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+
+	for _, grace := range []core.SubscriptionEndGrace{core.SubscriptionEndGrace24h, core.SubscriptionEndGrace72h} {
+		if _, err := s.UpsertSubscriptionEndGrace(ctx, core.PendingSubscriptionEndGrace{
+			CreatorID:      "c1",
+			TwitchUserID:   "u1",
+			TelegramUserID: 7,
+			Grace:          grace,
+			DueAt:          now.Add(grace.Duration()),
+		}); err != nil {
+			t.Fatalf("UpsertSubscriptionEndGrace(%s) error = %v", grace, err)
+		}
+	}
+	if _, err := s.ListDueSubscriptionEndGrace(ctx, now, 10); err != nil {
+		t.Fatalf("ListDueSubscriptionEndGrace() error = %v", err)
+	}
+	if err := s.DeleteSubscriptionEndGraceBucket(ctx, "c1", "u1", core.SubscriptionEndGrace24h); err != nil {
+		t.Fatalf("DeleteSubscriptionEndGraceBucket(24h) error = %v", err)
+	}
+	pending, err := s.HasPendingSubscriptionEndGrace(ctx, "c1", "u1")
+	if err != nil || !pending {
+		t.Fatalf("HasPendingSubscriptionEndGrace() = (%t, %v), want (true, nil) for remaining 72h bucket", pending, err)
+	}
+	if _, err := s.rdb.ZScore(ctx, keySubscriptionEndGraceDue(), s.SubscriptionEndGraceJobID("c1", "u1", core.SubscriptionEndGrace24h)).Result(); err == nil {
+		t.Fatal("24h bucket still present in due zset after DeleteSubscriptionEndGraceBucket")
+	}
+	if _, err := s.rdb.ZScore(ctx, keySubscriptionEndGraceDue(), s.SubscriptionEndGraceJobID("c1", "u1", core.SubscriptionEndGrace72h)).Result(); err != nil {
+		t.Fatalf("72h bucket missing from due zset: %v", err)
+	}
+}
+
 func TestListPendingMemberCleanupJobsSkipsMissingBlobs(t *testing.T) {
 	t.Parallel()
 

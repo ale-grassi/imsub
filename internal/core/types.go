@@ -93,15 +93,16 @@ const (
 
 // ManagedGroup represents a Telegram group linked to a creator.
 type ManagedGroup struct {
-	ChatID               int64
-	CreatorID            string
-	GroupName            string
-	Language             string
-	Policy               GroupPolicy
-	MemberTagSyncEnabled bool
-	RegistrationThreadID int
-	RegisteredAt         time.Time
-	UpdatedAt            time.Time
+	ChatID                       int64
+	CreatorID                    string
+	GroupName                    string
+	Language                     string
+	Policy                       GroupPolicy
+	MemberTagSyncEnabled         bool
+	SubscriptionEndGraceOverride SubscriptionEndGrace
+	RegistrationThreadID         int
+	RegisteredAt                 time.Time
+	UpdatedAt                    time.Time
 }
 
 // UntrackedGroupMember represents a user observed in a managed group but not

@@ -108,8 +108,8 @@ func TestProcessEndFound(t *testing.T) {
 	if !got.Found {
 		t.Fatalf("ProcessEnd() Found = %t, want true", got.Found)
 	}
-	if got.TelegramUserID != 777 || len(got.GroupChatIDs) != 1 || got.GroupChatIDs[0] != 123 {
-		t.Errorf("ProcessEnd() = %+v, want TelegramUserID=777, GroupChatIDs=[123]", got)
+	if got.TelegramUserID != 777 || len(got.ImmediateGroupChatIDs) != 1 || got.ImmediateGroupChatIDs[0] != 123 {
+		t.Errorf("ProcessEnd() = %+v, want TelegramUserID=777, ImmediateGroupChatIDs=[123]", got)
 	}
 	if got.BroadcasterLogin != "streamer1" {
 		t.Errorf("ProcessEnd() BroadcasterLogin = %q, want %q", got.BroadcasterLogin, "streamer1")
@@ -331,14 +331,14 @@ func TestPrepareEndGraceResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareEnd error: %v", err)
 	}
-	if got.Mode != SubscriptionEndModeGrace {
-		t.Fatalf("PrepareEnd() mode = %q, want %q", got.Mode, SubscriptionEndModeGrace)
+	if len(got.ImmediateGroupChatIDs) != 0 || len(got.GraceBuckets) != 1 {
+		t.Fatalf("PrepareEnd() = %+v, want 0 immediate groups and 1 grace bucket", got)
 	}
-	if !got.GraceUntil.Equal(now.Add(24 * time.Hour)) {
-		t.Fatalf("PrepareEnd() grace until = %v, want %v", got.GraceUntil, now.Add(24*time.Hour))
+	if got.GraceBuckets[0].Grace != SubscriptionEndGrace24h || !got.GraceBuckets[0].DueAt.Equal(now.Add(24*time.Hour)) {
+		t.Fatalf("PrepareEnd() grace bucket = %+v, want 24h due %v", got.GraceBuckets[0], now.Add(24*time.Hour))
 	}
-	if saved.TelegramUserID != 10 || saved.ViewerLogin != "viewer_login" {
-		t.Fatalf("saved grace job = %+v, want telegram user 10 and viewer login", saved)
+	if saved.TelegramUserID != 10 || saved.ViewerLogin != "viewer_login" || saved.Grace != SubscriptionEndGrace24h {
+		t.Fatalf("saved grace job = %+v, want telegram user 10, viewer login, grace=24h", saved)
 	}
 }
 

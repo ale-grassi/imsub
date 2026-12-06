@@ -91,6 +91,13 @@ func (m *Metrics) Emit(_ context.Context, evt events.Event) {
 		m.RedisReadCache(evt.Fields["cache"], evt.Outcome, evt.Count)
 	case events.NameDumpJournalReplay:
 		m.DumpJournalReplay(evt.Fields["set"], evt.Outcome, evt.Count)
+	case events.NameGroupPolicyUpdate,
+		events.NameGroupLanguageUpdate,
+		events.NameGroupMemberTagUpdate,
+		events.NameGroupGraceUpdate,
+		events.NameCreatorGraceUpdate,
+		events.NameCreatorBlocklistUpdate:
+		// Settings update events are logged/observed by structured sinks without dedicated Prometheus counters.
 	default:
 		slog.Default().Warn("observability: unhandled event name, metric not recorded", "event_name", evt.Name)
 	}

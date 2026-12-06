@@ -209,9 +209,10 @@ func (s *Store) DeleteAllUserData(ctx context.Context, telegramUserID int64) err
 	if ok && identity.TwitchUserID != "" {
 		pipe.Del(ctx, keyTwitchToTelegram(identity.TwitchUserID))
 		for _, creator := range creators {
-			jobID := s.SubscriptionEndGraceJobID(creator.ID, identity.TwitchUserID)
-			pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
-			pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
+			for _, jobID := range legacySubscriptionEndGraceIDs(canonicalSubscriptionEndGraceID(creator.ID, identity.TwitchUserID)) {
+				pipe.Del(ctx, keySubscriptionEndGraceJob(jobID))
+				pipe.ZRem(ctx, keySubscriptionEndGraceDue(), jobID)
+			}
 		}
 	}
 	if _, err := pipe.Exec(ctx); err != nil {

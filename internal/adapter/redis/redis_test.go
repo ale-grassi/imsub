@@ -997,7 +997,7 @@ func TestDeleteAllUserDataSweepsDriftedTrackedTagsAndGraceJobs(t *testing.T) {
 	if tags, err := s.ListManagedMemberTags(ctx, -10077); err != nil || len(tags) != 0 {
 		t.Fatalf("managed member tags after erasure = (%+v, %v), want empty", tags, err)
 	}
-	jobID := s.SubscriptionEndGraceJobID("c1", "tw-42")
+	jobID := s.SubscriptionEndGraceJobID("c1", "tw-42", "")
 	if exists, err := s.rdb.Exists(ctx, keySubscriptionEndGraceJob(jobID)).Result(); err != nil || exists != 0 {
 		t.Fatalf("grace job after erasure = (%d, %v), want 0 nil", exists, err)
 	}

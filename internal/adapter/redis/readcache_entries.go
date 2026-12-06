@@ -169,6 +169,23 @@ func (c *readCache) matchingGraceDueIDs(canonical string) (ids []string, ok bool
 	return ids, true
 }
 
+// hasExactGraceDueID reports whether the warm due-set cache contains jobID.
+func (c *readCache) hasExactGraceDueID(jobID string) (present, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clockNow := c.clock()
+	if c.graceDueOversizedLocked(clockNow) || !c.graceDueSet {
+		return false, false
+	}
+	if clockNow.Sub(c.graceDueAt) >= auxCacheTTL {
+		c.graceDue = nil
+		c.graceDueSet = false
+		return false, false
+	}
+	_, present = c.graceDue[jobID]
+	return present, true
+}
+
 func (c *readCache) graceDueLoadGen() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()

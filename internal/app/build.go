@@ -190,6 +190,8 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	groupPolicyUpdateUC := usecase.NewGroupPolicyUpdateUseCase(s, eventSink)
 	groupLanguageUpdateUC := usecase.NewGroupLanguageUpdateUseCase(s, eventSink)
 	groupMemberTagUpdateUC := usecase.NewGroupMemberTagUpdateUseCase(s, eventSink)
+	groupGraceUpdateUC := usecase.NewGroupGraceUpdateUseCase(s, eventSink)
+	creatorGraceUpdateUC := usecase.NewCreatorGraceUpdateUseCase(s, eventSink)
 	creatorActivationUC := usecase.NewCreatorActivationUseCase(eventSubSvc, eventSink)
 	jobRunner := jobs.NewRunner(logger, eventSink)
 	subscriberTask := jobs.NewSubscriberTask(reconcileSvc)
@@ -200,6 +202,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	godAccess := core.NewGodAccessChecker(cfg.GodTelegramUserIDs...)
 	integrityTask := jobs.NewIntegrityAuditTask(s, logger, eventSink)
 	blocklistSvc := core.NewCreatorBlocklistService(s, ports.Twitch, tgGroups, logger)
+	creatorBlocklistUpdateUC := usecase.NewCreatorBlocklistUpdateUseCase(blocklistSvc, eventSink)
 	blocklistReconcileSvc := core.NewReconcilerService(s, blocklistSvc.SyncCreatorBlocklist, logger)
 	blocklistTask := jobs.NewBlocklistTask(blocklistReconcileSvc)
 
@@ -227,16 +230,19 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		TelegramHandler:     tgHandler,
 		TelegramClient:      tgClient,
 		TelegramGroups:      tgGroups,
-		CreatorStatus:       creatorStatusUC,
-		CreatorBlocklist:    blocklistSvc,
-		GodAccess:           godAccess,
-		ViewerOAuth:         viewerOAuthUC,
-		CreatorOAuth:        creatorOAuthUC,
-		GroupRegistration:   groupRegistrationUC,
-		GroupUnregistration: groupUnregistrationUC,
-		GroupPolicyUpdate:   groupPolicyUpdateUC,
-		GroupLanguageUpdate: groupLanguageUpdateUC,
-		GroupMemberTagSync:  groupMemberTagUpdateUC,
+		CreatorStatus:          creatorStatusUC,
+		CreatorBlocklist:       blocklistSvc,
+		CreatorBlocklistUpdate: creatorBlocklistUpdateUC,
+		CreatorGraceUpdate:     creatorGraceUpdateUC,
+		GodAccess:              godAccess,
+		ViewerOAuth:            viewerOAuthUC,
+		CreatorOAuth:           creatorOAuthUC,
+		GroupRegistration:      groupRegistrationUC,
+		GroupUnregistration:    groupUnregistrationUC,
+		GroupPolicyUpdate:      groupPolicyUpdateUC,
+		GroupLanguageUpdate:    groupLanguageUpdateUC,
+		GroupMemberTagSync:     groupMemberTagUpdateUC,
+		GroupGraceUpdate:       groupGraceUpdateUC,
 		GroupBootstrap:      groupBootstrapSvc,
 		CreatorActivation:   creatorActivationUC,
 		SubscriptionEnd:     subscriptionEndUC,

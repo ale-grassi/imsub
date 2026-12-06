@@ -165,12 +165,12 @@ func TestBuildCreatorManagedGroupsView(t *testing.T) {
 func TestBuildCreatorGroupSettingsView(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorGroupSettingsView("en", core.ManagedGroup{ChatID: 1, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserveWarn, MemberTagSyncEnabled: true}, creatorMenuCallback(), "notice")
+	view := buildCreatorGroupSettingsView("en", core.Creator{SubscriptionEndGrace: core.SubscriptionEndGrace24h}, core.ManagedGroup{ChatID: 1, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserveWarn, MemberTagSyncEnabled: true}, creatorMenuCallback(), "notice")
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorGroupSettingsView() = %+v, want non-empty text and markup", view)
 	}
-	if !strings.Contains(view.text, "notice") || !strings.Contains(view.text, "Allow") || !strings.Contains(view.text, "Italiano") || !strings.Contains(view.text, "Enabled") {
-		t.Fatalf("buildCreatorGroupSettingsView() text = %q, want notice and current policy/language/tag state", view.text)
+	if !strings.Contains(view.text, "notice") || !strings.Contains(view.text, "Allow") || !strings.Contains(view.text, "Italiano") || !strings.Contains(view.text, "Enabled") || !strings.Contains(view.text, "Keep 1 day (inherited)") {
+		t.Fatalf("buildCreatorGroupSettingsView() text = %q, want notice and current policy/language/tag/grace state", view.text)
 	}
 	if got := view.opts.Markup.InlineKeyboard[0][0].IconCustomEmojiID; got != iconPolicyShield {
 		t.Fatalf("buildCreatorGroupSettingsView() change policy icon = %q, want %q", got, iconPolicyShield)
@@ -180,6 +180,9 @@ func TestBuildCreatorGroupSettingsView(t *testing.T) {
 	}
 	if got := view.opts.Markup.InlineKeyboard[2][0].CallbackData; got != creatorGroupMemberTagsExecuteCallback(1, "off") {
 		t.Fatalf("buildCreatorGroupSettingsView() member tags callback = %q, want %q", got, creatorGroupMemberTagsExecuteCallback(1, "off"))
+	}
+	if got := view.opts.Markup.InlineKeyboard[3][0].CallbackData; got != creatorGroupGraceOpenCallback(1) {
+		t.Fatalf("buildCreatorGroupSettingsView() grace callback = %q, want %q", got, creatorGroupGraceOpenCallback(1))
 	}
 }
 

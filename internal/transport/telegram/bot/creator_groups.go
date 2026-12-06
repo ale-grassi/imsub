@@ -206,7 +206,7 @@ func (c *Bot) replyCreatorGroupSettingsForResult(
 		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
 	}
 
-	view := buildCreatorGroupSettingsView(lang, group, creatorGroupBackCallback(), notice)
+	view := buildCreatorGroupSettingsView(lang, res.Creator, group, creatorGroupBackCallback(), notice)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
 }
@@ -250,6 +250,20 @@ func (c *Bot) replyCreatorGroupLanguagePicker(ctx context.Context, telegramUserI
 		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
 	}
 	view := buildCreatorGroupLanguagePickerView(lang, group)
+	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) replyCreatorGroupGracePicker(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) string {
+	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
+	if !ok {
+		return ""
+	}
+	group, found := findCreatorManagedGroup(res.Groups, groupChatID)
+	if !found {
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	}
+	view := buildCreatorGroupGracePickerView(lang, res.Creator, group)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
 }
@@ -395,6 +409,41 @@ func (c *Bot) executeCreatorGroupLanguageUpdate(ctx context.Context, telegramUse
 		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, notice)
 	default:
 		c.log().Warn("unsupported group language update outcome", "chat_id", groupChatID, "outcome", res.Outcome)
+		return ""
+	}
+}
+
+func (c *Bot) executeCreatorGroupGraceUpdate(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, toggle string) string {
+	if c.groupGraceUpdate == nil {
+		c.log().Warn("group grace update use case unavailable")
+		return ""
+	}
+
+	var grace core.SubscriptionEndGrace
+	if toggle != groupGraceInheritToken {
+		grace = core.SubscriptionEndGrace(toggle)
+	}
+	res, err := c.groupGraceUpdate.UpdateGroupGrace(ctx, telegramUserID, groupChatID, grace)
+	if err != nil {
+		c.log().Warn("UpdateGroupGrace from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "toggle", toggle, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+
+	switch res.Outcome {
+	case usecase.UpdateGroupGraceOutcomeNotManaged, usecase.UpdateGroupGraceOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupGraceOutcomeUnchanged, usecase.UpdateGroupGraceOutcomeUpdated:
+		groupName := singleManagedGroupLabel(res.Group)
+		notice := fmt.Sprintf(
+			i18n.Translate(lang, msgCreatorGroupGraceUpdated),
+			html.EscapeString(groupName),
+			html.EscapeString(formatGroupGraceValue(lang, res.Group, res.Creator)),
+		)
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, notice)
+	default:
+		c.log().Warn("unsupported group grace update outcome", "chat_id", groupChatID, "outcome", res.Outcome)
 		return ""
 	}
 }

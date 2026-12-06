@@ -26,16 +26,30 @@ func parseGroupTime(raw string) time.Time {
 	return ts
 }
 
+// parseSubscriptionEndGraceOverride validates a group's raw stored grace
+// override. Unlike parseSubscriptionEndGrace (used for the creator-wide
+// default), an empty or unrecognized value stays empty, meaning "inherit the
+// creator's default" rather than collapsing to SubscriptionEndGraceOff.
+func parseSubscriptionEndGraceOverride(raw string) core.SubscriptionEndGrace {
+	switch core.SubscriptionEndGrace(raw) {
+	case core.SubscriptionEndGraceOff, core.SubscriptionEndGrace24h, core.SubscriptionEndGrace48h, core.SubscriptionEndGrace72h:
+		return core.SubscriptionEndGrace(raw)
+	default:
+		return ""
+	}
+}
+
 func (s *Store) parseManagedGroup(vals map[string]string, chatID int64) core.ManagedGroup {
 	group := core.ManagedGroup{
-		ChatID:               chatID,
-		CreatorID:            vals["creator_id"],
-		GroupName:            vals["group_name"],
-		Language:             i18n.NormalizeLanguage(vals["language"]),
-		Policy:               core.GroupPolicy(vals["policy"]),
-		MemberTagSyncEnabled: vals["member_tag_sync_enabled"] == "1",
-		RegisteredAt:         parseGroupTime(vals["registered_at"]),
-		UpdatedAt:            parseGroupTime(vals["updated_at"]),
+		ChatID:                       chatID,
+		CreatorID:                    vals["creator_id"],
+		GroupName:                    vals["group_name"],
+		Language:                     i18n.NormalizeLanguage(vals["language"]),
+		Policy:                       core.GroupPolicy(vals["policy"]),
+		MemberTagSyncEnabled:         vals["member_tag_sync_enabled"] == "1",
+		SubscriptionEndGraceOverride: parseSubscriptionEndGraceOverride(vals["subscription_end_grace_override"]),
+		RegisteredAt:                 parseGroupTime(vals["registered_at"]),
+		UpdatedAt:                    parseGroupTime(vals["updated_at"]),
 	}
 	if rawThreadID := vals["registration_thread_id"]; rawThreadID != "" {
 		threadID, err := strconv.Atoi(rawThreadID)
@@ -221,14 +235,15 @@ func (s *Store) UpsertManagedGroup(ctx context.Context, group core.ManagedGroup)
 	}
 
 	fields := map[string]string{
-		"chat_id":                 strconv.FormatInt(group.ChatID, 10),
-		"creator_id":              group.CreatorID,
-		"group_name":              group.GroupName,
-		"language":                group.Language,
-		"policy":                  string(group.Policy),
-		"member_tag_sync_enabled": "0",
-		"registered_at":           group.RegisteredAt.UTC().Format(time.RFC3339),
-		"updated_at":              group.UpdatedAt.UTC().Format(time.RFC3339),
+		"chat_id":                         strconv.FormatInt(group.ChatID, 10),
+		"creator_id":                      group.CreatorID,
+		"group_name":                      group.GroupName,
+		"language":                        group.Language,
+		"policy":                          string(group.Policy),
+		"member_tag_sync_enabled":         "0",
+		"subscription_end_grace_override": string(parseSubscriptionEndGraceOverride(string(group.SubscriptionEndGraceOverride))),
+		"registered_at":                   group.RegisteredAt.UTC().Format(time.RFC3339),
+		"updated_at":                      group.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if group.MemberTagSyncEnabled {
 		fields["member_tag_sync_enabled"] = "1"

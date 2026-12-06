@@ -57,7 +57,9 @@ type subscriptionGraceStore interface {
 	ClaimSubscriptionEndGrace(ctx context.Context, jobID string, ttl time.Duration) (bool, error)
 	UpsertSubscriptionEndGrace(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error)
 	DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error
+	DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error
 	IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+	Creator(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
 	RemoveTrackedGroupMember(ctx context.Context, chatID, telegramUserID int64) error
 }
@@ -830,6 +832,10 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		return nil
 	}
 
+	creator, _, err := t.store.Creator(ctx, job.CreatorID)
+	if err != nil {
+		return fmt.Errorf("load creator: %w", err)
+	}
 	groups, err := t.store.ListManagedGroupsByCreator(ctx, job.CreatorID)
 	if err != nil {
 		return fmt.Errorf("list managed groups by creator: %w", err)
@@ -838,8 +844,15 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 	for _, cid := range job.CompletedChatIDs {
 		completed[cid] = struct{}{}
 	}
+	// Recompute each group's effective grace fresh so mid-window config changes
+	// are honored. Legacy pre-bucket jobs (job.Grace == "") match all groups.
+	matched := 0
 	var kickErrs []error
 	for _, group := range groups {
+		if job.Grace != "" && group.EffectiveSubscriptionEndGrace(creator) != job.Grace {
+			continue
+		}
+		matched++
 		if _, done := completed[group.ChatID]; done {
 			continue
 		}
@@ -863,7 +876,7 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		if job.Attempts >= subscriptionGraceMaxAttempts {
 			t.logger.Warn("subscription grace job exhausted retries; deleting", "job_id", job.ID, "creator_id", job.CreatorID, "telegram_user_id", job.TelegramUserID, "attempts", job.Attempts)
 			t.counts.inc("exhausted")
-			if delErr := t.store.DeleteSubscriptionEndGrace(ctx, job.CreatorID, job.TwitchUserID); delErr != nil {
+			if delErr := t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace); delErr != nil {
 				kickErrs = append(kickErrs, fmt.Errorf("delete exhausted subscription-end grace job: %w", delErr))
 			}
 			return errors.Join(kickErrs...)
@@ -874,10 +887,10 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		}
 		return errors.Join(kickErrs...)
 	}
-	if err := t.store.DeleteSubscriptionEndGrace(ctx, job.CreatorID, job.TwitchUserID); err != nil {
+	if err := t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace); err != nil {
 		return fmt.Errorf("delete subscription-end grace job: %w", err)
 	}
-	if t.notifier != nil && job.TelegramUserID != 0 && len(groups) > 0 {
+	if t.notifier != nil && job.TelegramUserID != 0 && matched > 0 {
 		lang := job.Language
 		if lang == "" {
 			lang = "en"

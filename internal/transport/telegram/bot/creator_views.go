@@ -358,7 +358,7 @@ func buildCreatorManagedGroupsView(lang string, groups []core.ManagedGroup, noti
 	}))
 }
 
-func buildCreatorGroupSettingsView(lang string, group core.ManagedGroup, backCallback, notice string) sharedView {
+func buildCreatorGroupSettingsView(lang string, creator core.Creator, group core.ManagedGroup, backCallback, notice string) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
@@ -371,14 +371,39 @@ func buildCreatorGroupSettingsView(lang string, group core.ManagedGroup, backCal
 			{Label: i18n.Translate(lang, labelCurrentPolicy) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupPolicyValue(lang, group.Policy))},
 			{Label: i18n.Translate(lang, labelCurrentLanguage) + ":", ValueHTML: ui.EscapeHTML(formatGroupLanguageValue(lang, group.Language))},
 			{Label: i18n.Translate(lang, labelMemberTags) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupMemberTagsState(lang, group.MemberTagSyncEnabled))},
+			{Label: i18n.Translate(lang, labelCurrentGrace) + ":", ValueHTML: ui.EscapeHTML(formatGroupGraceValue(lang, group, creator))},
 		}},
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupPolicy), creatorGroupPolicyOpenCallback(group.ChatID), iconPolicyShield)}},
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupLanguage), creatorGroupLanguageOpenCallback(group.ChatID), iconLanguage)}},
 			{Items: []ui.ActionItem{creatorGroupMemberTagActionItem(lang, group)}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupGrace), creatorGroupGraceOpenCallback(group.ChatID), iconPolicyGrace)}},
 			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnUnregisterGroup), creatorGroupConfirmCallback(group.ChatID), iconUnlink)}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: backCallback}},
+	}))
+}
+
+func buildCreatorGroupGracePickerView(lang string, creator core.Creator, group core.ManagedGroup) sharedView {
+	groupLabel := singleManagedGroupLabel(group)
+	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Header: ui.HeaderSection{
+			Emoji:    "⏳",
+			Title:    i18n.Translate(lang, msgCreatorGroupGraceTitle),
+			BodyHTML: ui.TrustedHTML(i18n.Translate(lang, msgCreatorGroupGraceBody)),
+		},
+		Details: ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: []ui.DetailItem{
+			{Label: i18n.Translate(lang, labelGroup) + ":", ValueHTML: ui.EscapeHTML(groupLabel)},
+			{Label: i18n.Translate(lang, labelCurrentGrace) + ":", ValueHTML: ui.EscapeHTML(formatGroupGraceValue(lang, group, creator))},
+		}},
+		Actions: []ui.ActionGroup{
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(fmt.Sprintf(i18n.Translate(lang, btnGracePeriodInherit), formatCreatorGraceValue(lang, creator.SubscriptionEndGrace)), creatorGroupGraceExecuteCallback(group.ChatID, groupGraceInheritToken)), group.SubscriptionEndGraceOverride == "")}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriodOff), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGraceOff))), group.SubscriptionEndGraceOverride == core.SubscriptionEndGraceOff)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod24h), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGrace24h))), group.SubscriptionEndGraceOverride == core.SubscriptionEndGrace24h)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod48h), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGrace48h))), group.SubscriptionEndGraceOverride == core.SubscriptionEndGrace48h)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorCallbackActionItem(i18n.Translate(lang, btnGracePeriod72h), creatorGroupGraceExecuteCallback(group.ChatID, string(core.SubscriptionEndGrace72h))), group.SubscriptionEndGraceOverride == core.SubscriptionEndGrace72h)}},
+		},
+		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorGroupPickCallback(group.ChatID)}},
 	}))
 }
 

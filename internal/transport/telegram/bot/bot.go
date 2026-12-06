@@ -810,9 +810,9 @@ func (c *Bot) runSubscriptionEnd(ctx context.Context, broadcasterID, broadcaster
 	}
 
 	prepared := res.Prepared
-	if prepared.Mode != core.SubscriptionEndModeGrace {
+	if len(prepared.ImmediateGroupChatIDs) > 0 {
 		var kickErrs []error
-		for _, groupChatID := range prepared.GroupChatIDs {
+		for _, groupChatID := range prepared.ImmediateGroupChatIDs {
 			if err := c.KickFromGroup(ctx, groupChatID, prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
 				c.log().Warn("kickFromGroup failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
 				kickErrs = append(kickErrs, fmt.Errorf("kick group %d: %w", groupChatID, err))
@@ -842,8 +842,14 @@ func (c *Bot) runSubscriptionEnd(ctx context.Context, broadcasterID, broadcaster
 }
 
 func (c *Bot) sendSubscriptionEndDM(ctx context.Context, prepared core.PreparedEnd) {
-	if prepared.Mode == core.SubscriptionEndModeGrace {
-		view := buildSubscriptionGraceStartView(prepared.Language, prepared.BroadcasterLogin, prepared.GraceUntil)
+	if len(prepared.GraceBuckets) > 0 {
+		graceUntil := prepared.GraceBuckets[0].DueAt
+		for _, bucket := range prepared.GraceBuckets[1:] {
+			if bucket.DueAt.After(graceUntil) {
+				graceUntil = bucket.DueAt
+			}
+		}
+		view := buildSubscriptionGraceStartView(prepared.Language, prepared.BroadcasterLogin, graceUntil)
 		c.sendMsg(ctx, prepared.TelegramUserID, view.text, &view.opts)
 		return
 	}

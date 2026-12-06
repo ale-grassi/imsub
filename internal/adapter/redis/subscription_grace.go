@@ -65,8 +65,16 @@ func selectDueGraceIDs(entries map[string]int64, now time.Time, limit int64) []s
 }
 
 // SubscriptionEndGraceJobID returns the deterministic pending grace job ID for
-// one creator/viewer pair.
-func (s *Store) SubscriptionEndGraceJobID(creatorID, twitchUserID string) string {
+// one creator/viewer pair and grace bucket. When grace is empty it returns the
+// legacy unbucketed canonical ID.
+func (s *Store) SubscriptionEndGraceJobID(creatorID, twitchUserID string, grace core.SubscriptionEndGrace) string {
+	if grace == "" {
+		return creatorID + ":" + twitchUserID
+	}
+	return creatorID + ":" + twitchUserID + ":" + string(grace)
+}
+
+func canonicalSubscriptionEndGraceID(creatorID, twitchUserID string) string {
 	return creatorID + ":" + twitchUserID
 }
 
@@ -77,7 +85,7 @@ func (s *Store) UpsertSubscriptionEndGrace(ctx context.Context, job core.Pending
 
 	now := clock.Now()
 	if job.ID == "" {
-		job.ID = s.SubscriptionEndGraceJobID(job.CreatorID, job.TwitchUserID)
+		job.ID = s.SubscriptionEndGraceJobID(job.CreatorID, job.TwitchUserID, job.Grace)
 	}
 	if job.CreatedAt.IsZero() {
 		job.CreatedAt = now
@@ -116,9 +124,9 @@ func legacySubscriptionEndGraceIDs(canonical string) []string {
 
 // HasPendingSubscriptionEndGrace reports whether creatorID/twitchUserID has an
 // unexpired delayed subscription-end removal job (matching both canonical and
-// legacy grace-suffixed job IDs).
+// bucketed grace-suffixed job IDs).
 func (s *Store) HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
-	canonical := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	canonical := canonicalSubscriptionEndGraceID(creatorID, twitchUserID)
 	nowUnix := clock.Now().Unix()
 	if dueUnix, present, ok := s.reads.graceDueUnix(canonical); ok {
 		s.emitReadCache(ctx, "grace_due", "hit")
@@ -152,7 +160,7 @@ func (s *Store) HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, t
 // HasSubscriptionEndGraceJob reports whether creatorID/twitchUserID currently
 // has any queued delayed subscription-end removal job (whether unexpired or due).
 func (s *Store) HasSubscriptionEndGraceJob(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
-	canonical := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	canonical := canonicalSubscriptionEndGraceID(creatorID, twitchUserID)
 	if matched, ok := s.reads.matchingGraceDueIDs(canonical); ok {
 		s.emitReadCache(ctx, "grace_due", "hit")
 		return len(matched) > 0, nil
@@ -189,7 +197,7 @@ func (s *Store) DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitc
 	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
 	defer unlock()
 
-	canonical := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	canonical := canonicalSubscriptionEndGraceID(creatorID, twitchUserID)
 	var idsToDelete []string
 	if matched, ok := s.reads.matchingGraceDueIDs(canonical); ok {
 		s.emitReadCache(ctx, "grace_due", "hit")
@@ -216,6 +224,32 @@ func (s *Store) DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitc
 		return fmt.Errorf("redis exec delete subscription-end grace: %w", err)
 	}
 	s.reads.removeGraceDue(idsToDelete...)
+	return nil
+}
+
+// DeleteSubscriptionEndGraceBucket deletes one pending delayed sub-end job
+// bucket, leaving any other grace buckets for the same creator/viewer pair
+// untouched. When grace is empty it deletes the legacy unbucketed canonical ID.
+func (s *Store) DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error {
+	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
+	defer unlock()
+
+	jobID := s.SubscriptionEndGraceJobID(creatorID, twitchUserID, grace)
+	if present, ok := s.reads.hasExactGraceDueID(jobID); ok {
+		s.emitReadCache(ctx, "grace_due", "hit")
+		if !present {
+			return nil
+		}
+	}
+	writeCtx := skipReadCacheInvalidation(ctx)
+	pipe := s.rdb.Pipeline()
+	pipe.Del(writeCtx, keySubscriptionEndGraceJob(jobID))
+	pipe.ZRem(writeCtx, keySubscriptionEndGraceDue(), jobID)
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.invalidateGraceDue()
+		return fmt.Errorf("redis exec delete subscription-end grace bucket: %w", err)
+	}
+	s.reads.removeGraceDue(jobID)
 	return nil
 }
 

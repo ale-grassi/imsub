@@ -261,7 +261,15 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Creator",
 			Title: "Group settings",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildCreatorGroupSettingsView(lang, sampleGroup("VIP Lounge", 1001, core.GroupPolicyObserveWarn), creatorMenuCallback(), ""))
+				return previewFromShared(buildCreatorGroupSettingsView(lang, sampleCreator(), sampleGroup("VIP Lounge", 1001, core.GroupPolicyObserveWarn), creatorMenuCallback(), ""))
+			},
+		},
+		{
+			ID:    "creator-group-grace-picker",
+			Group: "Creator",
+			Title: "Group grace period picker",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildCreatorGroupGracePickerView(lang, sampleCreator(), sampleGroup("VIP Lounge", 1001, core.GroupPolicyObserveWarn)))
 			},
 		},
 		{

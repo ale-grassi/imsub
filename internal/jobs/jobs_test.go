@@ -53,7 +53,9 @@ type fakeSubscriptionGraceStore struct {
 	claimFn               func(ctx context.Context, jobID string, ttl time.Duration) (bool, error)
 	upsertFn              func(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error)
 	deleteFn              func(ctx context.Context, creatorID, twitchUserID string) error
+	deleteBucketFn        func(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error
 	isSubscriberFn        func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+	creatorFn             func(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	listManagedGroupsByFn func(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
 	removeTrackedMemberFn func(ctx context.Context, chatID, telegramUserID int64) error
 }
@@ -222,6 +224,23 @@ func (f *fakeSubscriptionGraceStore) DeleteSubscriptionEndGrace(ctx context.Cont
 		return f.deleteFn(ctx, creatorID, twitchUserID)
 	}
 	return nil
+}
+
+func (f *fakeSubscriptionGraceStore) DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error {
+	if f.deleteBucketFn != nil {
+		return f.deleteBucketFn(ctx, creatorID, twitchUserID, grace)
+	}
+	if f.deleteFn != nil {
+		return f.deleteFn(ctx, creatorID, twitchUserID)
+	}
+	return nil
+}
+
+func (f *fakeSubscriptionGraceStore) Creator(ctx context.Context, creatorID string) (core.Creator, bool, error) {
+	if f.creatorFn != nil {
+		return f.creatorFn(ctx, creatorID)
+	}
+	return core.Creator{ID: creatorID}, true, nil
 }
 
 func (f *fakeSubscriptionGraceStore) IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error) {

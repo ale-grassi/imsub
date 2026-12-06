@@ -73,6 +73,13 @@ other = "Change policy"
 [btn_change_group_language]
 other = "Change language"
 
+[btn_change_group_grace]
+other = "Change grace period"
+
+[btn_grace_period_inherit]
+description = "Button to clear a group's grace override, showing the creator's current default in parentheses"
+other = "Use creator default (%s)"
+
 [btn_member_tag_sync_enable]
 other = "Enable member tags"
 
@@ -345,6 +352,23 @@ other = "Current language"
 description = "Details label for the member tag sync state"
 other = "Member tags"
 
+[label_current_grace]
+description = "Details label for the group's effective subscription-end grace period"
+other = "Grace period"
+
+[label_grace_inherited]
+description = "Suffix shown next to the grace period value when the group has no override and is using the creator's default"
+other = "inherited"
+
+# Group grace period menu
+[creator_group_grace_title]
+description = "Header title for the per-group subscription-end grace override picker menu"
+other = "Change group grace period"
+
+[creator_group_grace_body]
+description = "Body text for the per-group subscription-end grace override picker menu"
+other = "Choose how long viewers keep access to this group after their Twitch subscription expires, or use the creator's default."
+
 # Actions / Navigation
 # Uses shared button keys:
 # btn_change_group_policy, btn_change_group_language,
@@ -492,6 +516,10 @@ other = "✅ <b>Group policy saved</b>\n\n<b>Group:</b> %s\n<b>Unverified member
 [creator_group_language_updated_html]
 description = "Success notice after saving a new group language"
 other = "✅ <b>Group language saved</b>\n\n<b>Group:</b> %s\n<b>Current language:</b> %s"
+
+[creator_group_grace_updated_html]
+description = "Success notice after saving a new group grace-period override"
+other = "✅ <b>Group grace period saved</b>\n\n<b>Group:</b> %s\n<b>Current setting:</b> %s"
 
 [creator_grace_updated]
 description = "Success notice after updating the creator grace period"

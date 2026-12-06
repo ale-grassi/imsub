@@ -47,6 +47,9 @@ const (
 	creatorCallbackTargetPolicy       = "policy"
 	creatorCallbackTargetLanguage     = "language"
 	creatorCallbackTargetMemberTags   = "member_tags"
+	creatorCallbackTargetGroupGrace   = "group_grace"
+
+	groupGraceInheritToken = "inherit"
 )
 
 type callbackAction struct {
@@ -129,6 +132,14 @@ var callbackRoutes = []callbackRoute{
 	},
 	{
 		domain: callbackDomainCreator,
+		verb:   callbackVerbOpen,
+		target: creatorCallbackTargetGroupGrace,
+		arity:  4,
+		decode: decodeChatID3,
+		encode: encodeChatID,
+	},
+	{
+		domain: callbackDomainCreator,
 		verb:   callbackVerbPick,
 		target: creatorCallbackTargetGroup,
 		arity:  4,
@@ -178,6 +189,26 @@ var callbackRoutes = []callbackRoute{
 			return true
 		},
 		encode: func(a callbackAction) []string { return []string{a.language, strconv.FormatInt(a.chatID, 10)} },
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetGroupGrace,
+		arity:  5,
+		decode: func(parts []string, a *callbackAction) bool {
+			raw := parts[3]
+			if !validGroupGraceToggle(raw) {
+				return false
+			}
+			chatID, ok := parseNonZeroInt64(parts[4])
+			if !ok {
+				return false
+			}
+			a.toggle = raw
+			a.chatID = chatID
+			return true
+		},
+		encode: func(a callbackAction) []string { return []string{a.toggle, strconv.FormatInt(a.chatID, 10)} },
 	},
 	{
 		domain: callbackDomainCreator,
@@ -450,6 +481,13 @@ func validMemberTagToggle(toggle string) bool {
 	return toggle == "on" || toggle == "off"
 }
 
+func validGroupGraceToggle(toggle string) bool {
+	if toggle == groupGraceInheritToken {
+		return true
+	}
+	return validSubscriptionEndGrace(core.SubscriptionEndGrace(toggle))
+}
+
 func viewerRefreshCallback() string {
 	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbRefresh}.String()
 }
@@ -488,6 +526,14 @@ func creatorGroupPolicyOpenCallback(chatID int64) string {
 
 func creatorGroupLanguageOpenCallback(chatID int64) string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLanguage, chatID: chatID}.String()
+}
+
+func creatorGroupGraceOpenCallback(chatID int64) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetGroupGrace, chatID: chatID}.String()
+}
+
+func creatorGroupGraceExecuteCallback(chatID int64, toggle string) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetGroupGrace, toggle: toggle, chatID: chatID}.String()
 }
 
 func creatorGroupConfirmCallback(chatID int64) string {
