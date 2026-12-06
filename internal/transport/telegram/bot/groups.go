@@ -205,36 +205,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 			c.dispatchGroupRegistrationFollowUp(ctx, lang, regRes)
 		}
 		return callbackAck(i18n.Translate(lang, msgCbGroupRegistered))
-	case callbackVerbExecute:
-		if action.resetAction == "" || c.groupUnregistration == nil {
-			setTelegramCallbackResponseResult(ctx, "unsupported")
-			c.log().Warn("unsupported group unregister callback action", "telegram_user_id", userID, "verb", action.verb, "action", action.resetAction, "chat_id", action.chatID)
-			return noCallbackFeedback()
-		}
-		res, err := c.groupUnregistration.UnregisterGroup(ctx, userID, chatID, action.resetAction)
-		if err != nil {
-			setTelegramCallbackResponseResult(ctx, "error")
-			c.log().Warn("UnregisterGroup from group callback failed", "chat_id", chatID, "owner_telegram_id", userID, "action", action.resetAction, "error", err)
-			return noCallbackFeedback()
-		}
-		switch res.Outcome {
-		case usecase.UnregisterGroupOutcomeNotManaged:
-			setTelegramCallbackResponseResult(ctx, "managed_noop")
-			return noCallbackFeedback()
-		case usecase.UnregisterGroupOutcomeNotOwner:
-			setTelegramCallbackResponseResult(ctx, "not_owner")
-			return callbackAlert(i18n.Translate(lang, msgGroupUnregisterNotOwner))
-		case usecase.UnregisterGroupOutcomeUnregistered, usecase.UnregisterGroupOutcomeUnregisteredCleanupLag:
-			setTelegramCallbackResponseResult(ctx, "unregistered")
-		default:
-			setTelegramCallbackResponseResult(ctx, "unsupported")
-			c.log().Warn("unsupported group unregistration outcome from callback", "chat_id", chatID, "outcome", res.Outcome)
-			return noCallbackFeedback()
-		}
-		view := buildGroupUnregisteredView(lang, editMsgID)
-		c.reply(ctx, chatID, editMsgID, view.text, &view.opts)
-		return noCallbackFeedback()
-	case callbackVerbRefresh, callbackVerbRegister, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbCancel, callbackVerbExport:
+	case callbackVerbRefresh, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbExecute, callbackVerbExport:
 		setTelegramCallbackResponseResult(ctx, "unsupported")
 		c.log().Warn("known but unsupported group callback verb", "telegram_user_id", userID, "verb", action.verb, "chat_id", action.chatID)
 		return noCallbackFeedback()
@@ -304,12 +275,15 @@ func (c *Bot) onUnregisterCommand(ctx *tghandler.Context, msg telego.Message) er
 	}
 	if !ok || group.CreatorID != creator.ID {
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.EphemeralStrict = true
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
 
-	prompt := buildGroupUnregisterPromptView(lang, msg.MessageID, msg.Chat.ID)
+	prompt := buildGroupUnlinkDMPromptView(lang, msg.MessageID, msg.Chat.ID, singleManagedGroupLabel(group), c.botUsername(ctx))
 	prompt.opts.MessageThreadID = threadID
+	prompt.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+	prompt.opts.EphemeralStrict = true
 	c.sendMsg(ctx, msg.Chat.ID, prompt.text, &prompt.opts)
 	return nil
 }

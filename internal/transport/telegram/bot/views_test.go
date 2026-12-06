@@ -43,16 +43,16 @@ func TestBuildInfoAndHelpViewsPrivacyPolicyLink(t *testing.T) {
 	t.Parallel()
 
 	withoutURL := buildInfoView("en", "")
-	if withoutURL.opts.Markup != nil {
-		t.Fatalf("buildInfoView(empty url) markup = %+v, want nil", withoutURL.opts.Markup)
+	if withoutURL.opts.Markup == nil || len(withoutURL.opts.Markup.InlineKeyboard) != 1 || withoutURL.opts.Markup.InlineKeyboard[0][0].CallbackData != resetExportCallback() {
+		t.Fatalf("buildInfoView(empty url) markup = %+v, want export data button only", withoutURL.opts.Markup)
 	}
 	invalidURL := buildInfoView("en", "javascript:alert(1)")
-	if invalidURL.opts.Markup != nil {
-		t.Fatalf("buildInfoView(non-http url) markup = %+v, want nil", invalidURL.opts.Markup)
+	if invalidURL.opts.Markup == nil || len(invalidURL.opts.Markup.InlineKeyboard) != 1 || invalidURL.opts.Markup.InlineKeyboard[0][0].CallbackData != resetExportCallback() {
+		t.Fatalf("buildInfoView(non-http url) markup = %+v, want export data button only", invalidURL.opts.Markup)
 	}
 	withURL := buildInfoView("en", "https://example.com/privacy")
-	if withURL.opts.Markup == nil || len(withURL.opts.Markup.InlineKeyboard) != 1 || withURL.opts.Markup.InlineKeyboard[0][0].URL != "https://example.com/privacy" {
-		t.Fatalf("buildInfoView(valid url) markup = %+v, want privacy policy URL button", withURL.opts.Markup)
+	if withURL.opts.Markup == nil || len(withURL.opts.Markup.InlineKeyboard) != 2 || withURL.opts.Markup.InlineKeyboard[0][0].CallbackData != resetExportCallback() || withURL.opts.Markup.InlineKeyboard[1][0].URL != "https://example.com/privacy" {
+		t.Fatalf("buildInfoView(valid url) markup = %+v, want export data and privacy policy URL buttons", withURL.opts.Markup)
 	}
 
 	helpWithURL := buildHelpView("it", msgCmdHelp, "https://example.com/privacy")
@@ -180,7 +180,7 @@ func TestBuildSubscriptionStartViewIncludesJoinButtons(t *testing.T) {
 	if got, want := view.opts.Markup.InlineKeyboard[1][0].CallbackData, viewerRefreshCallback(); got != want {
 		t.Fatalf("buildSubscriptionStartView() refresh callback = %q, want %q", got, want)
 	}
-	if got, want := view.opts.Markup.InlineKeyboard[2][0].CallbackData, resetOpenCallback(resetOriginViewer); got != want {
+	if got, want := view.opts.Markup.InlineKeyboard[2][0].CallbackData, resetOpenCallback(); got != want {
 		t.Fatalf("buildSubscriptionStartView() reset callback = %q, want %q", got, want)
 	}
 }

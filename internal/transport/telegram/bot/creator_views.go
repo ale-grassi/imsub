@@ -2,6 +2,7 @@ package bot
 
 import (
 	"fmt"
+	"html"
 	"strconv"
 	"strings"
 
@@ -10,6 +11,7 @@ import (
 	"imsub/internal/transport/telegram/client"
 	"imsub/internal/transport/telegram/ui"
 
+	"github.com/mymmrac/telego"
 	tu "github.com/mymmrac/telego/telegoutil"
 )
 
@@ -56,6 +58,67 @@ func buildCreatorPromptView(lang, authURL string, reconnect bool) sharedView {
 	}
 }
 
+func buildCreatorLinkGroupPromptView(lang string) sharedView {
+	requiredRights := &telego.ChatAdministratorRights{
+		CanInviteUsers:     true,
+		CanRestrictMembers: true,
+	}
+	boolTrue := true
+	keyboard := &telego.ReplyKeyboardMarkup{
+		Keyboard: [][]telego.KeyboardButton{{
+			{
+				Text: i18n.Translate(lang, btnPickGroupToLink),
+				RequestChat: &telego.KeyboardButtonRequestChat{
+					RequestID:               requestChatLinkGroupID,
+					ChatIsChannel:           false,
+					UserAdministratorRights: requiredRights,
+					BotAdministratorRights:  requiredRights,
+					BotIsMember:             &boolTrue,
+					RequestTitle:            &boolTrue,
+				},
+			},
+		}},
+		ResizeKeyboard:  true,
+		OneTimeKeyboard: true,
+	}
+	view := sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, msgCreatorLinkGroupPromptHTML)), nil, nil, true)
+	view.opts.ReplyMarkup = keyboard
+	return view
+}
+
+func buildCreatorLinkGroupPolicyPickerView(lang string, chatID int64, groupTitle string, estimatedMembers int) sharedView {
+	groupLabel := strings.TrimSpace(groupTitle)
+	if groupLabel == "" {
+		groupLabel = strconv.FormatInt(chatID, 10)
+	}
+	body := i18n.Translate(lang, msgGroupPolicyPrompt)
+	if estimatedMembers > 0 {
+		body = joinNonEmptySections(
+			textSection{text: body},
+			textSection{text: fmt.Sprintf(i18n.Translate(lang, msgGroupPolicyExistingMembers), estimatedMembers)},
+		)
+	}
+	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Header: ui.HeaderSection{
+			Emoji:    "🛡️",
+			Title:    i18n.Translate(lang, msgCreatorGroupPolicyTitle),
+			BodyHTML: ui.TrustedHTML(body),
+		},
+		Details: ui.DetailsSection{
+			Title: plainTranslatedText(lang, "creator_dashboard_current_data"),
+			Items: []ui.DetailItem{
+				{Label: i18n.Translate(lang, labelGroup) + ":", ValueHTML: ui.EscapeHTML(groupLabel)},
+			},
+		},
+		Actions: []ui.ActionGroup{
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserve), creatorLinkGroupExecuteCallback(chatID, core.GroupPolicyObserve), iconPolicyAllow)}},
+			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyGrace), creatorLinkGroupExecuteCallback(chatID, core.GroupPolicyGraceWeek), iconPolicyGrace)}},
+			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyKick), creatorLinkGroupExecuteCallback(chatID, core.GroupPolicyKick), iconPolicyShield)}},
+		},
+		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorMenuCallback()}},
+	}))
+}
+
 func splitScreenText(text string) (emoji, title, body string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -84,83 +147,86 @@ func plainTranslatedText(lang, key string) string {
 	return strings.TrimSpace(i18n.Translate(lang, key))
 }
 
-func creatorDetailItem(text string) (ui.DetailItem, bool) {
-	raw := strings.TrimSpace(text)
-	if raw == "" {
-		return ui.DetailItem{}, false
+func creatorStatusDetailItems(lang string, creator core.Creator, status core.Status, active bool) []ui.DetailItem {
+	items := []ui.DetailItem{{
+		Label:     i18n.Translate(lang, labelAccount) + ":",
+		ValueHTML: ui.TrustedHTML(ui.TwitchProfileHTML(creator.TwitchLogin, creator.TwitchDisplayName)),
+	}}
+	if active {
+		graceHTML := "⏸️ <b>" + html.EscapeString(formatCreatorGraceValue(lang, core.SubscriptionEndGraceOff)) + "</b>"
+		if creator.SubscriptionEndGrace.Enabled() {
+			graceHTML = "▶️ <b>" + html.EscapeString(formatCreatorGraceValue(lang, creator.SubscriptionEndGrace)) + "</b>"
+		}
+		items = append(items, ui.DetailItem{
+			Label:     i18n.Translate(lang, labelAfterSubEnds) + ":",
+			ValueHTML: ui.TrustedHTML(graceHTML),
+		})
+
+		blocklistHTML := "⏸️ <b>" + html.EscapeString(i18n.Translate(lang, valueDisabled)) + "</b>"
+		if creator.BlocklistSyncEnabled {
+			blocklistHTML = "▶️ <b>" + html.EscapeString(i18n.Translate(lang, valueEnabled)) + "</b>"
+		}
+		items = append(items, ui.DetailItem{
+			Label:     i18n.Translate(lang, labelRemoveBannedUsers) + ":",
+			ValueHTML: ui.TrustedHTML(blocklistHTML),
+		})
 	}
-	raw = strings.TrimPrefix(raw, "• ")
-	rawLabel, rawValue, found := strings.Cut(raw, ":")
-	if !found {
-		return ui.DetailItem{ValueHTML: ui.TrustedHTML(raw)}, true
+	if status.HasSubscriberCount {
+		items = append(items, ui.DetailItem{
+			Label:     i18n.Translate(lang, labelActiveSubscribers) + ":",
+			ValueHTML: ui.TrustedHTML(creatorSubscriberStatusText(status, lang)),
+		})
 	}
-	label := strings.TrimSpace(htmlTagPattern.ReplaceAllString(rawLabel, ""))
-	value := strings.TrimSpace(rawValue)
-	if label == "" && value == "" {
-		return ui.DetailItem{}, false
+	if status.HasBannedUserCount {
+		items = append(items, ui.DetailItem{
+			Label:     i18n.Translate(lang, labelSyncedBannedUsers) + ":",
+			ValueHTML: ui.TrustedHTML(fmt.Sprintf("<b>%d</b>", status.BannedUserCount)),
+		})
 	}
-	if label != "" {
-		label += ":"
-	}
-	return ui.DetailItem{Label: label, ValueHTML: ui.TrustedHTML(value)}, true
+	return items
 }
 
 func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core.Creator, status core.Status, groups []core.ManagedGroup) sharedView {
-	profileDisplay := ui.TwitchProfileHTML(creator.TwitchLogin, creator.TwitchDisplayName)
 	requirements := creatorStatusRequirements(lang, status, groups)
 	isActive := len(groups) > 0
 	managedGroupsBody := CreatorGroupLines(lang, groups)
-	detailItems := []ui.DetailItem{{
-		Label:     i18n.Translate(lang, labelAccount) + ":",
-		ValueHTML: ui.TrustedHTML(profileDisplay),
-	}}
-	for _, line := range []string{
-		creatorGraceStatusText(lang, creator, isActive),
-		creatorBlocklistStatusText(lang, creator, isActive),
-	} {
-		if item, ok := creatorDetailItem(line); ok {
-			detailItems = append(detailItems, item)
-		}
+	detailItems := creatorStatusDetailItems(lang, creator, status, isActive)
+
+	var primaryRow []ui.ActionItem
+	if len(groups) == 0 {
+		linkBtn := creatorIconActionItem(i18n.Translate(lang, btnLinkGroup), creatorLinkGroupOpenCallback(), iconGroupItem)
+		linkBtn.Style = ui.StylePrimary
+		primaryRow = append(primaryRow, linkBtn)
+	} else {
+		primaryRow = append(primaryRow, creatorIconActionItem(i18n.Translate(lang, "btn_manage_groups"), creatorManageGroupsCallback(), iconGroupItem))
 	}
-	for line := range strings.SplitSeq(creatorCacheSummaryText(status, lang), "\n") {
-		if item, ok := creatorDetailItem(line); ok {
-			detailItems = append(detailItems, item)
-		}
-	}
-	var extraRows []ui.ActionItem
-	if len(groups) == 1 {
-		label := fmt.Sprintf(i18n.Translate(lang, btnManageGroup), singleManagedGroupLabel(groups[0]))
-		extraRows = append(extraRows, creatorGroupedActionItem(label, creatorManageGroupsCallback()))
-	}
+
 	menuItems := make([]ui.ActionItem, 0, 5)
 	if strings.TrimSpace(reconnectURL) != "" {
 		menuItems = append(menuItems, ui.ActionItem{
 			Kind:        ui.ActionKindURL,
 			Label:       i18n.Translate(lang, "btn_reconnect_creator"),
 			Target:      reconnectURL,
-			IconEmojiID: "5257991477358763590",
+			IconEmojiID: iconExternalLink,
 			Style:       ui.StylePrimary,
 			Available:   true,
 		})
 	} else {
-		menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_refresh"), creatorRefreshCallback(), "5258420634785947640"))
-	}
-	if len(groups) > 1 {
-		menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_manage_groups"), creatorManageGroupsCallback(), "5258096772776991776"))
+		menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_refresh"), creatorRefreshCallback(), iconRefresh))
 	}
 	if len(groups) > 0 {
-		grace := creatorIconActionItem(i18n.Translate(lang, "btn_grace_period"), creatorGraceOpenCallback(), "5258318620722733379")
+		grace := creatorIconActionItem(i18n.Translate(lang, "btn_grace_period"), creatorGraceOpenCallback(), iconPolicyShield)
 		if creator.SubscriptionEndGrace.Enabled() {
 			grace.Style = ui.StyleSuccess
 		}
 		menuItems = append(menuItems, grace)
-		blocklist := creatorIconActionItem(i18n.Translate(lang, "btn_blocklist_sync"), creatorBlocklistToggleCallback(), "5275969776668134187")
+		blocklist := creatorIconActionItem(i18n.Translate(lang, "btn_blocklist_sync"), creatorBlocklistToggleCallback(), iconBlocklist)
 		if creator.BlocklistSyncEnabled {
 			blocklist.Style = ui.StyleSuccess
 		}
 		menuItems = append(menuItems, blocklist)
 	}
-	menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(resetOriginCreator), "5258096772776991776"))
+	menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage))
 
 	bodySections := []ui.BodySection{{
 		Title:    plainTranslatedText(lang, msgCreatorSectionManagedGroups),
@@ -177,7 +243,7 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 			Details:      ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},
 			Body:         bodySections,
 			Actions: []ui.ActionGroup{
-				{Items: extraRows},
+				{Items: primaryRow},
 				{Items: menuItems},
 			},
 			DisablePreview: true,
@@ -199,7 +265,7 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 		Details:      ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},
 		Body:         bodySections,
 		Actions: []ui.ActionGroup{
-			{Items: extraRows},
+			{Items: primaryRow},
 			{Items: menuItems},
 		},
 		DisablePreview: true,
@@ -207,21 +273,19 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 }
 
 func creatorStatusRequirements(lang string, status core.Status, groups []core.ManagedGroup) []ui.RequirementItem {
-	items := make([]ui.RequirementItem, 0, 3)
-	authLine := creatorAuthStatusText(status, lang)
-	authItem, ok := creatorDetailItem(authLine)
-	switch {
-	case status.Auth == core.CreatorAuthReconnectRequired && ok:
+	items := make([]ui.RequirementItem, 0, 2)
+	if status.Auth == core.CreatorAuthReconnectRequired {
+		detail := "<b>" + html.EscapeString(i18n.Translate(lang, valueReconnectRequired)) + "</b>"
 		items = append(items, ui.RequirementItem{
-			Label:      strings.TrimSuffix(authItem.Label, ":"),
+			Label:      plainTranslatedText(lang, labelTwitchConnection),
 			State:      ui.RequirementStateBlocked,
-			DetailHTML: ui.TrustedHTML(joinNonEmptyLines(string(authItem.ValueHTML), creatorStatusDetailsText(status, lang))),
+			DetailHTML: ui.TrustedHTML(joinNonEmptyLines(detail, creatorStatusDetailsText(status, lang))),
 		})
-	case ok:
+	} else {
 		items = append(items, ui.RequirementItem{
-			Label:      strings.TrimSuffix(authItem.Label, ":"),
+			Label:      plainTranslatedText(lang, labelTwitchConnection),
 			State:      ui.RequirementStateReady,
-			DetailHTML: authItem.ValueHTML,
+			DetailHTML: ui.TrustedHTML("<b>" + html.EscapeString(i18n.Translate(lang, valueConnected)) + "</b>"),
 		})
 	}
 	if len(groups) == 0 {
@@ -265,21 +329,29 @@ func buildCreatorGracePickerView(lang string, creator core.Creator) sharedView {
 }
 
 func buildCreatorManagedGroupsView(lang string, groups []core.ManagedGroup, notice string) sharedView {
-	rows := make([]ui.ActionItem, 0, len(groups))
+	actionGroups := make([]ui.ActionGroup, 0, len(groups)+1)
 	nameCounts := creatorManagedGroupNameCounts(groups)
 	for _, group := range groups {
-		rows = append(rows, creatorGroupedActionItem(creatorManagedGroupButtonLabel(group, nameCounts), creatorGroupPickCallback(group.ChatID)))
+		actionGroups = append(actionGroups, ui.ActionGroup{
+			Items: []ui.ActionItem{creatorGroupedActionItem(creatorManagedGroupButtonLabel(group, nameCounts), creatorGroupPickCallback(group.ChatID))},
+		})
 	}
-	actionGroups := make([]ui.ActionGroup, 0, len(rows))
-	for _, row := range rows {
-		actionGroups = append(actionGroups, ui.ActionGroup{Items: []ui.ActionItem{row}})
+	linkBtn := creatorIconActionItem(i18n.Translate(lang, btnLinkGroup), creatorLinkGroupOpenCallback(), iconGroupItem)
+	if len(groups) == 0 {
+		linkBtn.Style = ui.StylePrimary
+	}
+	actionGroups = append(actionGroups, ui.ActionGroup{Items: []ui.ActionItem{linkBtn}})
+
+	bodyKey := msgCreatorManageGroupsBody
+	if len(groups) == 0 {
+		bodyKey = msgCreatorManageGroupsEmpty
 	}
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
 			NoticeHTML: ui.TrustedHTML(notice),
 			Emoji:      "🗂️",
 			Title:      i18n.Translate(lang, msgCreatorManageGroupsTitle),
-			BodyHTML:   ui.TrustedHTML(i18n.Translate(lang, msgCreatorManageGroupsBody)),
+			BodyHTML:   ui.TrustedHTML(i18n.Translate(lang, bodyKey)),
 		},
 		Actions:    actionGroups,
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorMenuCallback()}},
@@ -301,21 +373,26 @@ func buildCreatorGroupSettingsView(lang string, group core.ManagedGroup, backCal
 			{Label: i18n.Translate(lang, labelMemberTags) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupMemberTagsState(lang, group.MemberTagSyncEnabled))},
 		}},
 		Actions: []ui.ActionGroup{
-			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupPolicy), creatorGroupPolicyOpenCallback(group.ChatID), "5258318620722733379")}},
-			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupLanguage), creatorGroupLanguageOpenCallback(group.ChatID), "5879585266426973039")}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupPolicy), creatorGroupPolicyOpenCallback(group.ChatID), iconPolicyShield)}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupLanguage), creatorGroupLanguageOpenCallback(group.ChatID), iconLanguage)}},
 			{Items: []ui.ActionItem{creatorGroupMemberTagActionItem(lang, group)}},
-			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnUnregisterGroup), creatorGroupConfirmCallback(group.ChatID), "5258084656674250503")}},
+			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnUnregisterGroup), creatorGroupConfirmCallback(group.ChatID), iconUnlink)}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: backCallback}},
 	}))
 }
 
+const (
+	memberTagToggleOn  = "on"
+	memberTagToggleOff = "off"
+)
+
 func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup, notice string) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
-	toggle := "on"
+	toggle := memberTagToggleOn
 	buttonKey := btnMemberTagSyncEnable
 	if group.MemberTagSyncEnabled {
-		toggle = "off"
+		toggle = memberTagToggleOff
 		buttonKey = btnMemberTagSyncDisable
 	}
 	requirements := []ui.RequirementItem(nil)
@@ -340,7 +417,7 @@ func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup
 		}},
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{func() ui.ActionItem {
-				item := creatorIconActionItem(i18n.Translate(lang, buttonKey), creatorGroupMemberTagsExecuteCallback(group.ChatID, toggle), "5296348778012361146")
+				item := creatorIconActionItem(i18n.Translate(lang, buttonKey), creatorGroupMemberTagsExecuteCallback(group.ChatID, toggle), iconMemberTags)
 				item.Available = strings.TrimSpace(notice) == ""
 				return item
 			}()}},
@@ -370,6 +447,10 @@ func buildCreatorGroupLanguagePickerView(lang string, group core.ManagedGroup) s
 	}))
 }
 
+func isAllowGroupPolicy(policy core.GroupPolicy) bool {
+	return policy == "" || policy == core.GroupPolicyObserve || policy == core.GroupPolicyObserveWarn
+}
+
 func buildCreatorGroupPolicyPickerView(lang string, group core.ManagedGroup) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
@@ -383,16 +464,17 @@ func buildCreatorGroupPolicyPickerView(lang string, group core.ManagedGroup) sha
 			{Label: i18n.Translate(lang, labelCurrentPolicy) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupPolicyValue(lang, group.Policy))},
 		}},
 		Actions: []ui.ActionGroup{
-			{Items: []ui.ActionItem{markSelectedActionItem(creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserve), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyObserve), "5253959125838090076"), group.Policy == core.GroupPolicyObserve)}},
-			{Items: []ui.ActionItem{markSelectedActionItem(creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserveWarn), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyObserveWarn), "5253959125838090076"), group.Policy == core.GroupPolicyObserveWarn)}},
-			{Items: []ui.ActionItem{markSelectedActionItem(creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyKick), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyKick), "5258318620722733379"), group.Policy == core.GroupPolicyKick)}},
-			{Items: []ui.ActionItem{markSelectedActionItem(creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyGrace), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyGraceWeek), "5258123337149717894"), group.Policy == core.GroupPolicyGraceWeek)}},
+			// Safe transition: one-tap execute directly with no confirmation screen.
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserve), creatorGroupPolicyExecuteCallback(group.ChatID, core.GroupPolicyObserve), iconPolicyAllow), isAllowGroupPolicy(group.Policy))}},
+			// Destructive transitions: open confirmation with affected member count.
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyGrace), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyGraceWeek), iconPolicyGrace), group.Policy == core.GroupPolicyGraceWeek)}},
+			{Items: []ui.ActionItem{markSelectedActionItem(creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyKick), creatorGroupPolicyPickCallback(group.ChatID, core.GroupPolicyKick), iconPolicyShield), group.Policy == core.GroupPolicyKick)}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorGroupPickCallback(group.ChatID)}},
 	}))
 }
 
-func buildCreatorGroupPolicyConfirmView(lang string, group core.ManagedGroup, selectedPolicy core.GroupPolicy) sharedView {
+func buildCreatorGroupPolicyConfirmView(lang string, group core.ManagedGroup, selectedPolicy core.GroupPolicy, untrackedCount int) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
@@ -403,15 +485,16 @@ func buildCreatorGroupPolicyConfirmView(lang string, group core.ManagedGroup, se
 			{Label: i18n.Translate(lang, labelGroup) + ":", ValueHTML: ui.EscapeHTML(groupLabel)},
 			{Label: i18n.Translate(lang, labelCurrentPolicy) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupPolicyValue(lang, group.Policy))},
 			{Label: i18n.Translate(lang, labelNewPolicy) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupPolicyValue(lang, selectedPolicy))},
+			{Label: i18n.Translate(lang, labelAffectedUnverified) + ":", ValueHTML: ui.TrustedHTML(fmt.Sprintf("<b>%d</b>", untrackedCount))},
 		}},
 		Actions: []ui.ActionGroup{
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnConfirmGroupPolicy), creatorGroupPolicyExecuteCallback(group.ChatID, selectedPolicy))}},
+			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnConfirmGroupPolicy), creatorGroupPolicyExecuteCallback(group.ChatID, selectedPolicy), iconPolicyShield)}},
 		},
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorGroupPolicyOpenCallback(group.ChatID)}},
 	}))
 }
 
-func buildCreatorGroupUnregisterConfirmView(lang string, group core.ManagedGroup, backCallback string) sharedView {
+func buildCreatorGroupUnregisterConfirmView(lang string, group core.ManagedGroup, trackedCount int, backCallback string) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
@@ -421,13 +504,23 @@ func buildCreatorGroupUnregisterConfirmView(lang string, group core.ManagedGroup
 		},
 		Details: ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: []ui.DetailItem{
 			{Label: i18n.Translate(lang, labelGroup) + ":", ValueHTML: ui.EscapeHTML(groupLabel)},
+			{Label: i18n.Translate(lang, labelAffectedTracked) + ":", ValueHTML: ui.TrustedHTML(fmt.Sprintf("<b>%d</b>", trackedCount))},
 		}},
-		Actions: []ui.ActionGroup{
-			{Items: []ui.ActionItem{creatorCallbackActionItem(i18n.Translate(lang, btnResetKeepMembers), creatorGroupExecuteWithActionCallback(group.ChatID, core.CreatorResetKeepMembers))}},
-			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnResetKickTrackedMembers), creatorGroupExecuteWithActionCallback(group.ChatID, core.CreatorResetKickTrackedMembers), "5258318620722733379")}},
-		},
+		Actions: memberRemovalActionGroups(
+			i18n.Translate(lang, btnResetKeepMembers),
+			i18n.Translate(lang, btnResetKickTrackedMembers),
+			creatorGroupExecuteWithActionCallback(group.ChatID, core.CreatorResetKeepMembers),
+			creatorGroupExecuteWithActionCallback(group.ChatID, core.CreatorResetKickTrackedMembers),
+		),
 		Navigation: []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: backCallback}},
 	}))
+}
+
+func memberRemovalActionGroups(keepLabel, kickLabel, keepTarget, kickTarget string) []ui.ActionGroup {
+	return []ui.ActionGroup{
+		{Items: []ui.ActionItem{creatorCallbackActionItem(keepLabel, keepTarget)}},
+		{Items: []ui.ActionItem{creatorDangerActionItem(kickLabel, kickTarget, iconPolicyShield)}},
+	}
 }
 
 func creatorCallbackActionItem(label, callback string) ui.ActionItem {
@@ -456,11 +549,15 @@ func creatorDangerActionItem(label, callback, icon string) ui.ActionItem {
 }
 
 func creatorGroupedActionItem(label, callback string) ui.ActionItem {
-	return creatorIconActionItem(label, callback, "5258513401784573443")
+	return creatorIconActionItem(label, callback, iconGroupItem)
 }
 
 func creatorGroupMemberTagActionItem(lang string, group core.ManagedGroup) ui.ActionItem {
-	item := creatorIconActionItem(groupMemberTagButtonText(lang, group.MemberTagSyncEnabled), creatorGroupMemberTagsOpenCallback(group.ChatID), "5296348778012361146")
+	toggle := memberTagToggleOn
+	if group.MemberTagSyncEnabled {
+		toggle = memberTagToggleOff
+	}
+	item := creatorIconActionItem(groupMemberTagButtonText(lang, group.MemberTagSyncEnabled), creatorGroupMemberTagsExecuteCallback(group.ChatID, toggle), iconMemberTags)
 	if group.MemberTagSyncEnabled {
 		item.Style = ui.StyleSuccess
 	}
@@ -469,10 +566,8 @@ func creatorGroupMemberTagActionItem(lang string, group core.ManagedGroup) ui.Ac
 
 func formatCreatorGroupPolicyValue(lang string, policy core.GroupPolicy) string {
 	switch policy {
-	case core.GroupPolicyObserve:
+	case core.GroupPolicyObserve, core.GroupPolicyObserveWarn:
 		return i18n.Translate(lang, btnGroupPolicyObserve)
-	case core.GroupPolicyObserveWarn:
-		return i18n.Translate(lang, btnGroupPolicyObserveWarn)
 	case core.GroupPolicyKick:
 		return i18n.Translate(lang, btnGroupPolicyKick)
 	case core.GroupPolicyGraceWeek:

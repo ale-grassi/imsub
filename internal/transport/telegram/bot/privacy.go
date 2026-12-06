@@ -13,7 +13,6 @@ const (
 	msgExportSentHTML   = "export_sent_html"
 	msgExportFailedHTML = "export_failed_html"
 	btnExportData       = "btn_export_data"
-	exportDataEmojiID   = "5877307202888273539"
 )
 
 func (c *Bot) exportMyData(ctx context.Context, telegramUserID int64, lang string) callbackFeedback {

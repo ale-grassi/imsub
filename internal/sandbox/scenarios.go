@@ -58,7 +58,7 @@ func PresetScenarios() []Scenario {
 		{
 			ID:          "baseline",
 			Title:       "Baseline (Creator + VIP + Subscribed Viewer)",
-			Description: "Alice links Twitch & VIP (observe_warn), Bob subscribes, links Twitch, and joins VIP.",
+			Description: "Alice links Twitch & VIP (Allow), Bob subscribes, links Twitch, and joins VIP.",
 			Run:         runBaseline,
 		},
 		{
@@ -153,6 +153,24 @@ func PresetScenarios() []Scenario {
 				return Options{GodTelegramUserIDs: []int64{GodTGID}}
 			},
 			Run: runGodUserAndForumLink,
+		},
+		{
+			ID:          "request-chat-link",
+			Title:       "Native RequestChat DM Group Link",
+			Description: "Alice taps Link a group in DM, shares VIP Lounge via RequestChat, and picks Remove after 7 days privately.",
+			Run:         runRequestChatLink,
+		},
+		{
+			ID:          "ephemeral-join-notices",
+			Title:       "Ephemeral Join Notices (All 3 Policies)",
+			Description: "Unverified joins under Allow, Remove after 7 days, and Remove now notify user + human admins privately with zero public group spam.",
+			Run:         runEphemeralJoinNotices,
+		},
+		{
+			ID:          "group-migration",
+			Title:       "Basic Group → Supergroup Migration",
+			Description: "Alice links basic group -42, Bob joins, then migrate_to_chat_id upgrades to supergroup -1000000000042 preserving Redis state.",
+			Run:         runGroupMigration,
 		},
 	}
 }
@@ -290,7 +308,7 @@ func runBaseline(ctx context.Context, w *World) error {
 	if err := linkAliceCreatorViaFlow(ctx, w); err != nil {
 		return err
 	}
-	if err := linkAliceGroupViaCommand(ctx, w, VIPChatID, 0, core.GroupPolicyObserveWarn); err != nil {
+	if err := linkAliceGroupViaCommand(ctx, w, VIPChatID, 0, core.GroupPolicyObserve); err != nil {
 		return err
 	}
 	return linkViewerAndJoinVIP(ctx, w, BobTGID, BobTwitchID)
@@ -467,6 +485,9 @@ func runPolicySwitchToKick(ctx context.Context, w *World) error {
 	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "creator:open:groups"); err != nil {
 		return err
 	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:pick:group:%d", VIPChatID)); err != nil {
+		return err
+	}
 	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "creator:open:policy:"); err != nil {
 		return err
 	}
@@ -623,28 +644,19 @@ func runResetViewerAndCreator(ctx context.Context, w *World) error {
 		return err
 	}
 
-	// Viewer reset (Bob).
+	// Viewer reset (Bob): single-role viewer lands directly on confirm (1 tap).
 	if err := w.SendMessage(ctx, BobTGID, BobTGID, 0, "/reset"); err != nil {
 		return err
 	}
-	if err := clickLatestDMButtonPrefix(ctx, w, BobTGID, "reset:pick:command:viewer"); err != nil {
-		return err
-	}
-	if err := clickLatestDMButtonPrefix(ctx, w, BobTGID, "reset:exec:command:viewer"); err != nil {
+	if err := clickLatestDMButtonPrefix(ctx, w, BobTGID, "reset:exec:viewer"); err != nil {
 		return err
 	}
 
-	// Creator reset (Alice) choosing kick_tracked_members + draining cleanup job.
+	// Creator reset (Alice): single-role creator lands directly on confirm with inline keep/kick buttons (1 tap).
 	if err := w.SendMessage(ctx, AliceTGID, AliceTGID, 0, "/reset"); err != nil {
 		return err
 	}
-	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "reset:pick:command:creator"); err != nil {
-		return err
-	}
-	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "reset:pick:command:creator:kick_tracked_members"); err != nil {
-		return err
-	}
-	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "reset:exec:command:creator:kick_tracked_members"); err != nil {
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "reset:exec:creator:kick_tracked_members"); err != nil {
 		return err
 	}
 	return w.RunJob(ctx, "process_member_cleanup_jobs")
@@ -658,4 +670,85 @@ func runGodUserAndForumLink(ctx context.Context, w *World) error {
 		return err
 	}
 	return w.SendMessage(ctx, GodTGID, GodTGID, 0, "/start")
+}
+
+func runRequestChatLink(ctx context.Context, w *World) error {
+	w.Twitch().SetSubscribed(AliceTwitchID, BobTwitchID, true)
+	if err := linkAliceCreatorViaFlow(ctx, w); err != nil {
+		return err
+	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "creator:open:link_group"); err != nil {
+		return err
+	}
+	if err := w.ShareGroup(ctx, AliceTGID, 1, VIPChatID, true); err != nil {
+		return err
+	}
+	return clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:exec:link_group:%s:%d", core.GroupPolicyGraceWeek, VIPChatID))
+}
+
+func runEphemeralJoinNotices(ctx context.Context, w *World) error {
+	if err := linkAliceCreatorViaFlow(ctx, w); err != nil {
+		return err
+	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, "creator:open:link_group"); err != nil {
+		return err
+	}
+	if err := w.ShareGroup(ctx, AliceTGID, 1, VIPChatID, false); err != nil {
+		return err
+	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:exec:link_group:%s:%d", core.GroupPolicyObserve, VIPChatID)); err != nil {
+		return err
+	}
+	// 1) Allow policy: Dave joins unverified -> ephemeral notice to Dave + ephemeral notice to Alice.
+	if err := w.DirectJoinGroup(ctx, VIPChatID, DaveTGID); err != nil {
+		return err
+	}
+	// 2) Switch to Remove after 7 days: Eve joins unverified -> 7d ephemeral notice to Eve + admin notice to Alice.
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:open:policy:%d", VIPChatID)); err != nil {
+		return err
+	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:pick:policy:%s:%d", core.GroupPolicyGraceWeek, VIPChatID)); err != nil {
+		return err
+	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:exec:policy:%s:%d", core.GroupPolicyGraceWeek, VIPChatID)); err != nil {
+		return err
+	}
+	if err := w.DirectJoinGroup(ctx, VIPChatID, EveTGID); err != nil {
+		return err
+	}
+	// 3) Switch to Remove now: Charlie joins unverified -> kicked + best-effort DM to Charlie + admin notice to Alice.
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:open:policy:%d", VIPChatID)); err != nil {
+		return err
+	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:pick:policy:%s:%d", core.GroupPolicyKick, VIPChatID)); err != nil {
+		return err
+	}
+	if err := clickLatestDMButtonPrefix(ctx, w, AliceTGID, fmt.Sprintf("creator:exec:policy:%s:%d", core.GroupPolicyKick, VIPChatID)); err != nil {
+		return err
+	}
+	return w.DirectJoinGroup(ctx, VIPChatID, CharlieTGID)
+}
+
+func runGroupMigration(ctx context.Context, w *World) error {
+	const (
+		basicChatID      int64 = -42
+		supergroupChatID int64 = -1000000000042
+	)
+	tg := w.Telegram()
+	botID := tg.BotUser().ID
+	tg.UpsertChat(tgfake.Chat{ID: basicChatID, Type: "group", Title: "Basic VIP", JoinByRequest: true})
+	tg.SetMember(basicChatID, tgfake.Member{UserID: AliceTGID, Status: telego.MemberStatusCreator, CanInviteUsers: true, CanRestrictMembers: true, CanManageTags: true})
+	tg.SetMember(basicChatID, tgfake.Member{UserID: botID, Status: telego.MemberStatusAdministrator, CanInviteUsers: true, CanRestrictMembers: true, CanManageTags: true})
+
+	w.Twitch().SetSubscribed(AliceTwitchID, BobTwitchID, true)
+	if err := linkAliceCreatorViaFlow(ctx, w); err != nil {
+		return err
+	}
+	if err := linkAliceGroupViaCommand(ctx, w, basicChatID, 0, core.GroupPolicyObserve); err != nil {
+		return err
+	}
+	if err := linkViewerAndJoinVIP(ctx, w, BobTGID, BobTwitchID); err != nil {
+		return err
+	}
+	return w.MigrateGroup(ctx, basicChatID, supergroupChatID, AliceTGID)
 }

@@ -12,13 +12,13 @@ import (
 
 var updateGoldens = flag.Bool("update", false, "rewrite golden transcript files in testdata/")
 
-// TestPresetScenariosGolden runs all 16 real-flow scenarios sequentially
+// TestPresetScenariosGolden runs all 19 real-flow scenarios sequentially
 // (clock.Override is process-global) and compares normalized transcripts against
 // committed golden files in internal/sandbox/testdata/.
 func TestPresetScenariosGolden(t *testing.T) {
 	scenarios := PresetScenarios()
-	if len(scenarios) != 16 {
-		t.Fatalf("PresetScenarios() count = %d, want 16", len(scenarios))
+	if len(scenarios) != 19 {
+		t.Fatalf("PresetScenarios() count = %d, want 19", len(scenarios))
 	}
 
 	for _, sc := range scenarios {

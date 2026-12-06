@@ -4,23 +4,153 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"strings"
 	"time"
 
 	"imsub/internal/core"
 	"imsub/internal/platform/i18n"
+	"imsub/internal/transport/telegram/client"
 	"imsub/internal/usecase"
+
+	"github.com/mymmrac/telego"
+	tghandler "github.com/mymmrac/telego/telegohandler"
+	"github.com/mymmrac/telego/telegoutil"
 )
+
+const requestChatLinkGroupID int32 = 1
+
+func (c *Bot) handleCreatorLinkGroupPrompt(ctx context.Context, telegramUserID int64, editMsgID int, lang string) string {
+	_, ok, err := c.creatorStatus.LoadOwnedCreator(ctx, telegramUserID)
+	if err != nil {
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+	if !ok {
+		return c.replyCreatorOAuthPrompt(ctx, telegramUserID, editMsgID, lang, false)
+	}
+	view := buildCreatorLinkGroupPromptView(lang)
+	c.sendMsg(ctx, telegramUserID, view.text, &view.opts)
+	return ""
+}
+
+func (c *Bot) onCreatorChatShared(ctx *tghandler.Context, msg telego.Message) error {
+	if msg.From == nil || msg.ChatShared == nil {
+		return nil
+	}
+	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
+	userID := msg.From.ID
+	chatID := msg.ChatShared.ChatID
+	groupTitle := strings.TrimSpace(msg.ChatShared.Title)
+
+	// Dismiss the one-time RequestChat reply keyboard immediately.
+	c.sendMsg(ctx, userID, i18n.Translate(lang, msgGroupCheckingSettings), &client.MessageOptions{
+		ReplyMarkup: &telego.ReplyKeyboardRemove{RemoveKeyboard: true},
+	})
+
+	creator, ok, err := c.creatorStatus.LoadOwnedCreator(ctx, userID)
+	if err != nil {
+		c.log().Warn("LoadOwnedCreator for chat_shared failed", "telegram_user_id", userID, "chat_id", chatID, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.sendMsg(ctx, userID, view.text, &view.opts)
+		return nil
+	}
+	if !ok {
+		c.replyCreatorOAuthPrompt(ctx, userID, 0, lang, false)
+		return nil
+	}
+	if !c.userCanRegisterGroup(ctx, userID, chatID) {
+		view := buildTextView(lang, msgGroupNotAdmin)
+		c.sendMsg(ctx, userID, view.text, &view.opts)
+		return nil
+	}
+	if existing, managed, managedErr := c.store.ManagedGroupByChatID(ctx, chatID); managedErr == nil && managed {
+		if existing.CreatorID == creator.ID {
+			c.replyCreatorGroupSettings(ctx, userID, 0, lang, chatID, i18n.Translate(lang, msgCbGroupAlreadyLinked))
+			return nil
+		}
+		view := buildTextView(lang, msgCbGroupTakenByOther)
+		c.sendMsg(ctx, userID, view.text, &view.opts)
+		return nil
+	}
+	if eval := c.evaluateBotGroupCapabilities(ctx, chatID); len(eval.issues(lang)) > 0 {
+		view := buildGroupPermissionsBlockedView(lang, 0)
+		c.sendMsg(ctx, userID, view.text, &view.opts)
+		return nil
+	}
+	if groupTitle == "" {
+		groupTitle = c.lookupGroupTitle(ctx, chatID)
+	}
+	estimatedMembers := c.estimateExistingNonAdminMembers(ctx, chatID)
+	view := buildCreatorLinkGroupPolicyPickerView(lang, chatID, groupTitle, estimatedMembers)
+	c.sendMsg(ctx, userID, view.text, &view.opts)
+	return nil
+}
+
+func (c *Bot) executeCreatorLinkGroup(ctx context.Context, userID int64, editMsgID int, lang string, groupChatID int64, policy core.GroupPolicy) callbackFeedback {
+	if c.groupRegistration == nil || policy == "" {
+		return noCallbackFeedback()
+	}
+	if !c.userCanRegisterGroup(ctx, userID, groupChatID) {
+		return callbackAlert(i18n.Translate(lang, msgGroupNotAdmin))
+	}
+	if eval := c.evaluateBotGroupCapabilities(ctx, groupChatID); len(eval.issues(lang)) > 0 {
+		view := buildGroupPermissionsBlockedView(lang, 0)
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return noCallbackFeedback()
+	}
+	groupTitle := c.lookupGroupTitle(ctx, groupChatID)
+	regRes, err := c.groupRegistration.RegisterGroup(ctx, userID, groupChatID, groupTitle, lang, policy, 0)
+	if err != nil {
+		c.log().Warn("RegisterGroup from DM chat_shared failed", "chat_id", groupChatID, "owner_telegram_id", userID, "policy", policy, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return noCallbackFeedback()
+	}
+	switch regRes.Outcome {
+	case usecase.RegisterGroupOutcomeAlreadyLinked:
+		c.replyCreatorGroupSettings(ctx, userID, editMsgID, lang, groupChatID, "")
+		return callbackAck(i18n.Translate(lang, msgCbGroupAlreadyLinked))
+	case usecase.RegisterGroupOutcomeTakenByOther:
+		return callbackAlert(i18n.Translate(lang, msgCbGroupTakenByOther))
+	case usecase.RegisterGroupOutcomeNotCreator:
+		c.replyCreatorOAuthPrompt(ctx, userID, editMsgID, lang, false)
+		return noCallbackFeedback()
+	case usecase.RegisterGroupOutcomeRegistered:
+		c.dispatchGroupRegistrationFollowUp(ctx, lang, regRes)
+		groupLabel := singleManagedGroupLabel(regRes.ExistingGroup)
+		notice := fmt.Sprintf(
+			i18n.Translate(lang, msgCreatorGroupLinkedDMNotice),
+			html.EscapeString(groupLabel),
+			html.EscapeString(formatCreatorGroupPolicyValue(lang, regRes.ExistingGroup.Policy)),
+		)
+		c.replyCreatorGroupSettings(ctx, userID, editMsgID, lang, groupChatID, notice)
+		return callbackAck(i18n.Translate(lang, msgCbGroupRegistered))
+	default:
+		return noCallbackFeedback()
+	}
+}
+
+func (c *Bot) lookupGroupTitle(ctx context.Context, chatID int64) string {
+	if c.tg == nil {
+		return ""
+	}
+	if c.tgLimiter != nil {
+		if err := c.tgLimiter.Wait(ctx, chatID); err != nil {
+			return ""
+		}
+	}
+	chat, err := c.tg.GetChat(ctx, &telego.GetChatParams{ChatID: telegoutil.ID(chatID)})
+	if err != nil || chat == nil {
+		return ""
+	}
+	return strings.TrimSpace(chat.Title)
+}
 
 func (c *Bot) replyCreatorManagedGroups(ctx context.Context, telegramUserID int64, editMsgID int, lang, notice string) string {
 	res, ok := c.loadCreatorStatusResult(ctx, telegramUserID, lang, editMsgID)
 	if !ok {
 		return ""
-	}
-	if len(res.Groups) == 0 {
-		return c.replyCreatorStatusWithNotice(ctx, telegramUserID, editMsgID, lang, notice)
-	}
-	if len(res.Groups) == 1 {
-		return c.replyCreatorGroupSettingsForResult(ctx, telegramUserID, editMsgID, lang, res, res.Groups[0].ChatID, notice)
 	}
 	view := buildCreatorManagedGroupsView(lang, res.Groups, notice)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
@@ -49,11 +179,7 @@ func (c *Bot) replyCreatorGroupSettingsForResult(
 		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
 	}
 
-	backCallback := creatorGroupBackCallback()
-	if len(res.Groups) <= 1 {
-		backCallback = creatorMenuCallback()
-	}
-	view := buildCreatorGroupSettingsView(lang, group, backCallback, notice)
+	view := buildCreatorGroupSettingsView(lang, group, creatorGroupBackCallback(), notice)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
 }
@@ -81,7 +207,8 @@ func (c *Bot) replyCreatorGroupPolicyConfirm(ctx context.Context, telegramUserID
 	if !found {
 		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
 	}
-	view := buildCreatorGroupPolicyConfirmView(lang, group, policy)
+	untrackedCount := c.countUntrackedMembers(ctx, group.ChatID)
+	view := buildCreatorGroupPolicyConfirmView(lang, group, policy, untrackedCount)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
 }
@@ -96,17 +223,6 @@ func (c *Bot) replyCreatorGroupLanguagePicker(ctx context.Context, telegramUserI
 		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
 	}
 	view := buildCreatorGroupLanguagePickerView(lang, group)
-	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
-	return ""
-}
-
-//nolint:unparam // callback render helpers use a shared string-returning shape
-func (c *Bot) replyCreatorGroupMemberTagsConfirm(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) string {
-	group, ok := c.loadCreatorGroupForMemberTags(ctx, telegramUserID, editMsgID, lang, groupChatID)
-	if !ok {
-		return ""
-	}
-	view := buildCreatorGroupMemberTagsConfirmView(lang, group, "")
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
 }
@@ -132,10 +248,30 @@ func (c *Bot) replyCreatorGroupUnregisterConfirmForResult(
 		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
 	}
 
+	trackedCount := c.countTrackedMembers(ctx, group.ChatID)
 	backCallback := creatorGroupPickCallback(groupChatID)
-	view := buildCreatorGroupUnregisterConfirmView(lang, group, backCallback)
+	view := buildCreatorGroupUnregisterConfirmView(lang, group, trackedCount, backCallback)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""
+}
+
+func (c *Bot) countTrackedMembers(ctx context.Context, chatID int64) int {
+	if c == nil || c.store == nil {
+		return 0
+	}
+	if counter, ok := c.store.(interface {
+		CountTrackedGroupMembers(ctx context.Context, chatID int64) (int, error)
+	}); ok {
+		if n, err := counter.CountTrackedGroupMembers(ctx, chatID); err == nil {
+			return n
+		}
+	}
+	ids, err := c.store.ListTrackedGroupMemberIDs(ctx, chatID)
+	if err != nil {
+		c.log().Warn("ListTrackedGroupMemberIDs failed for confirmation count", "chat_id", chatID, "error", err)
+		return 0
+	}
+	return len(ids)
 }
 
 func (c *Bot) executeCreatorGroupUnregister(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, action core.CreatorResetGroupAction) string {

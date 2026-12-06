@@ -79,35 +79,40 @@ flowchart TD
 
 | Field | Details |
 |---|---|
-| **Triggers** | `/creator`, callbacks `creator:refresh`, `creator:menu`, `creator:register`, `creator:reconnect`, `creator:open:{groups,grace,policy,language,member_tags,group_confirm}`, `creator:pick:{group,policy}`, `creator:exec:{policy,language,member_tags,group,blocklist,grace}`, `creator:back:groups`, `GET /auth/callback` (`mode=creator`) |
-| **Preconditions** | Broadcaster grants all 3 Twitch scopes; reconnect must match existing `Creator.ID` |
+| **Triggers** | `/creator`, `/start creator`, `/start link`, `/start group_<chat>`, callbacks `creator:refresh`, `creator:menu`, `creator:reconnect`, `creator:open:{groups,link_group,grace,policy,language,group_confirm}`, `creator:pick:{group,policy}`, `creator:exec:{link_group,policy,language,member_tags,group,blocklist,grace}`, `creator:back:groups`, `GET /auth/callback` (`mode=creator`) |
+| **Preconditions** | Broadcaster grants all 3 Twitch scopes; reconnect must match existing `Creator.ID` (preserving `BlocklistSyncEnabled`, `SubscriptionEndGrace`, and `LastBanSyncAt`) |
 | **Side Effects** | Writes `imsub:creator:{cid}`, `imsub:creators`, `imsub:creator:by_owner:{uid}`; toggles `blocklist_sync_enabled` / `subscription_end_grace` (`off`, `24h`, `48h`, `72h`) |
-| **Gallery Views** | `gallery:creator-onboarding`, `gallery:creator-reconnect-prompt`, `gallery:creator-status-no-groups`, `gallery:creator-status-active-single-group`, `gallery:creator-reconnect-mismatch`, `gallery:creator-manage-groups`, `gallery:creator-group-settings`, `gallery:creator-group-policy-picker`, `gallery:creator-group-policy-confirm`, `gallery:creator-group-policy-updated`, `gallery:creator-group-language-picker`, `gallery:creator-group-language-updated`, `gallery:creator-grace-picker`, `gallery:creator-grace-updated`, `gallery:creator-blocklist-on`, `gallery:creator-blocklist-off`, `gallery:creator-group-unregister-confirm`, `gallery:creator-group-unregistered` |
+| **Gallery Views** | `gallery:creator-onboarding`, `gallery:creator-reconnect-prompt`, `gallery:creator-status-no-groups`, `gallery:creator-status-active-single-group`, `gallery:creator-reconnect-mismatch`, `gallery:creator-link-group-prompt`, `gallery:creator-link-group-policy-picker`, `gallery:creator-manage-groups`, `gallery:creator-group-settings`, `gallery:creator-group-policy-picker`, `gallery:creator-group-policy-confirm`, `gallery:creator-group-policy-updated`, `gallery:creator-group-language-picker`, `gallery:creator-group-language-updated`, `gallery:creator-grace-picker`, `gallery:creator-grace-updated`, `gallery:creator-blocklist-on`, `gallery:creator-blocklist-off`, `gallery:creator-group-unregister-confirm`, `gallery:creator-group-unregistered` |
 | **Entry Points** | `internal/transport/telegram/bot/creator.go`, `internal/transport/telegram/bot/creator_groups.go`, `internal/usecase/creator_oauth.go`, `internal/usecase/creator_status.go` |
 
 ---
 
-## 3. Group Link & MTProto Bootstrap
+## 3. Group Link (`RequestChat` & `/linkgroup`), Migration & MTProto Bootstrap
 
-Linking binds a Telegram group to the caller's creator record, activates Twitch EventSub & subscriber cache, and optionally runs an MTProto member snapshot to classify pre-existing members.
+Primary linking runs privately inside the creator's DM via Telegram's native `KeyboardButtonRequestChat` (`creator:open:link_group` -> `chat_shared` -> private 3-policy picker `creator:exec:link_group:<policy>:<chat>`). In-group `/linkgroup` remains available as a fallback and for binding forum topics (`RegistrationThreadID`). Basic-group to supergroup upgrades (`migrate_to_chat_id`) atomically migrate all Redis keys and member indices to the new supergroup ID.
 
 ```mermaid
 sequenceDiagram
-    participant A as Creator Admin (Group)
+    participant A as Creator Admin (DM or Group)
     participant B as Bot
     participant R as Redis
     participant T as Twitch API
     participant M as MTProto Client
 
-    A->>B: /linkgroup
-    B->>B: Verify group chat + caller admin + owns creator + bot rights
-    B-->>A: Policy picker (gallery:group-policy-prompt)
-    A->>B: group:pick:<policy>:<chat>[:<thread>]
-    B->>R: RegisterManagedGroup (observe | observe_warn | grace_7d | kick)
-    B-->>A: Linked confirmation (gallery:group-registration-registered)
+    alt Primary DM flow (RequestChat)
+        A->>B: creator:open:link_group (or /start link)
+        B-->>A: RequestChat keyboard (gallery:creator-link-group-prompt)
+        A->>B: message.chat_shared (group + bot admin rights granted)
+        B-->>A: Private 3-policy picker (gallery:creator-link-group-policy-picker)
+        A->>B: creator:exec:link_group:<policy>:<chat>
+    else Fallback / Forum topic flow
+        A->>B: /linkgroup (in group/topic)
+        B-->>A: Policy picker (gallery:group-policy-prompt)
+        A->>B: group:pick:<policy>:<chat>[:<thread>]
+    end
+    B->>R: RegisterManagedGroup (observe [legacy observe_warn] | grace_7d | kick)
     par Background Follow-Up
         B->>T: EnsureEventSubs + DumpCurrentSubscribers
-        B->>B: Evaluate group settings warnings
         opt MTProto enabled & bot has invite/kick rights
             B->>M: CreateBootstrapInviteLink (10m) -> DumpMembersViaInvite
             M-->>B: Existing member IDs
@@ -118,11 +123,11 @@ sequenceDiagram
 
 | Field | Details |
 |---|---|
-| **Triggers** | `/linkgroup`, callback `group:pick:<policy>:<chat>[:<thread>]` |
-| **Preconditions** | Group/supergroup chat; caller is group admin and linked creator; bot is admin with `can_invite_users` and `can_restrict_members` |
-| **Side Effects** | Writes `imsub:group:{chat}`, `imsub:groups`, `imsub:groups:by_creator:{cid}`; creates EventSubs (`channel.subscribe`, `channel.subscription.end`, and `channel.ban`/`channel.unban` if blocklist sync enabled); dumps subscribers; optional MTProto bootstrap populates `tracked`/`untracked` sets |
-| **Gallery Views** | `gallery:group-not-group`, `gallery:group-not-admin`, `gallery:group-not-creator`, `gallery:group-setup-permissions`, `gallery:group-permissions-blocked`, `gallery:group-policy-prompt`, `gallery:group-policy-prompt-existing-members`, `gallery:group-registration-registered`, `gallery:group-settings-warnings` |
-| **Entry Points** | `internal/transport/telegram/bot/groups.go`, `internal/usecase/group_registration.go`, `internal/usecase/creator_activation.go`, `internal/core/group_bootstrap.go` |
+| **Triggers** | `creator:open:link_group`, `message.chat_shared`, `creator:exec:link_group:<policy>:<chat>`, fallback `/linkgroup` + `group:pick:<policy>:<chat>[:<thread>]`, `message.migrate_to_chat_id` |
+| **Preconditions** | Caller is group admin and linked creator; bot is admin with `can_invite_users` and `can_restrict_members` |
+| **Side Effects** | Writes `imsub:group:{chat}`, `imsub:groups`, `imsub:groups:by_creator:{cid}`; migrates all group/member keys on `migrate_to_chat_id`; creates EventSubs (`channel.subscribe`, `channel.subscription.end`, and `channel.ban`/`channel.unban` if blocklist sync enabled); dumps subscribers; optional MTProto bootstrap populates `tracked`/`untracked` sets |
+| **Gallery Views** | `gallery:creator-link-group-prompt`, `gallery:creator-link-group-policy-picker`, `gallery:group-not-group`, `gallery:group-not-admin`, `gallery:group-not-creator`, `gallery:group-setup-permissions`, `gallery:group-permissions-blocked`, `gallery:group-policy-prompt`, `gallery:group-policy-prompt-existing-members`, `gallery:group-registration-registered`, `gallery:group-settings-warnings` |
+| **Entry Points** | `internal/transport/telegram/bot/creator_groups.go`, `internal/transport/telegram/bot/groups.go`, `internal/adapter/redis/managed_group.go` (`MigrateManagedGroup`), `internal/usecase/group_registration.go`, `internal/usecase/creator_activation.go`, `internal/core/group_bootstrap.go` |
 
 ---
 
@@ -228,11 +233,11 @@ flowchart TD
 
 | Field | Details |
 |---|---|
-| **Triggers** | Scheduled jobs (`reconcile_eventsubs`, `reconcile_subscribers`, `reconcile_blocklists`, `enforce_group_grace_policy`, `enforce_group_kick_policy`, `sync_member_tags`, `integrity_audit`, `privacy_retention`, `sync_product_metrics_snapshot`, `creator_metrics_snapshot`, `backup_redis`) |
-| **Policies Covered** | `observe` (record only), `observe_warn` (record + warn in group on `chat_member` join), `grace_7d` (kick untracked after 7 days), `kick` (kick immediately + 15m retry sweep) |
-| **Side Effects** | Promotes newly eligible untracked members to tracked; kicks ineligible untracked members; updates member tags; purges expired untracked/privacy data; writes metrics & backups |
-| **Gallery Views** | `gallery:group-untracked-join-warning`, `gallery:creator-group-policy-picker`, `gallery:creator-group-policy-confirm`, `gallery:creator-group-policy-updated` |
-| **Entry Points** | `internal/app/schedules.go`, `internal/jobs/tasks.go`, `internal/jobs/backup.go`, `internal/jobs/creator_metrics.go`, `internal/core/reconcile.go` |
+| **Triggers** | Scheduled jobs (`reconcile_eventsubs`, `reconcile_subscribers` [also enforces lapsed tracked members after clean subscriber sync], `reconcile_blocklists`, `enforce_group_grace_policy`, `enforce_group_kick_policy`, `sync_member_tags`, `integrity_audit`, `privacy_retention`, `sync_product_metrics_snapshot`, `creator_metrics_snapshot`, `backup_redis`) |
+| **Policies Covered** | `observe` / legacy `observe_warn` (Allow + strict-ephemeral notices to joining user & human admins), `grace_7d` (Remove after 7 days + strict-ephemeral notices to joining user & human admins), `kick` (Remove now + best-effort user DM + strict-ephemeral notices to human admins + 15m retry sweep) |
+| **Side Effects** | Enforces missed `channel.subscription.end` removals/grace during `reconcile_subscribers`; promotes newly eligible untracked members to tracked; kicks ineligible untracked members; sends strict-ephemeral join notices (never falling back to public group posts); updates member tags; purges expired untracked/privacy data; writes metrics & backups |
+| **Gallery Views** | `gallery:group-untracked-join-warning`, `gallery:group-join-notice-admin-grace`, `gallery:group-join-notice-admin-kick`, `gallery:group-join-notice-user-allow`, `gallery:group-join-notice-user-grace`, `gallery:group-join-notice-user-kick-dm`, `gallery:creator-group-policy-picker`, `gallery:creator-group-policy-confirm`, `gallery:creator-group-policy-updated` |
+| **Entry Points** | `internal/app/schedules.go`, `internal/jobs/tasks.go`, `internal/jobs/backup.go`, `internal/jobs/creator_metrics.go`, `internal/core/reconcile.go`, `internal/core/reconcile_lapsed.go` |
 
 ---
 
@@ -261,32 +266,30 @@ flowchart TD
 
 ## 9. Reset, Unlink & Privacy Export
 
-Users can export their stored JSON snapshot or delete viewer data, creator data, or both. Creator unlink/reset lets the owner choose between keeping members or queueing background removal via `process_member_cleanup_jobs`.
+Users export their stored JSON snapshot directly from `/info` (`reset:export`). Deletion (`/reset` or `reset:open`) is a streamlined 2-step flow without callback `origin` threading: single-role users jump straight to confirmation (with inline keep/remove buttons and tracked member counts for creators), while dual-role users pick scope first. Unlinking via `/unlinkgroup` sends a strict-ephemeral deep link straight to the single DM unlink confirmation screen.
 
 ```mermaid
 flowchart TD
-    Open["/reset or reset:open:<origin>"] --> Scopes{"Has viewer / creator data?"}
-    Scopes -->|Neither| Empty["gallery:reset-empty"]
-    Scopes -->|Data present| Picker["Scope picker + Export JSON (reset:export:<origin>)"]
-    Picker --> ScopePick["reset:pick:<origin>:<scope>"]
-    ScopePick --> NeedsAction{"Creator scope with managed groups?"}
-    NeedsAction -->|Yes| ActionPick["Keep members vs Kick tracked (gallery:reset-creator-action-picker)"]
-    NeedsAction -->|No| Confirm["Confirm deletion (gallery:reset-confirm-viewer / creator / both)"]
-    ActionPick --> Confirm
-    Confirm --> Exec["reset:exec:<origin>:<scope>[:<action>]"]
-    Confirm -->|Cancel / Back / Menu| Exit["reset:cancel / reset:back / reset:menu -> gallery:reset-exit"]
-    Exec --> Delete["Delete Redis state, revoke tokens/EventSubs, record deletion receipt"]
+    Info["/info -> gallery:info"] --> Export["reset:export -> SendDocument JSON"]
+    Open["/reset or reset:open"] --> Scopes{"Roles present?"}
+    Scopes -->|Neither| Empty["gallery:reset-empty -> reset:menu"]
+    Scopes -->|Single role| Confirm["Confirm deletion (gallery:reset-confirm-viewer / creator)"]
+    Scopes -->|Both roles| Picker["Scope picker (gallery:reset-scope-picker)"]
+    Picker --> ScopePick["reset:pick:<scope>"] --> Confirm
+    Confirm --> Exec["reset:exec:<scope>[:<keep_members|kick_tracked_members>]"]
+    Confirm -->|Back| Back["reset:back / reset:menu -> role dashboard"]
+    Exec --> Delete["Delete Redis state, revoke tokens/EventSubs (only when 0 groups remain), record localized receipt"]
     Delete --> Cleanup{"Kick tracked chosen?"}
     Cleanup -->|Yes| Queue["Enqueue MemberCleanupJob -> process_member_cleanup_jobs (3m) -> gallery:cleanup-reset-warning"]
     Cleanup -->|No| Done["gallery:reset-done-viewer / creator / both"]
-    Unlink["/unlinkgroup (group:exec) or DM creator:exec:group"] --> Unreg["GroupUnregistrationUseCase (keep or kick cleanup job)"]
+    Unlink["/unlinkgroup (ephemeral DM deep link) -> /start unlink_<chat> -> creator:exec:group"] --> Unreg["GroupUnregistrationUseCase (keep or kick cleanup job)"]
 ```
 
 | Field | Details |
 |---|---|
-| **Triggers** | `/reset`, `/unlinkgroup`, callbacks `reset:{open,pick,back,menu,cancel,exec,export}`, `group:exec:<keep\|kick>:<chat>`, `creator:exec:group:<keep\|kick>:<chat>`, job `process_member_cleanup_jobs` (3m) |
-| **Side Effects** | Deletes viewer/creator/group keys; revokes Twitch tokens & EventSubs; creates `imsub:cleanup_job:{id}` & `imsub:privacy:receipt:{uid}:{rid}`; sends JSON export document on `reset:export` |
-| **Gallery Views** | `gallery:reset-empty`, `gallery:reset-scope-picker`, `gallery:reset-scope-picker-viewer-only`, `gallery:reset-scope-picker-creator-only`, `gallery:reset-creator-action-picker`, `gallery:reset-confirm-viewer`, `gallery:reset-confirm-viewer-no-groups`, `gallery:reset-confirm-creator`, `gallery:reset-confirm-creator-no-groups`, `gallery:reset-confirm-both`, `gallery:reset-done-viewer`, `gallery:reset-done-creator`, `gallery:reset-done-both`, `gallery:reset-exit`, `gallery:reset-error`, `gallery:cleanup-reset-warning`, `gallery:group-unregister-prompt`, `gallery:group-unregistered`, `gallery:info` |
+| **Triggers** | `/reset`, `/info`, `/unlinkgroup`, `/start unlink_<chat>`, callbacks `reset:{open,pick,back,menu,exec,export}`, `creator:exec:group:<keep\|kick>:<chat>`, job `process_member_cleanup_jobs` (3m) |
+| **Side Effects** | Deletes viewer/creator/group keys; revokes Twitch tokens & EventSubs (keeping EventSubs intact when other managed groups remain); creates `imsub:cleanup_job:{id}` & `imsub:privacy:receipt:{uid}:{rid}`; sends JSON export document on `reset:export` |
+| **Gallery Views** | `gallery:reset-empty`, `gallery:reset-scope-picker`, `gallery:reset-confirm-viewer`, `gallery:reset-confirm-viewer-no-groups`, `gallery:reset-confirm-creator`, `gallery:reset-confirm-creator-no-groups`, `gallery:reset-confirm-both`, `gallery:reset-done-viewer`, `gallery:reset-done-creator`, `gallery:reset-done-both`, `gallery:reset-error`, `gallery:cleanup-reset-warning`, `gallery:group-unregister-prompt`, `gallery:info` |
 | **Entry Points** | `internal/transport/telegram/bot/reset.go`, `internal/transport/telegram/bot/privacy.go`, `internal/transport/telegram/bot/member_cleanup.go`, `internal/core/reset.go`, `internal/usecase/reset.go`, `internal/usecase/group_unregistration.go` |
 
 ---

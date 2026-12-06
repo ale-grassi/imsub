@@ -447,8 +447,18 @@ func (c *Bot) RegisterTelegramHandlers() {
 		return c.onMyChatMemberUpdated(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_my_chat_member_update")), update)
 	})
 	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
+		return c.onGroupMigrated(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_group_migrated")), msg)
+	}, func(_ context.Context, update telego.Update) bool {
+		return update.Message != nil && update.Message.MigrateToChatID != 0
+	})
+	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
 		return c.onGroupMessage(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_group_message")), msg)
 	}, tghandler.And(tghandler.AnyMessage(), groupOnly))
+	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
+		return c.onCreatorChatShared(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_chat_shared")), msg)
+	}, tghandler.And(func(_ context.Context, update telego.Update) bool {
+		return update.Message != nil && update.Message.ChatShared != nil
+	}, privateOnly))
 	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
 		return c.onUnknownMessage(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_private_message")), msg)
 	}, tghandler.And(tghandler.AnyMessage(), privateOnly))

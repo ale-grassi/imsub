@@ -22,35 +22,47 @@ other = "Ricollega account creator"
 [btn_manage_groups]
 other = "Gestisci gruppi"
 
+[btn_link_group]
+other = "Collega un gruppo"
+
+[btn_pick_group_to_link]
+other = "Scegli un gruppo Telegram"
+
+[btn_verify_subscription]
+other = "Verifica abbonamento"
+
+[btn_open_unlink_dm]
+other = "Apri opzioni in chat privata"
+
 [btn_grace_period]
-other = "Periodo di tolleranza"
+other = "A fine abbonamento"
 
 [btn_blocklist_sync]
 other = "Rimuovi bannati"
 
 [btn_grace_period_off]
-other = "Disattivato, rimuovi subito"
+other = "Rimuovi subito"
 
 [btn_grace_period_24h]
-other = "24 ore"
+other = "Mantieni 1 giorno"
 
 [btn_grace_period_48h]
-other = "48 ore"
+other = "Mantieni 2 giorni"
 
 [btn_grace_period_72h]
-other = "72 ore"
+other = "Mantieni 3 giorni"
 
 [btn_group_policy_observe]
 other = "Consenti"
 
 [btn_group_policy_observe_warn]
-other = "Consenti, ma avvisa sugli ingressi non verificati"
+other = "Consenti"
 
 [btn_group_policy_kick]
 other = "Rimuovi subito"
 
 [btn_group_policy_grace]
-other = "Consenti 7 giorni, poi rimuovi"
+other = "Rimuovi dopo 7 giorni"
 
 [btn_manage_group]
 other = "Gestisci: %s"
@@ -80,13 +92,19 @@ other = "🇮🇹 Italiano"
 other = "Collega account creator"
 
 [btn_reset]
-other = "Gestisci dati"
+other = "Elimina i miei dati"
 
 [btn_reset_all_data]
 other = "Tutti i dati"
 
 [btn_reset_confirm]
 other = "Elimina ora"
+
+[btn_reset_delete_keep]
+other = "Elimina e mantieni membri"
+
+[btn_reset_delete_kick]
+other = "Elimina e rimuovi membri"
 
 [btn_reset_creator_data]
 other = "Dati creator"
@@ -129,11 +147,11 @@ other = "Il tuo account viewer è collegato. Usa /start per aggiornare l'accesso
 # Prompt di collegamento / ricollegamento creator
 [creator_register_info]
 description = "Private-chat onboarding prompt for starting creator setup"
-other = "🎙️ <b>Configura il tuo account creator</b>\n\n⚠️ <b>Solo creator</b>\nQuesti passaggi servono solo ai creator che vogliono proteggere un gruppo. Se vuoi entrare in un gruppo come abbonato, usa invece /start.\n\n➡️ <b>Step 1 di 4</b>\nCollega il tuo <b>account creator Twitch</b>.\n\n<b>Percorso di setup</b>\n1. Collega account Twitch\n2. Aggiungi il bot al gruppo\n3. Concedi al bot i permessi necessari\n4. Esegui <code>/linkgroup</code> e scegli la policy del gruppo\n\n<b>Nota privacy</b>\nImSub memorizza il tuo ID Telegram, l'account creator Twitch collegato, i token OAuth creator e le impostazioni dei gruppi gestiti per far funzionare il controllo degli accessi. Usa /reset per esportare o eliminare i dati del bot.\n\n<i>I link di autorizzazione scadono e possono essere usati una sola volta. Se il link è scaduto o è già stato usato, torna qui e usa /creator per ottenerne uno nuovo.\n\nSe il pulsante qui sotto non apre Twitch, copia il link e aprilo nel browser. Se Twitch continua a non aprirsi, prova ad aprire il link in una finestra in incognito oppure da un altro dispositivo.</i>"
+other = "🎙️ <b>Configura il tuo account creator</b>\n\n⚠️ <b>Solo creator</b>\nQuesti passaggi servono solo ai creator che vogliono proteggere un gruppo. Se vuoi entrare in un gruppo come abbonato, usa invece /start.\n\n<b>Percorso di setup</b>\n1. Collega il tuo account creator Twitch\n2. Tocca <b>Collega un gruppo</b> per scegliere il gruppo Telegram e concedere i permessi al bot\n3. Scegli come gestire i membri non verificati\n\n<b>Nota privacy</b>\nImSub memorizza il tuo ID Telegram, l'account creator Twitch collegato, i token OAuth creator e le impostazioni dei gruppi gestiti per far funzionare il controllo degli accessi. Usa /info per esportare i dati o /reset per eliminarli.\n\n<i>I link di autorizzazione scadono e possono essere usati una sola volta. Se il link è scaduto o è già stato usato, torna qui e usa /creator per ottenerne uno nuovo.\n\nSe il pulsante qui sotto non apre Twitch, copia il link e aprilo nel browser. Se Twitch continua a non aprirsi, prova ad aprire il link in una finestra in incognito oppure da un altro dispositivo.</i>"
 
 [creator_reconnect_info]
 description = "Private-chat prompt shown when a creator must reconnect Twitch auth"
-other = "🔄 <b>Ricollega account creator</b>\n\n<b>Ricollega</b> il tuo account creator per continuare a gestire i tuoi gruppi.\n\n<b>Nota privacy</b>\nImSub memorizza il tuo ID Telegram, l'account creator Twitch collegato, i token OAuth creator e le impostazioni dei gruppi gestiti per far funzionare il controllo degli accessi. Usa /reset per esportare o eliminare i dati del bot.\n\n<i>I link di autorizzazione scadono e possono essere usati una sola volta. Se il link è scaduto o è già stato usato, torna qui e usa /creator per ottenerne uno nuovo.\n\nSe il pulsante qui sotto non apre Twitch, copia il link e aprilo nel browser. Se Twitch continua a non aprirsi, prova ad aprire il link in una finestra in incognito oppure da un altro dispositivo.</i>"
+other = "🔄 <b>Ricollega account creator</b>\n\n<b>Ricollega</b> il tuo account creator per continuare a gestire i tuoi gruppi.\n\n<b>Nota privacy</b>\nImSub memorizza il tuo ID Telegram, l'account creator Twitch collegato, i token OAuth creator e le impostazioni dei gruppi gestiti per far funzionare il controllo degli accessi. Usa /info per esportare i dati o /reset per eliminarli.\n\n<i>I link di autorizzazione scadono e possono essere usati una sola volta. Se il link è scaduto o è già stato usato, torna qui e usa /creator per ottenerne uno nuovo.\n\nSe il pulsante qui sotto non apre Twitch, copia il link e aprilo nel browser. Se Twitch continua a non aprirsi, prova ad aprire il link in una finestra in incognito oppure da un altro dispositivo.</i>"
 
 # Menu stato creator
 # Header
@@ -179,13 +197,61 @@ other = "Dati attuali"
 description = "Details label for the connected creator account"
 other = "Account"
 
+[label_twitch_connection]
+description = "Requirement label for the creator Twitch connection"
+other = "Connessione Twitch"
+
+[label_after_sub_ends]
+description = "Details label for subscription-end grace setting"
+other = "A fine abbonamento"
+
+[label_remove_banned_users]
+description = "Details label for Twitch blocklist sync setting"
+other = "Rimuovi utenti bannati su Twitch"
+
+[label_active_subscribers]
+description = "Details label for cached active subscribers"
+other = "Abbonati attivi"
+
+[label_synced_banned_users]
+description = "Details label for cached synced banned users"
+other = "Utenti bannati sincronizzati"
+
+[label_receipt_id]
+description = "Label for GDPR deletion receipt identifier"
+other = "ID ricevuta"
+
+[label_affected_unverified]
+description = "Details label showing count of unverified members affected by a policy change"
+other = "Membri non verificati interessati"
+
+[label_affected_tracked]
+description = "Details label showing count of tracked members in a group"
+other = "Membri verificati"
+
+[value_connected]
+description = "Status value indicating Twitch connection is active"
+other = "Collegata"
+
+[value_reconnect_required]
+description = "Status value indicating Twitch connection needs reauthorization"
+other = "Ricollegamento richiesto"
+
+[value_enabled]
+description = "Generic enabled status label"
+other = "Attivata"
+
+[value_disabled]
+description = "Generic disabled status label"
+other = "Disattivata"
+
 [creator_grace_enabled]
 description = "Details row showing grace period is enabled with a selected duration"
-other = "• Periodo di tolleranza dopo la fine dell'abbonamento: ▶️ <b>%s</b>"
+other = "• A fine abbonamento: ▶️ <b>%s</b>"
 
 [creator_grace_disabled]
 description = "Details row showing grace period is disabled"
-other = "• Periodo di tolleranza dopo la fine dell'abbonamento: ⏸️ <b>Disattivato, rimuovi subito</b>"
+other = "• A fine abbonamento: ⏸️ <b>Rimuovi subito</b>"
 
 [creator_blocklist_enabled]
 description = "Details row showing Twitch ban removal sync is enabled"
@@ -217,8 +283,16 @@ description = "Body text on creator status when setup is complete"
 other = "Usa i pulsanti qui sotto per gestire i gruppi o cambiare le impostazioni di accesso."
 
 [creator_registered_no_group_body]
-description = "Body text on creator status when the next setup step is to add the bot to a group"
-other = "Step 2 di 4\nAggiungi il bot al gruppo che vuoi proteggere."
+description = "Body text on creator status when no groups are linked yet"
+other = "Tocca <b>Collega un gruppo</b> qui sotto per scegliere il tuo gruppo Telegram e concedere automaticamente i permessi admin a ImSub.\n\n<i>Per i gruppi con topic, aggiungi il bot al gruppo ed esegui <code>/linkgroup</code> nel topic.</i>"
+
+[creator_link_group_prompt_html]
+description = "Prompt shown in creator DM with the native RequestChat group picker keyboard"
+other = "🔗 <b>Collega un gruppo Telegram</b>\n\nTocca <b>Scegli un gruppo Telegram</b> qui sotto per selezionare un gruppo di cui sei amministratore. Telegram aggiungerà ImSub e concederà automaticamente i permessi richiesti.\n\n<i>Per i gruppi con topic, aggiungi ImSub al gruppo ed esegui <code>/linkgroup</code> direttamente nel topic.</i>"
+
+[creator_group_linked_dm_notice_html]
+description = "Success notice shown in creator DM after linking a group via RequestChat"
+other = "✅ <b>Gruppo collegato</b>\n\n<b>Gruppo:</b> %s\n<b>Membri non verificati:</b> %s"
 
 [creator_section_managed_groups]
 description = "Body section title listing the creator's managed groups"
@@ -238,7 +312,11 @@ other = "Gestisci gruppi"
 # Body
 [creator_manage_groups_body]
 description = "Body text for the managed groups picker menu"
-other = "Seleziona un gruppo per vedere le sue impostazioni, modificare la gestione dei membri non verificati o scollegarlo."
+other = "Seleziona un gruppo per gestirne le impostazioni oppure collega un altro gruppo."
+
+[creator_manage_groups_empty]
+description = "Body text for the managed groups screen when no groups are linked yet"
+other = "Non hai ancora collegato nessun gruppo. Tocca <b>Collega un gruppo</b> qui sotto per collegare il tuo primo gruppo Telegram."
 
 # Actions / Navigation
 # Usa i button shared:
@@ -257,7 +335,7 @@ other = "Gruppo"
 
 [label_current_policy]
 description = "Details label for the currently selected group policy"
-other = "Policy attuale"
+other = "Membri non verificati"
 
 [label_current_language]
 description = "Details label for the current group language"
@@ -329,7 +407,7 @@ other = "Scegli la lingua dei messaggi del bot inviati in questo gruppo."
 # Header
 [creator_group_policy_title]
 description = "Header title for the group policy picker menu"
-other = "Cambia policy del gruppo"
+other = "Membri non verificati"
 
 # Details
 # Usa le label shared:
@@ -338,18 +416,17 @@ other = "Cambia policy del gruppo"
 # Body
 [creator_group_policy_body]
 description = "Body text for the group policy picker menu"
-other = "Scegli cosa deve succedere quando il bot vede un membro non verificato in questo gruppo."
+other = "Scegli cosa succede quando qualcuno entra o scrive senza un abbonamento Twitch verificato."
 
 # Actions / Navigation
 # Usa i button shared:
-# btn_group_policy_observe, btn_group_policy_observe_warn,
-# btn_group_policy_kick, btn_group_policy_grace, btn_back.
+# btn_group_policy_observe, btn_group_policy_kick, btn_group_policy_grace, btn_back.
 
 # Menu conferma policy gruppo
 # Header
 [creator_group_policy_confirm_title]
 description = "Header title for confirming a new group policy"
-other = "Cambiare policy del gruppo?"
+other = "Applicare la policy più restrittiva?"
 
 # Details
 [label_new_policy]
@@ -364,7 +441,7 @@ other = "Nuova policy"
 # Header
 [creator_grace_title]
 description = "Header title for the subscription grace period menu"
-other = "Periodo di tolleranza"
+other = "Dopo la fine dell'abbonamento"
 
 # Details
 # Usa la label shared:
@@ -373,7 +450,7 @@ other = "Periodo di tolleranza"
 # Body
 [creator_grace_body]
 description = "Body text explaining how the subscription grace period works"
-other = "Scegli per quanto tempo i viewer possono mantenere l'accesso ai tuoi gruppi riservati agli abbonati dopo la scadenza dell'abbonamento Twitch.\n\n<i>Durante la tolleranza, gli utenti non possono ottenere nuovi link di invito, ma restano nel gruppo fino alla scadenza del tempo selezionato.</i>"
+other = "Scegli per quanto tempo i viewer mantengono l'accesso ai tuoi gruppi riservati agli abbonati dopo la fine dell'abbonamento Twitch.\n\n<i>Durante questo periodo gli utenti restano nel gruppo fino alla scadenza, ma non possono generare nuovi link di invito.</i>"
 
 # Actions / Navigation
 # Usa i button shared:
@@ -393,7 +470,7 @@ other = "Scollegare questo gruppo?"
 # Body
 [creator_unregister_body]
 description = "Body text explaining the unlink-group confirmation menu"
-other = "Scegli cosa fare con i membri attuali del gruppo."
+other = "Scegli cosa fare con gli attuali membri verificati prima di scollegare questo gruppo."
 
 # Actions / Navigation
 # Usa btn_back. Le action label arrivano dalle chiavi shared del reset.
@@ -409,7 +486,7 @@ other = "✅ <b>Gruppo scollegato</b>\n\n<b>Gruppo:</b> %s"
 
 [creator_group_policy_updated_html]
 description = "Success notice after saving a new group policy"
-other = "✅ <b>Policy del gruppo salvata</b>\n\n<b>Gruppo:</b> %s\n<b>Policy attuale:</b> %s"
+other = "✅ <b>Policy del gruppo salvata</b>\n\n<b>Gruppo:</b> %s\n<b>Membri non verificati:</b> %s"
 
 [creator_group_language_updated_html]
 description = "Success notice after saving a new group language"
@@ -417,7 +494,7 @@ other = "✅ <b>Lingua del gruppo salvata</b>\n\n<b>Gruppo:</b> %s\n<b>Lingua at
 
 [creator_grace_updated]
 description = "Success notice after updating the creator grace period"
-other = "✅ <b>Periodo di tolleranza aggiornato</b>\n\n<b>Impostazione attuale:</b> %s"
+other = "✅ <b>Impostazione aggiornata</b>\n\n<b>A fine abbonamento:</b> %s"
 
 [creator_blocklist_on_notice]
 description = "Success notice after enabling Twitch ban removal sync"
@@ -611,8 +688,8 @@ description = "Reply shown when a group-linking command is used outside of a Tel
 other = "⚠️ Usa questo comando in un gruppo per renderlo riservato agli abbonati."
 
 [group_registered]
-description = "Success message posted in a Telegram group after the creator completes Step 4 and the group is linked"
-other = "✅ <b>Step 4 di 4 completato</b>\nGruppo collegato."
+description = "Success message posted after a group is linked"
+other = "✅ <b>Gruppo collegato</b>"
 
 [group_registered_links]
 description = "Follow-up line after a group is linked, explaining which bot commands subscribers can use to get access"
@@ -635,32 +712,56 @@ description = "Direct message sent to the creator when a managed group loses req
 other = "⚠️ <b>Funzionalità del gruppo compromesse</b>\n\nA ImSub mancano i permessi richiesti in <b>%s</b>. Il controllo degli accessi basato sugli abbonamenti potrebbe non funzionare correttamente finché i permessi non vengono ripristinati.\n\n<b>Permessi mancanti</b>\n%s"
 
 [group_policy_prompt_html]
-description = "Step 4 setup prompt asking the creator to choose how unverified members should be handled in the linked group"
-other = "➡️ <b>Step 4 di 4</b>\nScegli la policy del gruppo.\n\nScegli cosa deve succedere quando il bot vede un membro non verificato in questo gruppo."
+description = "Setup prompt asking the creator how unverified members should be handled in the linked group"
+other = "🛡️ <b>Scegli come gestire i membri non verificati</b>\n\nScegli cosa succede quando qualcuno entra o scrive senza un abbonamento Twitch verificato."
 
 [group_policy_existing_members_html]
 description = "Warning shown during policy selection when the group already contains non-admin members who were present before linking"
 other = "⚠️ <b>Rilevati %d membri non admin già presenti</b>\nI membri che erano già in questo gruppo prima del collegamento non vengono verificati subito.\n\n<i>I membri collegati e idonei vengono verificati quando aprono <code>/start</code> o quando il bot li vede di nuovo. I membri che restano scollegati o non idonei restano soggetti a questa policy e potrebbero comunque dover rientrare tramite il bot.</i>"
 
 [group_policy_observe_line]
-description = "One-line summary of the current group policy when unverified members are allowed with no warning"
-other = "<b>Policy attuale:</b> Consenti"
+description = "One-line summary of the current group policy when unverified members are allowed"
+other = "<b>Membri non verificati:</b> Consenti"
 
 [group_policy_observe_warn_line]
-description = "One-line summary of the current group policy when unverified members are allowed but warned"
-other = "<b>Policy attuale:</b> Consenti, ma avvisa quando entra un membro non verificato"
+description = "One-line summary of legacy observe_warn policy mapped to Allow"
+other = "<b>Membri non verificati:</b> Consenti"
 
 [group_policy_kick_line]
 description = "One-line summary of the current group policy when unverified members are removed immediately"
-other = "<b>Policy attuale:</b> Rimuovi subito"
+other = "<b>Membri non verificati:</b> Rimuovi subito"
 
 [group_policy_grace_line]
 description = "One-line summary of the current group policy when unverified members are allowed temporarily before removal"
-other = "<b>Policy attuale:</b> Consenti per 7 giorni, poi rimuovi"
+other = "<b>Membri non verificati:</b> Rimuovi dopo 7 giorni"
 
 [group_untracked_join_warning_html]
-description = "Warning posted in a Telegram group when someone joins without subscription verification under a non-blocking policy"
-other = "⚠️ <b>Membro non verificato</b>\nIngresso di %s senza verifica dell'abbonamento."
+description = "Ephemeral warning shown to group admins when someone joins without subscription verification under Allow"
+other = "⚠️ <b>Membro non verificato entrato</b>\n%s è entrato senza verifica dell'abbonamento. Può restare con la policy attuale."
+
+[group_join_notice_user_allow_html]
+description = "Ephemeral in-group notice sent to an unverified joining member under Allow policy"
+other = "ℹ️ <b>Gruppo riservato agli abbonati</b>\n\nIl tuo abbonamento Twitch non è ancora verificato. Tocca il pulsante qui sotto per verificare l'abbonamento con ImSub."
+
+[group_join_notice_user_grace_html]
+description = "Ephemeral in-group notice sent to an unverified joining member under Remove after 7 days policy"
+other = "⚠️ <b>Verifica richiesta entro 7 giorni</b>\n\nQuesto è un gruppo riservato agli abbonati. Verifica il tuo abbonamento Twitch con ImSub entro <b>7 giorni</b> oppure verrai rimosso automaticamente."
+
+[group_join_notice_user_kick_dm_html]
+description = "Best-effort direct message sent to an unverified member removed immediately upon joining"
+other = "⚠️ <b>Rimosso da %s</b>\n\nSei stato rimosso perché il tuo abbonamento Twitch non è verificato per questo gruppo.\n\nUsa /start per collegare il tuo account Twitch e ottenere un link di invito verificato."
+
+[group_join_notice_admin_grace_html]
+description = "Ephemeral in-group notice sent to group admins when an unverified member joins under Remove after 7 days policy"
+other = "⚠️ <b>Membro non verificato entrato</b>\n%s è entrato senza verifica dell'abbonamento e verrà rimosso tra <b>7 giorni</b> se non si verifica."
+
+[group_join_notice_admin_kick_html]
+description = "Ephemeral in-group notice sent to group admins when an unverified member is removed immediately on join"
+other = "⚠️ <b>Membro non verificato rimosso</b>\n%s è entrato senza verifica dell'abbonamento ed è stato rimosso subito."
+
+[group_unlink_dm_prompt_html]
+description = "Ephemeral in-group reply to /unlinkgroup directing the creator owner to unlink privately in DM"
+other = "⚠️ <b>Scollega %s</b>\n\nContinua in chat privata con ImSub per scegliere se mantenere o rimuovere i membri verificati."
 
 [group_checking_settings]
 description = "Temporary status message shown while the bot checks Telegram group settings and permissions during setup"
@@ -712,7 +813,7 @@ other = "⚠️ Questo gruppo è già collegato a un altro account creator (<b>%
 
 [link_prompt_html]
 description = "Viewer onboarding message in Telegram private chat explaining how to connect Twitch and why the bot stores access data"
-other = "😊 <b>Benvenuto, %s</b>\n\nCollega il tuo <b>account Twitch</b> per vedere quali <b>gruppi Telegram</b> puoi raggiungere.\n\n<b>Per iniziare</b>\n1. Tocca <b>Collega Twitch</b>\n2. Accedi su Twitch e approva l'accesso\n3. Torna qui per vedere i gruppi disponibili\n\n<b>Nota privacy</b>\nImSub memorizza il tuo ID Telegram, l'account Twitch collegato e lo stato di accesso ai gruppi per verificare gli abbonamenti e gestire l'accesso su Telegram. Usa /reset per esportare o eliminare i dati del bot.\n\n<i>I link di autorizzazione scadono e possono essere usati una sola volta. Se il link è scaduto o è già stato usato, torna qui e usa /start per ottenerne uno nuovo.\n\nSe il pulsante qui sotto non apre Twitch, copia il link e aprilo nel browser. Se Twitch continua a non aprirsi, prova ad aprire il link in una finestra in incognito oppure da un altro dispositivo.</i>"
+other = "😊 <b>Benvenuto, %s</b>\n\nCollega il tuo <b>account Twitch</b> per vedere quali <b>gruppi Telegram</b> puoi raggiungere.\n\n<b>Per iniziare</b>\n1. Tocca <b>Collega Twitch</b>\n2. Accedi su Twitch e approva l'accesso\n3. Torna qui per vedere i gruppi disponibili\n\n<b>Nota privacy</b>\nImSub memorizza il tuo ID Telegram, l'account Twitch collegato e lo stato di accesso ai gruppi per verificare gli abbonamenti e gestire l'accesso su Telegram. Usa /info per esportare i dati o /reset per eliminarli.\n\n<i>I link di autorizzazione scadono e possono essere usati una sola volta. Se il link è scaduto o è già stato usato, torna qui e usa /start per ottenerne uno nuovo.\n\nSe il pulsante qui sotto non apre Twitch, copia il link e aprilo nel browser. Se Twitch continua a non aprirsi, prova ad aprire il link in una finestra in incognito oppure da un altro dispositivo.</i>"
 
 # Collegamento viewer e schermate stato account collegato
 [linked_status_heading_html]
@@ -887,5 +988,5 @@ description = "URL button label linking to the configured privacy policy from /i
 other = "Informativa privacy"
 
 [cmd_info_html]
-description = "Informational /info screen describing what ImSub does, the main bot commands, and the project link"
-other = "ℹ️ <b>Informazioni su ImSub</b>\n\nImSub gestisce l'accesso a gruppi Telegram privati in base agli abbonamenti Twitch attivi.\n\n<b>Come funziona</b>\n• I creator collegano un canale Twitch e un gruppo Telegram\n• I viewer collegano il proprio account Twitch e ricevono link di invito\n• L'accesso viene concesso e revocato automaticamente\n\n<b>Comandi</b>\n/start — collega Twitch e vedi i gruppi disponibili\n/creator — configura un account creator\n/reset — elimina i dati collegati\n/info — questa schermata\n\n<b>Progetto</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicenza: MIT"
+description = "Informational /info screen describing what ImSub does, privacy export, the main bot commands, and the project link"
+other = "ℹ️ <b>Informazioni su ImSub e Privacy</b>\n\nImSub gestisce l'accesso a gruppi Telegram privati in base agli abbonamenti Twitch attivi.\n\n<b>Come funziona</b>\n• I creator collegano un canale Twitch e un gruppo Telegram\n• I viewer collegano il proprio account Twitch e ricevono link di invito\n• L'accesso viene concesso e revocato automaticamente\n\n<b>Comandi</b>\n/start — collega Twitch e vedi i gruppi disponibili\n/creator — configura e gestisci i gruppi creator\n/reset — elimina i dati collegati\n/info — privacy, esportazione dati e info sul bot\n\n<b>Progetto</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicenza: MIT"

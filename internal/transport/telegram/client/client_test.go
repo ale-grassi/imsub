@@ -139,22 +139,52 @@ func TestSendEphemeralMessageFallsBackOnBadRequest(t *testing.T) {
 	}
 }
 
-func TestSendDraftIncludesMessageThreadID(t *testing.T) {
+func TestSendEphemeralStrictNeverFallsBackToPublic(t *testing.T) {
 	t.Parallel()
 
 	caller := &recordingCaller{
+		firstErrFor: map[string]error{
+			"sendMessage": errors.New("Bad Request: ephemeral messages are not supported in this chat"),
+		},
 		results: map[string]json.RawMessage{
-			"sendMessageDraft": json.RawMessage(`true`),
+			"sendMessage": json.RawMessage(`{"message_id":88,"date":0,"chat":{"id":-1001,"type":"group"}}`),
 		},
 	}
 	c := newTestClient(t, caller)
 
-	c.SendDraft(t.Context(), 100, 7, "draft", &MessageOptions{
-		MessageThreadID: 456,
+	got := c.Send(t.Context(), -1001, "private-only notice", &MessageOptions{
+		EphemeralUserID: 77,
+		EphemeralStrict: true,
 	})
+	if got != 0 {
+		t.Fatalf("Send() strict ephemeral id = %d, want 0", got)
+	}
+	if len(caller.requests) != 1 {
+		t.Fatalf("sendMessage call count = %d, want 1 (no public fallback)", len(caller.requests))
+	}
+}
 
-	caller.assertJSONField(t, "sendMessageDraft", "message_thread_id", float64(456))
-	caller.assertJSONField(t, "sendMessageDraft", "parse_mode", telego.ModeHTML)
+func TestSendSupportsCustomReplyMarkup(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"sendMessage": json.RawMessage(`{"message_id":55,"date":0,"chat":{"id":100,"type":"private"}}`),
+		},
+	}
+	c := newTestClient(t, caller)
+
+	got := c.Send(t.Context(), 100, "pick a group", &MessageOptions{
+		ReplyMarkup: &telego.ReplyKeyboardRemove{RemoveKeyboard: true},
+	})
+	if got != 55 {
+		t.Fatalf("Send() message id = %d, want 55", got)
+	}
+	rm, ok := caller.request["sendMessage"]["reply_markup"].(map[string]any)
+	removeKB, _ := rm["remove_keyboard"].(bool)
+	if !ok || !removeKB {
+		t.Fatalf("reply_markup = %#v, want remove_keyboard=true", caller.request["sendMessage"]["reply_markup"])
+	}
 }
 
 func TestSendTransformsConfiguredEmojiForHTMLByDefault(t *testing.T) {
@@ -283,21 +313,6 @@ func TestEditCanDisableHTML(t *testing.T) {
 	c.Edit(t.Context(), 100, 10, "hello", &MessageOptions{DisableHTML: true})
 
 	caller.assertJSONFieldMissing(t, "editMessageText", "parse_mode")
-}
-
-func TestSendDraftCanDisableHTML(t *testing.T) {
-	t.Parallel()
-
-	caller := &recordingCaller{
-		results: map[string]json.RawMessage{
-			"sendMessageDraft": json.RawMessage(`true`),
-		},
-	}
-	c := newTestClient(t, caller)
-
-	c.SendDraft(t.Context(), 100, 7, "draft", &MessageOptions{DisableHTML: true})
-
-	caller.assertJSONFieldMissing(t, "sendMessageDraft", "parse_mode")
 }
 
 func TestAnswerCallbackEmitsNormalizedAPIError(t *testing.T) {

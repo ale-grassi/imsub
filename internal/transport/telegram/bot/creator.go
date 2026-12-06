@@ -48,8 +48,11 @@ const (
 	msgCreatorRegisteredBody          = "creator_registered_body"
 	msgCreatorRegisteredNoGroupTitle  = "creator_registered_no_group_title"
 	msgCreatorRegisteredNoGroupBody   = "creator_registered_no_group_body"
+	msgCreatorLinkGroupPromptHTML     = "creator_link_group_prompt_html"
+	msgCreatorGroupLinkedDMNotice     = "creator_group_linked_dm_notice_html"
 	msgCreatorManageGroupsTitle       = "creator_manage_groups_title"
 	msgCreatorManageGroupsBody        = "creator_manage_groups_body"
+	msgCreatorManageGroupsEmpty       = "creator_manage_groups_empty"
 	msgCreatorGroupSettingsTitle      = "creator_group_settings_title"
 	msgCreatorGroupPolicyTitle        = "creator_group_policy_title"
 	msgCreatorGroupPolicyBody         = "creator_group_policy_body"
@@ -69,6 +72,18 @@ const (
 	labelCurrentSetting               = "label_current_setting"
 	labelNewPolicy                    = "label_new_policy"
 	labelAccount                      = "label_account"
+	labelTwitchConnection             = "label_twitch_connection"
+	labelAfterSubEnds                 = "label_after_sub_ends"
+	labelRemoveBannedUsers            = "label_remove_banned_users"
+	labelActiveSubscribers            = "label_active_subscribers"
+	labelSyncedBannedUsers            = "label_synced_banned_users"
+	labelReceiptID                    = "label_receipt_id"
+	labelAffectedUnverified           = "label_affected_unverified"
+	labelAffectedTracked              = "label_affected_tracked"
+	valueConnected                    = "value_connected"
+	valueReconnectRequired            = "value_reconnect_required"
+	valueEnabled                      = "value_enabled"
+	valueDisabled                     = "value_disabled"
 
 	btnRegisterCreatorOpen = "btn_register_creator_open"
 	btnReconnectCreator    = "btn_reconnect_creator"
@@ -97,74 +112,59 @@ func (c *Bot) onCreatorCommand(ctx *tghandler.Context, msg telego.Message) error
 
 func (c *Bot) handleCreatorCallback(ctx context.Context, userID int64, editMsgID int, lang string, action callbackAction) callbackFeedback {
 	switch action.verb {
-	case callbackVerbRefresh, callbackVerbRegister:
+	case callbackVerbRefresh:
 		return callbackNoAckAfterRender(c.handleCreatorStart(ctx, userID, editMsgID, lang))
 	case callbackVerbReconnect:
 		return callbackNoAckAfterRender(c.handleCreatorReconnectStart(ctx, userID, editMsgID, lang))
 	case callbackVerbOpen:
-		if action.target == creatorCallbackTargetGroups {
+		switch action.target {
+		case creatorCallbackTargetGroups:
 			return callbackNoAckAfterRender(c.replyCreatorManagedGroups(ctx, userID, editMsgID, lang, ""))
-		}
-		if action.target == creatorCallbackTargetGrace {
+		case creatorCallbackTargetLinkGroup:
+			return callbackNoAckAfterRender(c.handleCreatorLinkGroupPrompt(ctx, userID, 0, lang))
+		case creatorCallbackTargetGrace:
 			return callbackNoAckAfterRender(c.replyCreatorGracePicker(ctx, userID, editMsgID, lang))
-		}
-		if action.target == creatorCallbackTargetGroupConfirm {
+		case creatorCallbackTargetGroupConfirm:
 			return callbackNoAckAfterRender(c.replyCreatorGroupUnregisterConfirm(ctx, userID, editMsgID, lang, action.chatID))
-		}
-		if action.target == creatorCallbackTargetPolicy {
+		case creatorCallbackTargetPolicy:
 			return callbackNoAckAfterRender(c.replyCreatorGroupPolicyPicker(ctx, userID, editMsgID, lang, action.chatID))
-		}
-		if action.target == creatorCallbackTargetLanguage {
+		case creatorCallbackTargetLanguage:
 			return callbackNoAckAfterRender(c.replyCreatorGroupLanguagePicker(ctx, userID, editMsgID, lang, action.chatID))
 		}
-		if action.target == creatorCallbackTargetMemberTags {
-			return callbackNoAckAfterRender(c.replyCreatorGroupMemberTagsConfirm(ctx, userID, editMsgID, lang, action.chatID))
-		}
 	case callbackVerbPick:
-		if action.target == creatorCallbackTargetGroup {
+		switch action.target {
+		case creatorCallbackTargetGroup:
 			return callbackNoAckAfterRender(c.replyCreatorGroupSettings(ctx, userID, editMsgID, lang, action.chatID, ""))
-		}
-		if action.target == creatorCallbackTargetPolicy {
+		case creatorCallbackTargetPolicy:
 			return callbackNoAckAfterRender(c.replyCreatorGroupPolicyConfirm(ctx, userID, editMsgID, lang, action.chatID, action.policy))
 		}
 	case callbackVerbBack:
 		if action.target == creatorCallbackTargetGroups {
 			return callbackNoAckAfterRender(c.replyCreatorManagedGroups(ctx, userID, editMsgID, lang, ""))
 		}
-		if action.target == creatorCallbackTargetPolicy {
-			return callbackNoAckAfterRender(c.replyCreatorGroupSettings(ctx, userID, editMsgID, lang, action.chatID, ""))
-		}
-		if action.target == creatorCallbackTargetLanguage {
-			return callbackNoAckAfterRender(c.replyCreatorGroupSettings(ctx, userID, editMsgID, lang, action.chatID, ""))
-		}
 	case callbackVerbMenu:
 		return callbackNoAckAfterRender(c.handleCreatorStart(ctx, userID, editMsgID, lang))
 	case callbackVerbExecute:
-		if action.target == creatorCallbackTargetGroup {
+		switch action.target {
+		case creatorCallbackTargetLinkGroup:
+			return c.executeCreatorLinkGroup(ctx, userID, editMsgID, lang, action.chatID, action.policy)
+		case creatorCallbackTargetGroup:
 			memberAction := action.resetAction
 			if memberAction == "" {
 				memberAction = core.CreatorResetKeepMembers
 			}
 			return callbackNoAckAfterRender(c.executeCreatorGroupUnregister(ctx, userID, editMsgID, lang, action.chatID, memberAction))
-		}
-		if action.target == creatorCallbackTargetPolicy {
+		case creatorCallbackTargetPolicy:
 			return callbackNoAckAfterRender(c.executeCreatorGroupPolicyUpdate(ctx, userID, editMsgID, lang, action.chatID, action.policy))
-		}
-		if action.target == creatorCallbackTargetLanguage {
+		case creatorCallbackTargetLanguage:
 			return callbackNoAckAfterRender(c.executeCreatorGroupLanguageUpdate(ctx, userID, editMsgID, lang, action.chatID, action.language))
-		}
-		if action.target == creatorCallbackTargetMemberTags {
+		case creatorCallbackTargetMemberTags:
 			return callbackNoAckAfterRender(c.executeCreatorGroupMemberTagsUpdate(ctx, userID, editMsgID, lang, action.chatID, action.toggle))
-		}
-		if action.target == creatorCallbackTargetBlocklist {
+		case creatorCallbackTargetBlocklist:
 			return callbackNoAckAfterRender(c.toggleCreatorBlocklist(ctx, userID, editMsgID, lang))
-		}
-		if action.target == creatorCallbackTargetGrace {
+		case creatorCallbackTargetGrace:
 			return callbackNoAckAfterRender(c.updateCreatorGrace(ctx, userID, editMsgID, lang, action.grace))
 		}
-	case callbackVerbCancel:
-		c.log().Warn("unsupported creator callback verb", "telegram_user_id", userID, "verb", action.verb)
-		return noCallbackFeedback()
 	case callbackVerbExport:
 		c.log().Warn("unsupported creator callback verb", "telegram_user_id", userID, "verb", action.verb)
 		return noCallbackFeedback()
@@ -359,17 +359,6 @@ func creatorSyncDisabledText(lang string) string {
 	return i18n.Translate(lang, "creator_last_sync_disabled")
 }
 
-func creatorAuthStatusText(status core.Status, lang string) string {
-	switch status.Auth {
-	case core.CreatorAuthReconnectRequired:
-		return i18n.Translate(lang, msgCreatorAuthReconnect)
-	case core.CreatorAuthHealthy:
-		return i18n.Translate(lang, msgCreatorAuthHealthy)
-	default:
-		return i18n.Translate(lang, msgCreatorAuthHealthy)
-	}
-}
-
 func creatorSubscriberStatusText(status core.Status, lang string) string {
 	if !status.HasSubscriberCount {
 		return i18n.Translate(lang, msgCreatorSubscribersPending)
@@ -390,47 +379,12 @@ func creatorStatusDetailsText(status core.Status, lang string) string {
 	return ""
 }
 
-func creatorBannedUserCountText(status core.Status, lang string) string {
-	if !status.HasBannedUserCount {
-		return ""
-	}
-	return fmt.Sprintf(i18n.Translate(lang, "creator_banned_users_cached"), status.BannedUserCount)
-}
-
-func creatorCacheSummaryText(status core.Status, lang string) string {
-	subscriberLine := ""
-	if status.HasSubscriberCount {
-		subscriberLine = fmt.Sprintf(i18n.Translate(lang, "creator_subscribers_cached"), creatorSubscriberStatusText(status, lang))
-	}
-	return joinNonEmptyLines(subscriberLine, creatorBannedUserCountText(status, lang))
-}
-
 func creatorFinalStepText(lang, botUsername string) string {
 	handle, link := botEntryLinks(botUsername)
 	if handle == "" && link == "" {
 		return ""
 	}
 	return fmt.Sprintf(i18n.Translate(lang, msgCreatorRegisteredLinks), html.EscapeString(handle), html.EscapeString(link))
-}
-
-func creatorBlocklistStatusText(lang string, creator core.Creator, active bool) string {
-	if !active {
-		return ""
-	}
-	if creator.BlocklistSyncEnabled {
-		return i18n.Translate(lang, msgCreatorBlocklistEnabled)
-	}
-	return i18n.Translate(lang, msgCreatorBlocklistDisabled)
-}
-
-func creatorGraceStatusText(lang string, creator core.Creator, active bool) string {
-	if !active {
-		return ""
-	}
-	if creator.SubscriptionEndGrace.Enabled() {
-		return fmt.Sprintf(i18n.Translate(lang, msgCreatorGraceEnabled), formatCreatorGraceValue(lang, creator.SubscriptionEndGrace))
-	}
-	return i18n.Translate(lang, msgCreatorGraceDisabled)
 }
 
 func formatCreatorGraceValue(lang string, grace core.SubscriptionEndGrace) string {

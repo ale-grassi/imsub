@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"strconv"
+	"strings"
+
 	"imsub/internal/core"
 	"imsub/internal/platform/i18n"
 	"imsub/internal/transport/telegram/client"
 	"imsub/internal/transport/telegram/ui"
 	"imsub/internal/usecase"
-	"strings"
 
 	"github.com/mymmrac/telego"
 	tghandler "github.com/mymmrac/telego/telegohandler"
@@ -29,11 +31,39 @@ const (
 	btnJoin       = "btn_join"
 )
 
-// onStartCommand handles /start by initiating the viewer flow.
+// onStartCommand handles /start (including deep links like /start creator,
+// /start link, /start unlink_<chatID>, and /start group_<chatID>).
 func (c *Bot) onStartCommand(ctx *tghandler.Context, msg telego.Message) error {
 	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
+	payload := parseStartDeepLinkPayload(msg.Text)
+	switch {
+	case payload == "creator":
+		c.handleCreatorStart(ctx, msg.From.ID, 0, lang)
+		return nil
+	case payload == "link":
+		c.handleCreatorLinkGroupPrompt(ctx, msg.From.ID, 0, lang)
+		return nil
+	case strings.HasPrefix(payload, "unlink_"):
+		if chatID, err := strconv.ParseInt(strings.TrimPrefix(payload, "unlink_"), 10, 64); err == nil && chatID != 0 {
+			c.replyCreatorGroupUnregisterConfirm(ctx, msg.From.ID, 0, lang, chatID)
+			return nil
+		}
+	case strings.HasPrefix(payload, "group_"):
+		if chatID, err := strconv.ParseInt(strings.TrimPrefix(payload, "group_"), 10, 64); err == nil && chatID != 0 {
+			c.replyCreatorGroupSettings(ctx, msg.From.ID, 0, lang, chatID, "")
+			return nil
+		}
+	}
 	c.handleViewerStartForUser(ctx, msg.From.ID, 0, lang, msg.From.FirstName)
 	return nil
+}
+
+func parseStartDeepLinkPayload(text string) string {
+	fields := strings.Fields(strings.TrimSpace(text))
+	if len(fields) < 2 {
+		return ""
+	}
+	return strings.TrimSpace(fields[1])
 }
 
 func (c *Bot) handleViewerStart(ctx context.Context, telegramUserID int64, editMsgID int, lang string) string {
@@ -175,7 +205,7 @@ func viewerJoinActionGroups(targets core.JoinTargets, lang string) []ui.ActionGr
 			Kind:        ui.ActionKindURL,
 			Label:       fmt.Sprintf(i18n.Translate(lang, btnJoin), btnText),
 			Target:      link.InviteLink,
-			IconEmojiID: "5257991477358763590",
+			IconEmojiID: iconExternalLink,
 			Available:   true,
 		}}})
 	}
@@ -188,14 +218,14 @@ func viewerMainMenuActionGroups(lang string) []ui.ActionGroup {
 			Kind:        ui.ActionKindCallback,
 			Label:       i18n.Translate(lang, "btn_refresh"),
 			Target:      viewerRefreshCallback(),
-			IconEmojiID: "5258420634785947640",
+			IconEmojiID: iconRefresh,
 			Available:   true,
 		}}},
 		{Items: []ui.ActionItem{{
 			Kind:        ui.ActionKindCallback,
 			Label:       i18n.Translate(lang, "btn_reset"),
-			Target:      resetOpenCallback(resetOriginViewer),
-			IconEmojiID: "5258096772776991776",
+			Target:      resetOpenCallback(),
+			IconEmojiID: iconManage,
 			Available:   true,
 		}}},
 	}

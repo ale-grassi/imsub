@@ -23,12 +23,6 @@ For interactive state diagrams and end-to-end sequences, see [docs/flows.md](flo
 
 | Command | Scope | Language | Ephemeral | Description |
 |---|---|---|---|---|
-| `/start` | `default (all chats)` | `default (en)` | no | Open user dashboard |
-| `/creator` | `default (all chats)` | `default (en)` | no | Register creator account |
-| `/linkgroup` | `default (all chats)` | `default (en)` | no | Link this group to creator |
-| `/unlinkgroup` | `default (all chats)` | `default (en)` | no | Unlink this group from creator |
-| `/reset` | `default (all chats)` | `default (en)` | no | Clear your linked data |
-| `/info` | `default (all chats)` | `default (en)` | no | About this bot |
 
 ## Callback Grammar
 
@@ -48,13 +42,11 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | Constant | Value | Notes |
 |---|---|---|
 | `callbackVerbRefresh` | `refresh` |  |
-| `callbackVerbRegister` | `register` |  |
 | `callbackVerbReconnect` | `reconnect` |  |
 | `callbackVerbOpen` | `open` |  |
 | `callbackVerbPick` | `pick` |  |
 | `callbackVerbBack` | `back` |  |
 | `callbackVerbMenu` | `menu` |  |
-| `callbackVerbCancel` | `cancel` |  |
 | `callbackVerbExecute` | `exec` |  |
 | `callbackVerbExport` | `export` |  |
 
@@ -63,6 +55,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | Constant | Value | Notes |
 |---|---|---|
 | `creatorCallbackTargetGroups` | `groups` |  |
+| `creatorCallbackTargetLinkGroup` | `link_group` |  |
 | `creatorCallbackTargetGroup` | `group` |  |
 | `creatorCallbackTargetGroupConfirm` | `group_confirm` |  |
 | `creatorCallbackTargetBlocklist` | `blocklist` |  |
@@ -75,9 +68,6 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 
 | Constant | Value | Notes |
 |---|---|---|
-| `resetOriginViewer` | `viewer` |  |
-| `resetOriginCreator` | `creator` |  |
-| `resetOriginCommand` | `command` |  |
 
 ### Reset Scopes
 

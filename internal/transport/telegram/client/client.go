@@ -30,14 +30,20 @@ type MessageOptions struct {
 	DisableHTML        bool
 	DisableCustomEmoji bool
 	Markup             *telego.InlineKeyboardMarkup
-	DisablePreview     bool
-	EnablePreview      bool
-	MessageThreadID    int
-	ReplyToMessageID   int
+	// ReplyMarkup sends any Telegram ReplyMarkup (e.g. ReplyKeyboardMarkup or
+	// ReplyKeyboardRemove). When set on Send, it takes precedence over Markup.
+	ReplyMarkup      telego.ReplyMarkup
+	DisablePreview   bool
+	EnablePreview    bool
+	MessageThreadID  int
+	ReplyToMessageID int
 	// EphemeralUserID sends a Bot API 10.2 ephemeral message visible only to
 	// this Telegram user. Send returns 0 for ephemeral messages so their
 	// separate EphemeralMessageID namespace cannot be passed to Edit/Delete.
 	EphemeralUserID int64
+	// EphemeralStrict disables the public-message fallback when Telegram
+	// rejects an ephemeral send (e.g. offline recipient or unsupported chat).
+	EphemeralStrict bool
 }
 
 // Client wraps Telegram send/edit/delete/callback operations with limiter and
@@ -123,7 +129,9 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	params.WithParseMode(telego.ModeHTML)
 	params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
 	if opts != nil {
-		if opts.Markup != nil {
+		if opts.ReplyMarkup != nil {
+			params.WithReplyMarkup(opts.ReplyMarkup)
+		} else if opts.Markup != nil {
 			params.WithReplyMarkup(opts.Markup)
 		}
 		if opts.DisableHTML {
@@ -155,6 +163,10 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	}
 	msg, err := c.bot.SendMessage(ctx, params)
 	if err != nil && params.EphemeralMessageParameters != nil && isEphemeralSendRejected(err) {
+		if opts.EphemeralStrict {
+			c.logger.Debug("Strict ephemeral send rejected; skipping public fallback", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
+			return 0
+		}
 		c.logger.Debug("Ephemeral send rejected; retrying as standard message", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
 		params.EphemeralMessageParameters = nil
 		if c.limiter != nil {
@@ -282,41 +294,6 @@ func (c *Client) SendDocument(ctx context.Context, chatID int64, filename string
 		return 0
 	}
 	return msg.MessageID
-}
-
-// SendDraft streams a partial message draft to a private chat.
-// The draft is shown as a typing indicator with text that updates in place.
-func (c *Client) SendDraft(ctx context.Context, chatID int64, draftID int, text string, opts *MessageOptions) {
-	if c == nil || c.bot == nil {
-		return
-	}
-	text = transformOutgoingText(text, opts)
-	if c.limiter != nil {
-		if err := c.limiter.Wait(ctx, chatID); err != nil {
-			c.logger.Warn("Send draft rate limit wait failed", "chat_id", chatID, "error", err)
-			return
-		}
-	}
-	params := &telego.SendMessageDraftParams{
-		ChatID:    chatID,
-		DraftID:   draftID,
-		Text:      text,
-		ParseMode: telego.ModeHTML,
-	}
-	if opts != nil {
-		if opts.DisableHTML {
-			params.ParseMode = ""
-		}
-		if opts.MessageThreadID > 0 {
-			params.MessageThreadID = opts.MessageThreadID
-		}
-	}
-	if err := c.bot.SendMessageDraft(ctx, params); err != nil {
-		if !telegram.IsForbidden(err) {
-			c.logger.Warn("Send draft failed", "chat_id", chatID, "draft_id", draftID, "error", err)
-		}
-		c.emitTelegramAPIError(ctx, "send_message_draft", err)
-	}
 }
 
 // AnswerCallback sends callback query acknowledgement.

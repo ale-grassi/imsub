@@ -291,18 +291,15 @@ func extractRegisteredCommands(fset *token.FileSet, file *ast.File) []registered
 func extractAdvertisedCommands(file *ast.File) []advertisedCommand {
 	var out []advertisedCommand
 	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
+		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
 			return true
 		}
-		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "SetMyCommands" || len(call.Args) < 2 {
+		sel, ok := lit.Type.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "SetMyCommandsParams" {
 			return true
 		}
-		paramsLit := unwrapCompositeLit(call.Args[1])
-		if paramsLit == nil {
-			return true
-		}
+		paramsLit := lit
 		scope := "default (all chats)"
 		lang := "default (en)"
 		var cmds []advertisedCommand

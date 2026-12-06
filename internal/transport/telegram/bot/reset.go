@@ -16,61 +16,53 @@ import (
 )
 
 const (
-	msgErrReset                        = "err_reset"
-	msgResetNothingHTML                = "reset_nothing_html"
-	msgResetDoneViewerHTML             = "reset_done_viewer_html"
-	msgResetDoneCreatorHTML            = "reset_done_creator_html"
-	msgResetDoneBothHTML               = "reset_done_both_html"
-	msgResetChooseScopeHTML            = "reset_choose_scope_html"
-	msgResetChooseScopeViewerHTML      = "reset_choose_scope_viewer_html"
-	msgResetChooseScopeCreatorHTML     = "reset_choose_scope_creator_html"
-	msgResetChooseCreatorActionCreator = "reset_choose_creator_action_creator_html"
-	msgResetChooseCreatorActionBoth    = "reset_choose_creator_action_both_html"
-	msgResetConfirmViewerHTML          = "reset_confirm_viewer_html"
-	msgResetConfirmCreatorHTML         = "reset_confirm_creator_html"
-	msgResetConfirmBothHTML            = "reset_confirm_both_html"
-	msgResetExitHTML                   = "reset_exit_html"
-	msgResetActionKeepLine             = "reset_action_keep_line"
-	msgResetActionKickLine             = "reset_action_kick_line"
-	msgResetCreatorKickTargetsLine     = "reset_creator_kick_targets_line"
-	msgResetCreatorKickFailuresLine    = "reset_creator_kick_failures_line"
-	btnResetViewerData                 = "btn_reset_viewer_data"
-	btnResetCreatorData                = "btn_reset_creator_data"
-	btnResetAllData                    = "btn_reset_all_data"
-	btnResetConfirm                    = "btn_reset_confirm"
-	btnResetKeepMembers                = "btn_reset_keep_members"
-	btnResetKickTrackedMembers         = "btn_reset_kick_tracked_members"
+	msgErrReset                     = "err_reset"
+	msgResetNothingHTML             = "reset_nothing_html"
+	msgResetDoneViewerHTML          = "reset_done_viewer_html"
+	msgResetDoneCreatorHTML         = "reset_done_creator_html"
+	msgResetDoneBothHTML            = "reset_done_both_html"
+	msgResetChooseScopeHTML         = "reset_choose_scope_html"
+	msgResetConfirmViewerHTML       = "reset_confirm_viewer_html"
+	msgResetConfirmCreatorHTML      = "reset_confirm_creator_html"
+	msgResetConfirmBothHTML         = "reset_confirm_both_html"
+	msgResetActionKeepLine          = "reset_action_keep_line"
+	msgResetActionKickLine          = "reset_action_kick_line"
+	msgResetCreatorKickTargetsLine  = "reset_creator_kick_targets_line"
+	msgResetCreatorKickFailuresLine = "reset_creator_kick_failures_line"
+	btnResetViewerData              = "btn_reset_viewer_data"
+	btnResetCreatorData             = "btn_reset_creator_data"
+	btnResetAllData                 = "btn_reset_all_data"
+	btnResetConfirm                 = "btn_reset_confirm"
+	btnResetKeepMembers             = "btn_reset_keep_members"
+	btnResetKickTrackedMembers      = "btn_reset_kick_tracked_members"
+	btnResetDeleteKeep              = "btn_reset_delete_keep"
+	btnResetDeleteKick              = "btn_reset_delete_kick"
 )
 
 type resetConfirmView struct{ text string }
 
-// onResetCommand handles /reset by showing the reset confirmation prompt.
+// onResetCommand handles /reset by launching the 2-step deletion flow.
 func (c *Bot) onResetCommand(ctx *tghandler.Context, message telego.Message) error {
 	lang := i18n.NormalizeLanguage(message.From.LanguageCode)
-	c.renderResetPrompt(ctx, message.From.ID, 0, lang, resetOriginCommand)
+	c.renderResetPrompt(ctx, message.From.ID, 0, lang)
 	return nil
 }
 
 func (c *Bot) handleResetAction(ctx context.Context, telegramUserID int64, editMsgID int, lang string, action callbackAction) callbackFeedback {
 	switch action.verb {
 	case callbackVerbOpen:
-		return callbackNoAckAfterRender(c.renderResetPrompt(ctx, telegramUserID, editMsgID, lang, action.origin))
+		return callbackNoAckAfterRender(c.renderResetPrompt(ctx, telegramUserID, editMsgID, lang))
 	case callbackVerbPick:
-		if action.resetAction != "" {
-			return callbackNoAckAfterRender(c.renderResetConfirm(ctx, telegramUserID, editMsgID, lang, action.origin, action.scope, action.resetAction))
-		}
-		return callbackNoAckAfterRender(c.renderResetPickedScope(ctx, telegramUserID, editMsgID, lang, action.origin, action.scope))
+		return callbackNoAckAfterRender(c.renderResetConfirm(ctx, telegramUserID, editMsgID, lang, action.scope))
 	case callbackVerbBack:
-		return callbackNoAckAfterRender(c.handleResetBack(ctx, telegramUserID, editMsgID, lang, action.origin))
+		return callbackNoAckAfterRender(c.handleResetBack(ctx, telegramUserID, editMsgID, lang))
 	case callbackVerbMenu:
-		return callbackNoAckAfterRender(c.handleResetBackToMenu(ctx, telegramUserID, editMsgID, lang, action.origin))
-	case callbackVerbCancel:
-		return callbackNoAckAfterRender(c.handleResetCancel(ctx, telegramUserID, editMsgID, lang))
+		return callbackNoAckAfterRender(c.handleResetBackToMenu(ctx, telegramUserID, editMsgID, lang))
 	case callbackVerbExecute:
 		return callbackNoAckAfterRender(c.executeReset(ctx, telegramUserID, editMsgID, lang, action.scope, action.resetAction))
 	case callbackVerbExport:
 		return c.exportMyData(ctx, telegramUserID, lang)
-	case callbackVerbRefresh, callbackVerbRegister, callbackVerbReconnect:
+	case callbackVerbRefresh, callbackVerbReconnect:
 		c.log().Warn("unsupported reset callback verb", "telegram_user_id", telegramUserID, "verb", action.verb)
 		return noCallbackFeedback()
 	default:
@@ -79,7 +71,7 @@ func (c *Bot) handleResetAction(ctx context.Context, telegramUserID int64, editM
 	}
 }
 
-func (c *Bot) renderResetPrompt(ctx context.Context, telegramUserID int64, editMsgID int, lang string, origin resetOrigin) string {
+func (c *Bot) renderResetPrompt(ctx context.Context, telegramUserID int64, editMsgID int, lang string) string {
 	scopes, err := c.reset.LoadScopes(ctx, telegramUserID)
 	if err != nil {
 		view := buildResetErrorView(lang)
@@ -87,84 +79,77 @@ func (c *Bot) renderResetPrompt(ctx context.Context, telegramUserID int64, editM
 		return view.text
 	}
 
-	view := buildResetPromptView(lang, scopes, origin)
-	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
-	return ""
-}
-
-func (c *Bot) renderResetPickedScope(ctx context.Context, telegramUserID int64, editMsgID int, lang string, origin resetOrigin, scope resetScope) string {
-	scopes, err := c.reset.LoadScopes(ctx, telegramUserID)
-	if err != nil {
-		view := buildResetErrorView(lang)
+	switch {
+	case !scopes.HasIdentity && !scopes.HasCreator:
+		view := buildResetEmptyView(lang, resetMenuNavigation(lang))
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
-		return view.text
-	}
-	if c.scopeNeedsCreatorAction(ctx, telegramUserID, scope, scopes) {
-		view := buildResetCreatorActionView(lang, origin, scope)
+		return ""
+	case scopes.HasIdentity && !scopes.HasCreator:
+		return c.renderResetConfirmWithScopes(ctx, telegramUserID, editMsgID, lang, scopes, resetScopeViewer)
+	case !scopes.HasIdentity && scopes.HasCreator:
+		return c.renderResetConfirmWithScopes(ctx, telegramUserID, editMsgID, lang, scopes, resetScopeCreator)
+	default:
+		view := buildResetPromptView(lang, scopes)
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 		return ""
 	}
-	return c.renderResetConfirm(ctx, telegramUserID, editMsgID, lang, origin, scope, core.CreatorResetKeepMembers)
 }
 
-func (c *Bot) renderResetConfirm(ctx context.Context, telegramUserID int64, editMsgID int, lang string, origin resetOrigin, scope resetScope, action core.CreatorResetGroupAction) string {
+func (c *Bot) renderResetConfirm(ctx context.Context, telegramUserID int64, editMsgID int, lang string, scope resetScope) string {
 	scopes, err := c.reset.LoadScopes(ctx, telegramUserID)
 	if err != nil {
 		view := buildResetErrorView(lang)
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 		return view.text
 	}
+	return c.renderResetConfirmWithScopes(ctx, telegramUserID, editMsgID, lang, scopes, scope)
+}
 
-	view := c.buildResetConfirmView(ctx, telegramUserID, lang, scopes, scope, action)
+func (c *Bot) renderResetConfirmWithScopes(ctx context.Context, telegramUserID int64, editMsgID int, lang string, scopes core.ScopeState, scope resetScope) string {
+	view := c.buildResetConfirmView(ctx, telegramUserID, lang, scopes, scope)
 	if view.text == "" {
-		emptyView := buildResetEmptyView(lang, nil)
+		emptyView := buildResetEmptyView(lang, resetMenuNavigation(lang))
 		c.reply(ctx, telegramUserID, editMsgID, emptyView.text, &emptyView.opts)
 		return ""
 	}
-	replyView := c.buildResetConfirmReply(ctx, telegramUserID, lang, scopes, view, origin, scope, action)
+	needsCreatorAction := c.scopeNeedsCreatorAction(ctx, telegramUserID, scope, scopes)
+	trackedCount := 0
+	if needsCreatorAction {
+		trackedCount = c.resetCreatorTrackedMemberCount(ctx, telegramUserID)
+	}
+	replyView := buildResetConfirmReplyView(lang, view, scope, needsCreatorAction, trackedCount)
 	c.reply(ctx, telegramUserID, editMsgID, replyView.text, &replyView.opts)
 	return ""
 }
 
-func (c *Bot) handleResetBack(ctx context.Context, telegramUserID int64, editMsgID int, lang string, origin resetOrigin) string {
+func (c *Bot) handleResetBack(ctx context.Context, telegramUserID int64, editMsgID int, lang string) string {
 	scopes, err := c.reset.LoadScopes(ctx, telegramUserID)
 	if err != nil {
 		view := buildMainMenuTextView(lang, msgErrReset)
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 		return view.text
 	}
-
 	if scopes.HasIdentity && scopes.HasCreator {
-		return c.renderResetPrompt(ctx, telegramUserID, editMsgID, lang, origin)
+		view := buildResetPromptView(lang, scopes)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return ""
 	}
-
-	switch origin {
-	case resetOriginViewer:
-		return c.handleViewerStart(ctx, telegramUserID, editMsgID, lang)
-	case resetOriginCreator:
-		return c.handleCreatorStart(ctx, telegramUserID, editMsgID, lang)
-	case resetOriginCommand:
-		return c.handleResetCancel(ctx, telegramUserID, editMsgID, lang)
-	}
-	return ""
+	return c.handleResetBackToMenuForScopes(ctx, telegramUserID, editMsgID, lang, scopes)
 }
 
-func (c *Bot) handleResetBackToMenu(ctx context.Context, telegramUserID int64, editMsgID int, lang string, origin resetOrigin) string {
-	switch origin {
-	case resetOriginViewer:
+func (c *Bot) handleResetBackToMenu(ctx context.Context, telegramUserID int64, editMsgID int, lang string) string {
+	scopes, err := c.reset.LoadScopes(ctx, telegramUserID)
+	if err != nil {
 		return c.handleViewerStart(ctx, telegramUserID, editMsgID, lang)
-	case resetOriginCreator:
-		return c.handleCreatorStart(ctx, telegramUserID, editMsgID, lang)
-	case resetOriginCommand:
-		return c.handleResetCancel(ctx, telegramUserID, editMsgID, lang)
 	}
-	return ""
+	return c.handleResetBackToMenuForScopes(ctx, telegramUserID, editMsgID, lang, scopes)
 }
 
-func (c *Bot) handleResetCancel(ctx context.Context, telegramUserID int64, editMsgID int, lang string) string {
-	view := buildTextView(lang, msgResetExitHTML)
-	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
-	return ""
+func (c *Bot) handleResetBackToMenuForScopes(ctx context.Context, telegramUserID int64, editMsgID int, lang string, scopes core.ScopeState) string {
+	if scopes.HasCreator && !scopes.HasIdentity {
+		return c.handleCreatorStart(ctx, telegramUserID, editMsgID, lang)
+	}
+	return c.handleViewerStart(ctx, telegramUserID, editMsgID, lang)
 }
 
 func (c *Bot) executeReset(ctx context.Context, telegramUserID int64, editMsgID int, lang string, scope resetScope, action core.CreatorResetGroupAction) string {
@@ -172,8 +157,14 @@ func (c *Bot) executeReset(ctx context.Context, telegramUserID int64, editMsgID 
 	case resetScopeViewer:
 		return c.handleResetViewerCommand(ctx, telegramUserID, editMsgID, lang)
 	case resetScopeCreator:
+		if action == "" {
+			action = core.CreatorResetKeepMembers
+		}
 		return c.handleResetCreatorCommand(ctx, telegramUserID, editMsgID, lang, action)
 	case resetScopeBoth:
+		if action == "" {
+			action = core.CreatorResetKeepMembers
+		}
 		return c.handleResetBothCommand(ctx, telegramUserID, editMsgID, lang, action)
 	default:
 		c.log().Warn("unsupported reset execute scope", "telegram_user_id", telegramUserID, "scope", scope)
@@ -201,7 +192,7 @@ func (c *Bot) executeResetScope(ctx context.Context, telegramUserID int64, editM
 		return view.text
 	}
 	if res.Empty {
-		view := buildResetEmptyView(lang, nil)
+		view := buildResetEmptyView(lang, resetMenuNavigation(lang))
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 		return ""
 	}
@@ -222,7 +213,7 @@ func resetChooseScopeText(lang string) string {
 	return i18n.Translate(lang, msgResetChooseScopeHTML)
 }
 
-func (c *Bot) buildResetConfirmView(ctx context.Context, telegramUserID int64, lang string, scopes core.ScopeState, scope resetScope, action core.CreatorResetGroupAction) resetConfirmView {
+func (c *Bot) buildResetConfirmView(ctx context.Context, telegramUserID int64, lang string, scopes core.ScopeState, scope resetScope) resetConfirmView {
 	var viewerGroups, creatorGroups []string
 	switch scope {
 	case resetScopeViewer:
@@ -242,10 +233,10 @@ func (c *Bot) buildResetConfirmView(ctx context.Context, telegramUserID int64, l
 		c.log().Warn("unsupported reset scope", "telegram_user_id", telegramUserID, "scope", scope)
 		return resetConfirmView{}
 	}
-	return resetConfirmViewText(lang, scopes, scope, action, viewerGroups, creatorGroups)
+	return resetConfirmViewText(lang, scopes, scope, viewerGroups, creatorGroups)
 }
 
-func resetConfirmViewText(lang string, scopes core.ScopeState, scope resetScope, action core.CreatorResetGroupAction, viewerGroups, creatorGroups []string) resetConfirmView {
+func resetConfirmViewText(lang string, scopes core.ScopeState, scope resetScope, viewerGroups, creatorGroups []string) resetConfirmView {
 	switch scope {
 	case resetScopeViewer:
 		if !scopes.HasIdentity {
@@ -268,7 +259,7 @@ func resetConfirmViewText(lang string, scopes core.ScopeState, scope resetScope,
 			twitchProfileHTML(scopes.Creator.TwitchLogin, scopes.Creator.TwitchDisplayName),
 			resetGroupSection(lang, i18n.Translate(lang, "reset_managed_groups_title"), creatorGroups),
 			resetCreatorConsequenceLine(lang, len(creatorGroups)),
-			resetCreatorActionSummaryText(lang, action, len(creatorGroups)),
+			"",
 		)}
 	case resetScopeBoth:
 		if !scopes.HasIdentity && !scopes.HasCreator {
@@ -291,7 +282,7 @@ func resetConfirmViewText(lang string, scopes core.ScopeState, scope resetScope,
 				resetGroupSection(lang, i18n.Translate(lang, "reset_managed_groups_title"), creatorGroups),
 				resetViewerConsequenceLine(lang, len(viewerGroups)),
 				resetCreatorConsequenceLine(lang, len(creatorGroups)),
-				resetCreatorActionSummaryText(lang, action, len(creatorGroups)),
+				"",
 			),
 		}
 	default:
@@ -326,41 +317,71 @@ func (c *Bot) resetCreatorGroupCount(ctx context.Context, telegramUserID int64) 
 	return groupCount
 }
 
-func buildResetPromptView(lang string, scopes core.ScopeState, origin resetOrigin) sharedView {
+func (c *Bot) resetCreatorTrackedMemberCount(ctx context.Context, telegramUserID int64) int {
+	if c == nil || c.store == nil {
+		return 0
+	}
+	creator, ok, err := c.store.OwnedCreatorForUser(ctx, telegramUserID)
+	if err != nil || !ok {
+		return 0
+	}
+	groups, err := c.store.ListManagedGroups(ctx)
+	if err != nil {
+		return 0
+	}
+	total := 0
+	for _, group := range groups {
+		if group.CreatorID != creator.ID {
+			continue
+		}
+		total += c.countTrackedMembers(ctx, group.ChatID)
+	}
+	return total
+}
+
+func buildResetPromptView(lang string, scopes core.ScopeState) sharedView {
 	if !scopes.HasIdentity && !scopes.HasCreator {
-		return buildResetEmptyView(lang, resetPromptNavigation(lang, origin))
+		return buildResetEmptyView(lang, resetMenuNavigation(lang))
 	}
-	text := resetChooseScopeText(lang)
-	if scopes.HasIdentity && !scopes.HasCreator {
-		text = fmt.Sprintf(i18n.Translate(lang, msgResetChooseScopeViewerHTML), twitchProfileHTML(scopes.Identity.TwitchLogin, scopes.Identity.TwitchDisplayName))
-	}
-	if !scopes.HasIdentity && scopes.HasCreator {
-		text = fmt.Sprintf(i18n.Translate(lang, msgResetChooseScopeCreatorHTML), twitchProfileHTML(scopes.Creator.TwitchLogin, scopes.Creator.TwitchDisplayName))
-	}
-	return sharedScreenViewFromHTML(ui.TrustedHTML(text), resetPromptActionGroups(lang, scopes, origin), resetPromptNavigation(lang, origin), false)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(resetChooseScopeText(lang)),
+		resetPromptActionGroups(lang, scopes),
+		resetMenuNavigation(lang),
+		false,
+	)
 }
 
-func (c *Bot) buildResetConfirmReply(ctx context.Context, telegramUserID int64, lang string, scopes core.ScopeState, view resetConfirmView, origin resetOrigin, scope resetScope, action core.CreatorResetGroupAction) sharedView {
-	return buildResetConfirmReplyView(lang, view, origin, scope, action, c.scopeNeedsCreatorAction(ctx, telegramUserID, scope, scopes))
-}
-
-func buildResetConfirmReplyView(lang string, view resetConfirmView, origin resetOrigin, scope resetScope, action core.CreatorResetGroupAction, needsCreatorAction bool) sharedView {
-	confirmCallback := resetExecuteCallback(origin, scope)
-	backCallback := resetBackCallback(origin)
+func buildResetConfirmReplyView(lang string, view resetConfirmView, scope resetScope, needsCreatorAction bool, trackedCount int) sharedView {
+	text := strings.TrimRight(view.text, "\n")
+	var actions []ui.ActionGroup
 	if needsCreatorAction {
-		confirmCallback = resetExecuteWithActionCallback(origin, scope, action)
-		backCallback = resetPickCallback(origin, scope)
+		if trackedCount >= 0 {
+			text += fmt.Sprintf("\n\n<b>%s:</b> <b>%d</b>", html.EscapeString(i18n.Translate(lang, labelAffectedTracked)), trackedCount)
+		}
+		actions = memberRemovalActionGroups(
+			i18n.Translate(lang, btnResetDeleteKeep),
+			i18n.Translate(lang, btnResetDeleteKick),
+			resetExecuteWithActionCallback(scope, core.CreatorResetKeepMembers),
+			resetExecuteWithActionCallback(scope, core.CreatorResetKickTrackedMembers),
+		)
+	} else {
+		actions = []ui.ActionGroup{{
+			Items: []ui.ActionItem{{
+				Kind:        ui.ActionKindCallback,
+				Label:       i18n.Translate(lang, btnResetConfirm),
+				Target:      resetExecuteCallback(scope),
+				IconEmojiID: iconDeleteTrash,
+				Style:       ui.StyleDanger,
+				Available:   true,
+			}},
+		}}
 	}
-	return sharedScreenViewFromHTML(ui.TrustedHTML(view.text), []ui.ActionGroup{{
-		Items: []ui.ActionItem{{
-			Kind:        ui.ActionKindCallback,
-			Label:       i18n.Translate(lang, btnResetConfirm),
-			Target:      confirmCallback,
-			IconEmojiID: "5258130763148172425",
-			Style:       ui.StyleDanger,
-			Available:   true,
-		}},
-	}}, []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: backCallback}}, false)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(text),
+		actions,
+		[]ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: resetBackCallback()}},
+		false,
+	)
 }
 
 func buildResetErrorView(lang string) sharedView {
@@ -375,28 +396,19 @@ func buildResetExecutionView(lang string, res usecase.ResetResult) sharedView {
 	return sharedScreenViewFromHTML(ui.TrustedHTML(renderResetExecutionResult(lang, res)), nil, nil, false)
 }
 
-func resetPromptActionGroups(lang string, scopes core.ScopeState, origin resetOrigin) []ui.ActionGroup {
-	groups := make([]ui.ActionGroup, 0, 4)
+func resetPromptActionGroups(lang string, scopes core.ScopeState) []ui.ActionGroup {
+	groups := make([]ui.ActionGroup, 0, 3)
 	switch {
 	case scopes.HasIdentity && scopes.HasCreator:
 		groups = append(groups,
-			resetDeleteActionGroup(i18n.Translate(lang, btnResetViewerData)+": "+twitchAccountLabel(scopes.Identity.TwitchLogin, scopes.Identity.TwitchDisplayName), resetPickCallback(origin, resetScopeViewer)),
-			resetDeleteActionGroup(i18n.Translate(lang, btnResetCreatorData)+": "+twitchAccountLabel(scopes.Creator.TwitchLogin, scopes.Creator.TwitchDisplayName), resetPickCallback(origin, resetScopeCreator)),
-			resetDeleteActionGroup(i18n.Translate(lang, btnResetAllData), resetPickCallback(origin, resetScopeBoth)),
+			resetDeleteActionGroup(i18n.Translate(lang, btnResetViewerData)+": "+twitchAccountLabel(scopes.Identity.TwitchLogin, scopes.Identity.TwitchDisplayName), resetPickCallback(resetScopeViewer)),
+			resetDeleteActionGroup(i18n.Translate(lang, btnResetCreatorData)+": "+twitchAccountLabel(scopes.Creator.TwitchLogin, scopes.Creator.TwitchDisplayName), resetPickCallback(resetScopeCreator)),
+			resetDeleteActionGroup(i18n.Translate(lang, btnResetAllData), resetPickCallback(resetScopeBoth)),
 		)
 	case scopes.HasIdentity:
-		groups = append(groups, resetDeleteActionGroup(i18n.Translate(lang, btnResetViewerData)+": "+twitchAccountLabel(scopes.Identity.TwitchLogin, scopes.Identity.TwitchDisplayName), resetPickCallback(origin, resetScopeViewer)))
+		groups = append(groups, resetDeleteActionGroup(i18n.Translate(lang, btnResetViewerData)+": "+twitchAccountLabel(scopes.Identity.TwitchLogin, scopes.Identity.TwitchDisplayName), resetPickCallback(resetScopeViewer)))
 	case scopes.HasCreator:
-		groups = append(groups, resetDeleteActionGroup(i18n.Translate(lang, btnResetCreatorData)+": "+twitchAccountLabel(scopes.Creator.TwitchLogin, scopes.Creator.TwitchDisplayName), resetPickCallback(origin, resetScopeCreator)))
-	}
-	if scopes.HasIdentity || scopes.HasCreator {
-		groups = append(groups, ui.ActionGroup{Items: []ui.ActionItem{{
-			Kind:        ui.ActionKindCallback,
-			Label:       i18n.Translate(lang, btnExportData),
-			Target:      resetExportCallback(origin),
-			IconEmojiID: exportDataEmojiID,
-			Available:   true,
-		}}})
+		groups = append(groups, resetDeleteActionGroup(i18n.Translate(lang, btnResetCreatorData)+": "+twitchAccountLabel(scopes.Creator.TwitchLogin, scopes.Creator.TwitchDisplayName), resetPickCallback(resetScopeCreator)))
 	}
 	return groups
 }
@@ -406,18 +418,14 @@ func resetDeleteActionGroup(label, target string) ui.ActionGroup {
 		Kind:        ui.ActionKindCallback,
 		Label:       label,
 		Target:      target,
-		IconEmojiID: "5258130763148172425",
+		IconEmojiID: iconDeleteTrash,
 		Style:       ui.StyleDanger,
 		Available:   true,
 	}}}
 }
 
-func resetPromptNavigation(lang string, origin resetOrigin) []ui.NavigationItem {
-	backCallback := resetPromptBackCallback(origin)
-	if backCallback == "" {
-		return nil
-	}
-	return []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: backCallback}}
+func resetMenuNavigation(lang string) []ui.NavigationItem {
+	return []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: resetMenuCallback()}}
 }
 
 func (c *Bot) scopeNeedsCreatorAction(ctx context.Context, telegramUserID int64, scope resetScope, scopes core.ScopeState) bool {
@@ -430,43 +438,10 @@ func (c *Bot) scopeNeedsCreatorAction(ctx context.Context, telegramUserID int64,
 	return c.resetCreatorGroupCount(ctx, telegramUserID) > 0
 }
 
-func buildResetCreatorActionView(lang string, origin resetOrigin, scope resetScope) sharedView {
-	textKey := msgResetChooseCreatorActionCreator
-	if scope == resetScopeBoth {
-		textKey = msgResetChooseCreatorActionBoth
-	}
-	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, textKey)), []ui.ActionGroup{
-		{Items: []ui.ActionItem{{
-			Kind:      ui.ActionKindCallback,
-			Label:     i18n.Translate(lang, btnResetKeepMembers),
-			Target:    resetActionPickCallback(origin, scope, core.CreatorResetKeepMembers),
-			Available: true,
-		}}},
-		{Items: []ui.ActionItem{{
-			Kind:        ui.ActionKindCallback,
-			Label:       i18n.Translate(lang, btnResetKickTrackedMembers),
-			Target:      resetActionPickCallback(origin, scope, core.CreatorResetKickTrackedMembers),
-			IconEmojiID: "5258318620722733379",
-			Style:       ui.StyleDanger,
-			Available:   true,
-		}}},
-	}, []ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: resetBackCallback(origin)}}, false)
-}
-
-func resetPromptBackCallback(origin resetOrigin) string {
-	switch origin {
-	case resetOriginViewer, resetOriginCreator:
-		return resetMenuCallback(origin)
-	case resetOriginCommand:
-		return resetCancelCallback(origin)
-	}
-	return ""
-}
-
 func renderResetExecutionResult(lang string, res usecase.ResetResult) string {
 	receiptLine := ""
 	if res.Receipt.ID != "" {
-		receiptLine = "\n\nReceipt ID: <code>" + html.EscapeString(res.Receipt.ID) + "</code>"
+		receiptLine = "\n\n" + html.EscapeString(i18n.Translate(lang, labelReceiptID)) + ": <code>" + html.EscapeString(res.Receipt.ID) + "</code>"
 	}
 	switch res.Scope {
 	case usecase.ResetScopeViewer:
@@ -506,16 +481,6 @@ func twitchAccountLabel(login, displayName string) string {
 		return name
 	}
 	return strings.TrimSpace(login)
-}
-
-func resetCreatorActionSummaryText(lang string, action core.CreatorResetGroupAction, groupCount int) string {
-	if groupCount == 0 {
-		return ""
-	}
-	if action == core.CreatorResetKickTrackedMembers {
-		return i18n.Translate(lang, msgResetActionKickLine)
-	}
-	return i18n.Translate(lang, msgResetActionKeepLine)
 }
 
 func renderResetCreatorCleanupResult(lang string, cleanup core.CreatorGroupCleanupSummary) string {

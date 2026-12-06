@@ -360,20 +360,49 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 		{
 			phase: "telegram_set_commands",
 			run: func(stepCtx context.Context) error {
-				if err := tgLimiter.Wait(stepCtx, 0); err != nil {
-					return fmt.Errorf("limiter wait for bot commands: %w", err)
-				}
-				if err := bot.SetMyCommands(stepCtx, &telego.SetMyCommandsParams{
-					Commands: []telego.BotCommand{
-						{Command: "start", Description: "Open user dashboard"},
-						{Command: "creator", Description: "Register creator account"},
-						{Command: "linkgroup", Description: "Link this group to creator"},
-						{Command: "unlinkgroup", Description: "Unlink this group from creator"},
-						{Command: "reset", Description: "Clear your linked data"},
-						{Command: "info", Description: "About this bot"},
+				commandSets := []*telego.SetMyCommandsParams{
+					{
+						Scope: &telego.BotCommandScopeAllPrivateChats{Type: telego.ScopeTypeAllPrivateChats},
+						Commands: []telego.BotCommand{
+							{Command: "start", Description: "Open viewer dashboard"},
+							{Command: "creator", Description: "Manage creator setup & groups"},
+							{Command: "reset", Description: "Delete your linked data"},
+							{Command: "info", Description: "About ImSub & export data"},
+						},
 					},
-				}); err != nil {
-					return fmt.Errorf("set my commands: %w", err)
+					{
+						Scope:        &telego.BotCommandScopeAllPrivateChats{Type: telego.ScopeTypeAllPrivateChats},
+						LanguageCode: "it",
+						Commands: []telego.BotCommand{
+							{Command: "start", Description: "Apri dashboard viewer"},
+							{Command: "creator", Description: "Gestisci setup creator e gruppi"},
+							{Command: "reset", Description: "Elimina i tuoi dati collegati"},
+							{Command: "info", Description: "Info su ImSub ed esporta dati"},
+						},
+					},
+					{
+						Scope: &telego.BotCommandScopeAllChatAdministrators{Type: telego.ScopeTypeAllChatAdministrators},
+						Commands: []telego.BotCommand{
+							{Command: "linkgroup", Description: "Link this group or topic to creator", IsEphemeral: true},
+							{Command: "unlinkgroup", Description: "Unlink this group from creator", IsEphemeral: true},
+						},
+					},
+					{
+						Scope:        &telego.BotCommandScopeAllChatAdministrators{Type: telego.ScopeTypeAllChatAdministrators},
+						LanguageCode: "it",
+						Commands: []telego.BotCommand{
+							{Command: "linkgroup", Description: "Collega questo gruppo o topic", IsEphemeral: true},
+							{Command: "unlinkgroup", Description: "Scollega questo gruppo", IsEphemeral: true},
+						},
+					},
+				}
+				for _, params := range commandSets {
+					if err := tgLimiter.Wait(stepCtx, 0); err != nil {
+						return fmt.Errorf("limiter wait for bot commands: %w", err)
+					}
+					if err := bot.SetMyCommands(stepCtx, params); err != nil {
+						return fmt.Errorf("set my commands: %w", err)
+					}
 				}
 				return nil
 			},

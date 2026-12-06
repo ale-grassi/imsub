@@ -73,9 +73,17 @@ func buildViewerGodView(lang string, targets core.JoinTargets) sharedView {
 }
 
 func buildInfoView(lang, privacyPolicyURL string) sharedView {
-	var actions []ui.ActionGroup
+	actions := []ui.ActionGroup{
+		{Items: []ui.ActionItem{{
+			Kind:        ui.ActionKindCallback,
+			Label:       i18n.Translate(lang, btnExportData),
+			Target:      resetExportCallback(),
+			IconEmojiID: iconExportData,
+			Available:   true,
+		}}},
+	}
 	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
-		actions = []ui.ActionGroup{group}
+		actions = append(actions, group)
 	}
 	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, msgCmdInfoHTML)), actions, nil, true)
 }
@@ -173,7 +181,7 @@ func subscribeActionGroup(lang, broadcasterLogin string) ui.ActionGroup {
 		Kind:        ui.ActionKindURL,
 		Label:       i18n.Translate(lang, "btn_subscribe"),
 		Target:      "https://www.twitch.tv/subs/" + url.PathEscape(login),
-		IconEmojiID: "5257991477358763590",
+		IconEmojiID: iconExternalLink,
 		Available:   true,
 	}}}
 }

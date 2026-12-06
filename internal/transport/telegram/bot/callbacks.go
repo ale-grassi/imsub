@@ -21,23 +21,13 @@ type callbackVerb string
 
 const (
 	callbackVerbRefresh   callbackVerb = "refresh"
-	callbackVerbRegister  callbackVerb = "register"
 	callbackVerbReconnect callbackVerb = "reconnect"
 	callbackVerbOpen      callbackVerb = "open"
 	callbackVerbPick      callbackVerb = "pick"
 	callbackVerbBack      callbackVerb = "back"
 	callbackVerbMenu      callbackVerb = "menu"
-	callbackVerbCancel    callbackVerb = "cancel"
 	callbackVerbExecute   callbackVerb = "exec"
 	callbackVerbExport    callbackVerb = "export"
-)
-
-type resetOrigin string
-
-const (
-	resetOriginViewer  resetOrigin = "viewer"
-	resetOriginCreator resetOrigin = "creator"
-	resetOriginCommand resetOrigin = "command"
 )
 
 type resetScope string
@@ -48,276 +38,9 @@ const (
 	resetScopeBoth    resetScope = "both"
 )
 
-type callbackAction struct {
-	domain      callbackDomain
-	verb        callbackVerb
-	origin      resetOrigin
-	scope       resetScope
-	target      string
-	policy      core.GroupPolicy
-	language    string
-	grace       core.SubscriptionEndGrace
-	toggle      string
-	resetAction core.CreatorResetGroupAction
-	chatID      int64
-	threadID    int
-	reconnect   bool
-}
-
-func (a callbackAction) String() string {
-	parts := []string{string(a.domain), string(a.verb)}
-	if a.origin != "" {
-		parts = append(parts, string(a.origin))
-	}
-	if a.scope != "" {
-		parts = append(parts, string(a.scope))
-	}
-	if a.resetAction != "" {
-		parts = append(parts, string(a.resetAction))
-	}
-	if a.target != "" {
-		parts = append(parts, a.target)
-	}
-	if a.policy != "" {
-		parts = append(parts, string(a.policy))
-	}
-	if a.language != "" {
-		parts = append(parts, a.language)
-	}
-	if a.grace != "" {
-		parts = append(parts, string(a.grace))
-	}
-	if a.toggle != "" {
-		parts = append(parts, a.toggle)
-	}
-	if a.chatID != 0 {
-		parts = append(parts, strconv.FormatInt(a.chatID, 10))
-	}
-	if a.threadID != 0 {
-		parts = append(parts, strconv.Itoa(a.threadID))
-	}
-	if a.reconnect {
-		parts = append(parts, "reconnect")
-	}
-	return strings.Join(parts, ":")
-}
-
-func parseCallbackAction(data string) (callbackAction, bool) {
-	parts := strings.Split(data, ":")
-	if len(parts) < 2 {
-		return callbackAction{}, false
-	}
-
-	action := callbackAction{
-		domain: callbackDomain(parts[0]),
-		verb:   callbackVerb(parts[1]),
-	}
-	switch action.domain {
-	case callbackDomainViewer:
-		if len(parts) != 2 || action.verb != callbackVerbRefresh {
-			return callbackAction{}, false
-		}
-		return action, true
-	case callbackDomainCreator:
-		return parseCreatorCallbackAction(action, parts)
-	case callbackDomainGroup:
-		switch action.verb {
-		case callbackVerbPick:
-			if len(parts) != 4 && len(parts) != 5 {
-				return callbackAction{}, false
-			}
-			action.policy = core.GroupPolicy(parts[2])
-			if !validGroupPolicy(action.policy) {
-				return callbackAction{}, false
-			}
-			chatID, err := strconv.ParseInt(parts[3], 10, 64)
-			if err != nil || chatID == 0 {
-				return callbackAction{}, false
-			}
-			action.chatID = chatID
-			if len(parts) == 5 {
-				threadID, err := strconv.Atoi(parts[4])
-				if err != nil || threadID <= 0 {
-					return callbackAction{}, false
-				}
-				action.threadID = threadID
-			}
-			return action, true
-		case callbackVerbExecute:
-			if len(parts) != 4 {
-				return callbackAction{}, false
-			}
-			action.resetAction = core.CreatorResetGroupAction(parts[2])
-			if !validResetAction(action.resetAction) {
-				return callbackAction{}, false
-			}
-			chatID, err := strconv.ParseInt(parts[3], 10, 64)
-			if err != nil || chatID == 0 {
-				return callbackAction{}, false
-			}
-			action.chatID = chatID
-			return action, true
-		case callbackVerbRefresh, callbackVerbRegister, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbCancel, callbackVerbExport:
-			return callbackAction{}, false
-		default:
-			return callbackAction{}, false
-		}
-	case callbackDomainReset:
-		switch action.verb {
-		case callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbCancel:
-			if len(parts) != 3 {
-				return callbackAction{}, false
-			}
-			action.origin = resetOrigin(parts[2])
-			if !action.origin.valid() {
-				return callbackAction{}, false
-			}
-			return action, true
-		case callbackVerbPick, callbackVerbExecute:
-			if len(parts) != 4 && len(parts) != 5 {
-				return callbackAction{}, false
-			}
-			action.origin = resetOrigin(parts[2])
-			action.scope = resetScope(parts[3])
-			if !action.origin.valid() || !action.scope.valid() {
-				return callbackAction{}, false
-			}
-			if len(parts) == 5 {
-				action.resetAction = core.CreatorResetGroupAction(parts[4])
-				if !validResetAction(action.resetAction) {
-					return callbackAction{}, false
-				}
-			}
-			return action, true
-		case callbackVerbExport:
-			if len(parts) != 3 {
-				return callbackAction{}, false
-			}
-			action.origin = resetOrigin(parts[2])
-			if !action.origin.valid() {
-				return callbackAction{}, false
-			}
-			return action, true
-		case callbackVerbRefresh, callbackVerbRegister, callbackVerbReconnect:
-			return callbackAction{}, false
-		default:
-			return callbackAction{}, false
-		}
-	default:
-		return callbackAction{}, false
-	}
-}
-
-func parseCreatorCallbackAction(action callbackAction, parts []string) (callbackAction, bool) {
-	switch action.verb {
-	case callbackVerbRefresh, callbackVerbRegister, callbackVerbReconnect, callbackVerbMenu:
-		return action, len(parts) == 2
-	case callbackVerbOpen, callbackVerbBack:
-		return parseCreatorOpenBackAction(action, parts)
-	case callbackVerbPick, callbackVerbExecute:
-		return parseCreatorPickExecuteAction(action, parts)
-	case callbackVerbCancel, callbackVerbExport:
-		return callbackAction{}, false
-	default:
-		return callbackAction{}, false
-	}
-}
-
-func parseCreatorOpenBackAction(action callbackAction, parts []string) (callbackAction, bool) {
-	switch len(parts) {
-	case 3:
-		action.target = parts[2]
-		if !validCreatorOpenTarget(action.target) {
-			return callbackAction{}, false
-		}
-		return action, true
-	case 4:
-		action.target = parts[2]
-		if !validCreatorOpenChatTarget(action.target) {
-			return callbackAction{}, false
-		}
-		chatID, err := strconv.ParseInt(parts[3], 10, 64)
-		if err != nil || chatID == 0 {
-			return callbackAction{}, false
-		}
-		action.chatID = chatID
-		return action, true
-	default:
-		return callbackAction{}, false
-	}
-}
-
-func parseCreatorPickExecuteAction(action callbackAction, parts []string) (callbackAction, bool) {
-	switch len(parts) {
-	case 3:
-		action.target = parts[2]
-		if action.verb != callbackVerbExecute || action.target != creatorCallbackTargetBlocklist {
-			return callbackAction{}, false
-		}
-		return action, true
-	case 4:
-		action.target = parts[2]
-		if action.target == creatorCallbackTargetGrace {
-			if action.verb != callbackVerbExecute {
-				return callbackAction{}, false
-			}
-			action.grace = core.SubscriptionEndGrace(parts[3])
-			if !validSubscriptionEndGrace(action.grace) {
-				return callbackAction{}, false
-			}
-			return action, true
-		}
-		if action.target != creatorCallbackTargetGroup {
-			return callbackAction{}, false
-		}
-		chatID, err := strconv.ParseInt(parts[3], 10, 64)
-		if err != nil || chatID == 0 {
-			return callbackAction{}, false
-		}
-		action.chatID = chatID
-		return action, true
-	case 5:
-		action.target = parts[2]
-		switch action.target {
-		case creatorCallbackTargetPolicy:
-			action.policy = core.GroupPolicy(parts[3])
-			if !validGroupPolicy(action.policy) {
-				return callbackAction{}, false
-			}
-		case creatorCallbackTargetLanguage:
-			action.language = i18n.NormalizeLanguage(parts[3])
-			if !validGroupLanguage(action.language) {
-				return callbackAction{}, false
-			}
-		case creatorCallbackTargetMemberTags:
-			action.toggle = parts[3]
-			if !validMemberTagToggle(action.toggle) {
-				return callbackAction{}, false
-			}
-		case creatorCallbackTargetGroup:
-			if action.verb != callbackVerbExecute {
-				return callbackAction{}, false
-			}
-			action.resetAction = core.CreatorResetGroupAction(parts[3])
-			if !validResetAction(action.resetAction) {
-				return callbackAction{}, false
-			}
-		default:
-			return callbackAction{}, false
-		}
-		chatID, err := strconv.ParseInt(parts[4], 10, 64)
-		if err != nil || chatID == 0 {
-			return callbackAction{}, false
-		}
-		action.chatID = chatID
-		return action, true
-	default:
-		return callbackAction{}, false
-	}
-}
-
 const (
 	creatorCallbackTargetGroups       = "groups"
+	creatorCallbackTargetLinkGroup    = "link_group"
 	creatorCallbackTargetGroup        = "group"
 	creatorCallbackTargetGroupConfirm = "group_confirm"
 	creatorCallbackTargetBlocklist    = "blocklist"
@@ -327,20 +50,344 @@ const (
 	creatorCallbackTargetMemberTags   = "member_tags"
 )
 
-func validCreatorOpenTarget(target string) bool {
-	return target == creatorCallbackTargetGroups || target == creatorCallbackTargetBlocklist || target == creatorCallbackTargetGrace
+type callbackAction struct {
+	domain      callbackDomain
+	verb        callbackVerb
+	scope       resetScope
+	target      string
+	policy      core.GroupPolicy
+	language    string
+	grace       core.SubscriptionEndGrace
+	toggle      string
+	resetAction core.CreatorResetGroupAction
+	chatID      int64
+	threadID    int
 }
 
-func validCreatorOpenChatTarget(target string) bool {
-	return target == creatorCallbackTargetGroupConfirm || target == creatorCallbackTargetPolicy || target == creatorCallbackTargetLanguage || target == creatorCallbackTargetMemberTags
+type callbackRoute struct {
+	domain callbackDomain
+	verb   callbackVerb
+	target string // empty if route has no fixed target token at index 2
+	arity  int    // exact token count
+	match  func(callbackAction) bool
+	decode func(parts []string, a *callbackAction) bool
+	encode func(a callbackAction) []string
 }
 
-func (o resetOrigin) valid() bool {
-	switch o {
-	case resetOriginViewer, resetOriginCreator, resetOriginCommand:
-		return true
-	default:
+var callbackRoutes = []callbackRoute{
+	// Viewer
+	{domain: callbackDomainViewer, verb: callbackVerbRefresh, arity: 2},
+
+	// Creator dashboard & top-level flows
+	{domain: callbackDomainCreator, verb: callbackVerbRefresh, arity: 2},
+	{domain: callbackDomainCreator, verb: callbackVerbReconnect, arity: 2},
+	{domain: callbackDomainCreator, verb: callbackVerbMenu, arity: 2},
+	{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetGroups, arity: 3},
+	{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLinkGroup, arity: 3},
+	{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetGrace, arity: 3},
+	{domain: callbackDomainCreator, verb: callbackVerbBack, target: creatorCallbackTargetGroups, arity: 3},
+	{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetBlocklist, arity: 3},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetGrace,
+		arity:  4,
+		decode: func(parts []string, a *callbackAction) bool {
+			g := core.SubscriptionEndGrace(parts[3])
+			if !validSubscriptionEndGrace(g) {
+				return false
+			}
+			a.grace = g
+			return true
+		},
+		encode: func(a callbackAction) []string { return []string{string(a.grace)} },
+	},
+
+	// Creator per-group navigation & linking
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbOpen,
+		target: creatorCallbackTargetGroupConfirm,
+		arity:  4,
+		decode: decodeChatID3,
+		encode: encodeChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbOpen,
+		target: creatorCallbackTargetPolicy,
+		arity:  4,
+		decode: decodeChatID3,
+		encode: encodeChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbOpen,
+		target: creatorCallbackTargetLanguage,
+		arity:  4,
+		decode: decodeChatID3,
+		encode: encodeChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbPick,
+		target: creatorCallbackTargetGroup,
+		arity:  4,
+		decode: decodeChatID3,
+		encode: encodeChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbPick,
+		target: creatorCallbackTargetPolicy,
+		arity:  5,
+		decode: decodePolicyAndChatID(3, 4),
+		encode: encodePolicyAndChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetLinkGroup,
+		arity:  5,
+		decode: decodePolicyAndChatID(3, 4),
+		encode: encodePolicyAndChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetPolicy,
+		arity:  5,
+		decode: decodePolicyAndChatID(3, 4),
+		encode: encodePolicyAndChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetLanguage,
+		arity:  5,
+		decode: func(parts []string, a *callbackAction) bool {
+			lang := i18n.NormalizeLanguage(parts[3])
+			if !validGroupLanguage(lang) {
+				return false
+			}
+			chatID, ok := parseNonZeroInt64(parts[4])
+			if !ok {
+				return false
+			}
+			a.language = lang
+			a.chatID = chatID
+			return true
+		},
+		encode: func(a callbackAction) []string { return []string{a.language, strconv.FormatInt(a.chatID, 10)} },
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetMemberTags,
+		arity:  5,
+		decode: func(parts []string, a *callbackAction) bool {
+			if !validMemberTagToggle(parts[3]) {
+				return false
+			}
+			chatID, ok := parseNonZeroInt64(parts[4])
+			if !ok {
+				return false
+			}
+			a.toggle = parts[3]
+			a.chatID = chatID
+			return true
+		},
+		encode: func(a callbackAction) []string { return []string{a.toggle, strconv.FormatInt(a.chatID, 10)} },
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetGroup,
+		arity:  5,
+		decode: func(parts []string, a *callbackAction) bool {
+			act := core.CreatorResetGroupAction(parts[3])
+			if !validResetAction(act) {
+				return false
+			}
+			chatID, ok := parseNonZeroInt64(parts[4])
+			if !ok {
+				return false
+			}
+			a.resetAction = act
+			a.chatID = chatID
+			return true
+		},
+		encode: func(a callbackAction) []string {
+			return []string{string(a.resetAction), strconv.FormatInt(a.chatID, 10)}
+		},
+	},
+
+	// Group in-chat fallback /linkgroup policy pick (with optional forum thread ID)
+	{
+		domain: callbackDomainGroup,
+		verb:   callbackVerbPick,
+		arity:  4,
+		match:  func(a callbackAction) bool { return a.threadID == 0 },
+		decode: decodePolicyAndChatID(2, 3),
+		encode: encodePolicyAndChatID,
+	},
+	{
+		domain: callbackDomainGroup,
+		verb:   callbackVerbPick,
+		arity:  5,
+		match:  func(a callbackAction) bool { return a.threadID > 0 },
+		decode: func(parts []string, a *callbackAction) bool {
+			if !decodePolicyAndChatID(2, 3)(parts, a) {
+				return false
+			}
+			threadID, err := strconv.Atoi(parts[4])
+			if err != nil || threadID <= 0 {
+				return false
+			}
+			a.threadID = threadID
+			return true
+		},
+		encode: func(a callbackAction) []string {
+			return []string{string(a.policy), strconv.FormatInt(a.chatID, 10), strconv.Itoa(a.threadID)}
+		},
+	},
+
+	// Reset (2-step, origin-free) & GDPR data export
+	{domain: callbackDomainReset, verb: callbackVerbOpen, arity: 2},
+	{domain: callbackDomainReset, verb: callbackVerbBack, arity: 2},
+	{domain: callbackDomainReset, verb: callbackVerbMenu, arity: 2},
+	{domain: callbackDomainReset, verb: callbackVerbExport, arity: 2},
+	{
+		domain: callbackDomainReset,
+		verb:   callbackVerbPick,
+		arity:  3,
+		decode: decodeResetScopeAt(2),
+		encode: func(a callbackAction) []string { return []string{string(a.scope)} },
+	},
+	{
+		domain: callbackDomainReset,
+		verb:   callbackVerbExecute,
+		arity:  3,
+		match:  func(a callbackAction) bool { return a.resetAction == "" },
+		decode: decodeResetScopeAt(2),
+		encode: func(a callbackAction) []string { return []string{string(a.scope)} },
+	},
+	{
+		domain: callbackDomainReset,
+		verb:   callbackVerbExecute,
+		arity:  4,
+		match:  func(a callbackAction) bool { return a.resetAction != "" },
+		decode: func(parts []string, a *callbackAction) bool {
+			if !decodeResetScopeAt(2)(parts, a) {
+				return false
+			}
+			act := core.CreatorResetGroupAction(parts[3])
+			if !validResetAction(act) {
+				return false
+			}
+			a.resetAction = act
+			return true
+		},
+		encode: func(a callbackAction) []string { return []string{string(a.scope), string(a.resetAction)} },
+	},
+}
+
+func (a callbackAction) String() string {
+	for _, route := range callbackRoutes {
+		if route.domain != a.domain || route.verb != a.verb || route.target != a.target {
+			continue
+		}
+		if route.match != nil && !route.match(a) {
+			continue
+		}
+		parts := []string{string(a.domain), string(a.verb)}
+		if route.target != "" {
+			parts = append(parts, route.target)
+		}
+		if route.encode != nil {
+			parts = append(parts, route.encode(a)...)
+		}
+		return strings.Join(parts, ":")
+	}
+	return ""
+}
+
+func parseCallbackAction(data string) (callbackAction, bool) {
+	parts := strings.Split(data, ":")
+	if len(parts) < 2 {
+		return callbackAction{}, false
+	}
+	domain := callbackDomain(parts[0])
+	verb := callbackVerb(parts[1])
+	for _, route := range callbackRoutes {
+		if route.domain != domain || route.verb != verb || len(parts) != route.arity {
+			continue
+		}
+		if route.target != "" && (len(parts) < 3 || parts[2] != route.target) {
+			continue
+		}
+		action := callbackAction{
+			domain: domain,
+			verb:   verb,
+			target: route.target,
+		}
+		if route.decode != nil && !route.decode(parts, &action) {
+			return callbackAction{}, false
+		}
+		return action, true
+	}
+	return callbackAction{}, false
+}
+
+func parseNonZeroInt64(raw string) (int64, bool) {
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v == 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func decodeChatID3(parts []string, a *callbackAction) bool {
+	chatID, ok := parseNonZeroInt64(parts[3])
+	if !ok {
 		return false
+	}
+	a.chatID = chatID
+	return true
+}
+
+func encodeChatID(a callbackAction) []string {
+	return []string{strconv.FormatInt(a.chatID, 10)}
+}
+
+func decodePolicyAndChatID(policyIdx, chatIdx int) func([]string, *callbackAction) bool {
+	return func(parts []string, a *callbackAction) bool {
+		policy := core.GroupPolicy(parts[policyIdx])
+		if !validGroupPolicy(policy) {
+			return false
+		}
+		chatID, ok := parseNonZeroInt64(parts[chatIdx])
+		if !ok {
+			return false
+		}
+		a.policy = policy
+		a.chatID = chatID
+		return true
+	}
+}
+
+func encodePolicyAndChatID(a callbackAction) []string {
+	return []string{string(a.policy), strconv.FormatInt(a.chatID, 10)}
+}
+
+func decodeResetScopeAt(idx int) func([]string, *callbackAction) bool {
+	return func(parts []string, a *callbackAction) bool {
+		scope := resetScope(parts[idx])
+		if !scope.valid() {
+			return false
+		}
+		a.scope = scope
+		return true
 	}
 }
 
@@ -409,6 +456,14 @@ func creatorManageGroupsCallback() string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetGroups}.String()
 }
 
+func creatorLinkGroupOpenCallback() string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLinkGroup}.String()
+}
+
+func creatorLinkGroupExecuteCallback(chatID int64, policy core.GroupPolicy) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetLinkGroup, policy: policy, chatID: chatID}.String()
+}
+
 func creatorGraceOpenCallback() string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetGrace}.String()
 }
@@ -423,10 +478,6 @@ func creatorGroupPolicyOpenCallback(chatID int64) string {
 
 func creatorGroupLanguageOpenCallback(chatID int64) string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLanguage, chatID: chatID}.String()
-}
-
-func creatorGroupMemberTagsOpenCallback(chatID int64) string {
-	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetMemberTags, chatID: chatID}.String()
 }
 
 func creatorGroupConfirmCallback(chatID int64) string {
@@ -454,13 +505,7 @@ func creatorMenuCallback() string {
 }
 
 func creatorGroupExecuteWithActionCallback(chatID int64, action core.CreatorResetGroupAction) string {
-	return strings.Join([]string{
-		string(callbackDomainCreator),
-		string(callbackVerbExecute),
-		creatorCallbackTargetGroup,
-		string(action),
-		strconv.FormatInt(chatID, 10),
-	}, ":")
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetGroup, resetAction: action, chatID: chatID}.String()
 }
 
 func creatorBlocklistToggleCallback() string {
@@ -479,42 +524,30 @@ func groupRegisterPolicyCallback(chatID int64, threadID int, policy core.GroupPo
 	return callbackAction{domain: callbackDomainGroup, verb: callbackVerbPick, policy: policy, chatID: chatID, threadID: threadID}.String()
 }
 
-func groupUnregisterExecuteCallback(chatID int64, action core.CreatorResetGroupAction) string {
-	return callbackAction{domain: callbackDomainGroup, verb: callbackVerbExecute, resetAction: action, chatID: chatID}.String()
+func resetOpenCallback() string {
+	return callbackAction{domain: callbackDomainReset, verb: callbackVerbOpen}.String()
 }
 
-func resetOpenCallback(origin resetOrigin) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbOpen, origin: origin}.String()
+func resetPickCallback(scope resetScope) string {
+	return callbackAction{domain: callbackDomainReset, verb: callbackVerbPick, scope: scope}.String()
 }
 
-func resetPickCallback(origin resetOrigin, scope resetScope) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbPick, origin: origin, scope: scope}.String()
+func resetBackCallback() string {
+	return callbackAction{domain: callbackDomainReset, verb: callbackVerbBack}.String()
 }
 
-func resetActionPickCallback(origin resetOrigin, scope resetScope, action core.CreatorResetGroupAction) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbPick, origin: origin, scope: scope, resetAction: action}.String()
+func resetMenuCallback() string {
+	return callbackAction{domain: callbackDomainReset, verb: callbackVerbMenu}.String()
 }
 
-func resetBackCallback(origin resetOrigin) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbBack, origin: origin}.String()
+func resetExecuteCallback(scope resetScope) string {
+	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExecute, scope: scope}.String()
 }
 
-func resetMenuCallback(origin resetOrigin) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbMenu, origin: origin}.String()
+func resetExecuteWithActionCallback(scope resetScope, action core.CreatorResetGroupAction) string {
+	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExecute, scope: scope, resetAction: action}.String()
 }
 
-func resetCancelCallback(origin resetOrigin) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbCancel, origin: origin}.String()
-}
-
-func resetExecuteCallback(origin resetOrigin, scope resetScope) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExecute, origin: origin, scope: scope}.String()
-}
-
-func resetExecuteWithActionCallback(origin resetOrigin, scope resetScope, action core.CreatorResetGroupAction) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExecute, origin: origin, scope: scope, resetAction: action}.String()
-}
-
-func resetExportCallback(origin resetOrigin) string {
-	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExport, origin: origin}.String()
+func resetExportCallback() string {
+	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExport}.String()
 }
