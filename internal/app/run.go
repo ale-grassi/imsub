@@ -304,15 +304,6 @@ func Run() error {
 		}
 		return nil
 	})
-	g.Go(func() error {
-		<-gctx.Done()
-		stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(gctx), 5*time.Second)
-		defer stopCancel()
-		if err := flowController.WaitBackground(stopCtx); err != nil {
-			logger.Warn("telegram background work wait failed", "err", err)
-		}
-		return nil
-	})
 	if operatorAlerts != nil {
 		g.Go(func() error {
 			return operatorAlerts.Run(gctx, telegramAlertSender{bot: tgBot, limiter: tgLimiter})
@@ -348,6 +339,9 @@ func Run() error {
 			startupRec.Ready("failed")
 			cancel()
 			_ = g.Wait()
+			bgCtx, bgCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = flowController.WaitBackground(bgCtx)
+			bgCancel()
 			return fmt.Errorf("telegram webhook setup failed: %w", err)
 		}
 	}
@@ -398,8 +392,17 @@ func Run() error {
 		})
 	}
 
-	if err := g.Wait(); err != nil {
-		return fmt.Errorf("errgroup wait: %w", err)
+	// Wait for all HTTP servers, Telegram handlers, and scheduled jobs to exit
+	// before draining detached background follow-ups so no handler can call
+	// runBackground concurrently with backgroundWG.Wait().
+	waitErr := g.Wait()
+	bgCtx, bgCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer bgCancel()
+	if bgErr := flowController.WaitBackground(bgCtx); bgErr != nil {
+		logger.Warn("telegram background work wait failed", "err", bgErr)
+	}
+	if waitErr != nil {
+		return fmt.Errorf("errgroup wait: %w", waitErr)
 	}
 	return nil
 }

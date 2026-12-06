@@ -751,9 +751,10 @@ func (c *Bot) sendSubscriptionStartDM(ctx context.Context, broadcasterID, broadc
 	}
 }
 
-// HandleSubscriptionEnd records subscription revocation state synchronously and
-// dispatches Telegram kicks and notifications in the background so EventSub
-// webhook acknowledgements stay well within Twitch's response deadline.
+// HandleSubscriptionEnd records subscription revocation state and performs
+// immediate-mode group kicks synchronously (so access revocation cannot be
+// dropped during deploy shutdown), while dispatching best-effort Telegram DMs
+// in the background so EventSub webhook replies stay fast.
 func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error {
 	ctx = events.WithForegroundOperationContext(ctx, "eventsub_subscription_end")
 	res, err := c.subscriptionEnd.Prepare(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
@@ -766,25 +767,27 @@ func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcas
 	}
 
 	prepared := res.Prepared
+	if prepared.Mode != core.SubscriptionEndModeGrace {
+		for _, groupChatID := range prepared.GroupChatIDs {
+			if err := c.KickFromGroup(ctx, groupChatID, prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
+				c.log().Warn("kickFromGroup failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
+			}
+		}
+	}
+
 	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
 		followCtx, cancel := context.WithTimeout(bgCtx, telegramEventSubFollowUpTimeout)
 		defer cancel()
-		c.applySubscriptionEndTelegramActions(followCtx, prepared)
+		c.sendSubscriptionEndDM(followCtx, prepared)
 	})
 	return nil
 }
 
-func (c *Bot) applySubscriptionEndTelegramActions(ctx context.Context, prepared core.PreparedEnd) {
+func (c *Bot) sendSubscriptionEndDM(ctx context.Context, prepared core.PreparedEnd) {
 	if prepared.Mode == core.SubscriptionEndModeGrace {
 		view := buildSubscriptionGraceStartView(prepared.Language, prepared.BroadcasterLogin, prepared.GraceUntil)
 		c.sendMsg(ctx, prepared.TelegramUserID, view.text, &view.opts)
 		return
-	}
-
-	for _, groupChatID := range prepared.GroupChatIDs {
-		if err := c.KickFromGroup(ctx, groupChatID, prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
-			c.log().Warn("kickFromGroup failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
-		}
 	}
 
 	view := buildSubscriptionEndView(prepared.Language, prepared.BroadcasterLogin)
