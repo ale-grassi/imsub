@@ -110,11 +110,12 @@ For production deployments, see [Deployment](#deployment).
 |---------|---------|-------------|
 | `/start` | Private chat | Link a Twitch account and see available groups |
 | `/creator` | Private chat | Link a Twitch creator account or view creator status |
-| `/reset` | Private chat | Guided deletion of viewer data, creator data, or both |
-| `/help` | Private chat | Help desk flow for reports and troubleshooting, with one practical LLM-generated answer per user each week |
+| `/reset` | Private chat | Guided deletion or export of viewer data, creator data, or both |
 | `/info` | Private chat | About screen with how it works, commands, and project link |
 | `/linkgroup` | Group chat | Link the current group to your creator account (admin only) |
 | `/unlinkgroup` | Group chat | Unlink the current group from your creator account (owner only) |
+
+See [docs/reference.md](docs/reference.md) for the auto-generated table of registered handlers, advertised commands, callbacks, enums, job schedules, HTTP routes, Redis keys, and TTLs, and [docs/flows.md](docs/flows.md) for end-to-end state diagrams.
 
 ---
 
@@ -437,144 +438,17 @@ internal/
 
 The bot is mostly state-driven. User actions from Telegram callbacks/commands read current state from Redis, compute the next valid state transition, and then render the corresponding UI update. External signals from Twitch EventSub also mutate the same state model, keeping user-facing behavior consistent even if events arrive out of order or users retry actions.
 
-### HTTP Endpoints
+### Flows, Data Model & Reference
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/` | Redirects to the GitHub repository homepage |
-| `GET` | `/healthz` | Liveness and startup-readiness check (no Redis round trip) |
-| `GET` | `/readyz` | Deep readiness check including Redis `PING` |
-| `GET` | `/metrics` | Prometheus metrics when `IMSUB_METRICS_ENABLED=true` (served on `IMSUB_METRICS_LISTEN_ADDR` when set) |
-| `GET` | `/auth/start/{state}` | Validates OAuth state, serves Twitch auth launch page |
-| `GET` | `/auth/callback` | Completes viewer or creator OAuth based on stored state |
-| `POST` | `/webhooks/twitch` | EventSub verification + notification intake |
-| `POST` | `/webhooks/telegram` | Telegram webhook intake when `IMSUB_TELEGRAM_WEBHOOK_SECRET` is configured |
+The full Redis key schema, HTTP routes, background job schedules, TTLs, enums, and callback grammar are generated directly from source code in [docs/reference.md](docs/reference.md).
 
-### Redis Data Model
-
-| Key | Type | Purpose |
-|-----|------|---------|
-| `imsub:oauth:{state}` | string (JSON) | OAuth state payload (viewer/creator mode, user id, lang, prompt message id) |
-| `imsub:eventmsg:{message_id}` | string | EventSub idempotency key |
-| `imsub:user:{telegram_user_id}` | hash | Viewer identity (twitch_user_id, twitch_login, language, verified_at) |
-| `imsub:users` | set | All Telegram user IDs with a linked identity |
-| `imsub:twitch_to_tg:{twitch_user_id}` | string | Reverse mapping: Twitch user → Telegram user |
-| `imsub:creator:{creator_id}` | hash | Creator profile and OAuth tokens |
-| `imsub:creators` | set | All creator IDs |
-| `imsub:creator:subscribers:{creator_id}` | set | Twitch user IDs subscribed to this creator (refreshed every 15m) |
-| `imsub:creator:by_owner:{telegram_user_id}` | set | Creator IDs owned by this Telegram user |
-| `imsub:group:{chat_id}` | hash | Managed Telegram group metadata |
-| `imsub:groups` | set | All managed group chat IDs |
-| `imsub:groups:by_creator:{creator_id}` | set | Managed groups owned by a creator |
-| `imsub:group:tracked:{chat_id}` | set | Telegram user IDs tracked for that group |
-| `imsub:group:untracked:{chat_id}` | set | Telegram user IDs seen in the group but not yet tracked |
-| `imsub:user:groups:tracked:{telegram_user_id}` | set | Reverse index: tracked group chat IDs for this Telegram user |
-| `imsub:schema_version` | string | Data model version marker |
-
-> **Note:** Group membership is group-centric. The canonical tracked set is `imsub:group:tracked:{chat_id}`, with `imsub:user:groups:tracked:{telegram_user_id}` kept as its reverse index.
-
-**Active vs. inactive creator:** A creator is "active" when it owns at least one managed Telegram group, meaning the creator ran `/linkgroup` successfully. An "inactive" creator has linked their Twitch account via `/creator` but has not yet linked any group. Most flows (join buttons, kicks, reconciler, reset scans) only operate on active creators.
-
-### Detailed Flows
-
-<details>
-<summary><strong>Viewer Flow</strong></summary>
-
-1. Viewer runs `/start`.
-2. Bot checks if viewer identity exists in Redis.
-3. If not linked:
-   - Creates OAuth state (`mode=viewer`, TTL 10m)
-   - Sends link button + fallback URL
-4. OAuth callback:
-   - Exchanges code for token
-   - Fetches Twitch user
-   - Stores viewer identity
-   - Deletes prior prompt message (if tracked)
-   - Rebuilds join eligibility
-5. Eligibility and buttons:
-   - Iterates all active creators
-   - Checks subscription cache
-   - For each subscribed creator, iterates that creator's managed groups
-   - If already in a group → skips that group
-   - If not in a group → generates invite link + shows join button
-   - If no longer subscribed → removes tracked membership for each managed group
-
-</details>
-
-<details>
-<summary><strong>Creator Flow</strong></summary>
-
-1. Creator runs `/creator`.
-2. If a creator record owned by this Telegram user exists:
-   - Sends creator status (EventSub state + subscriber count placeholder)
-3. If not linked:
-   - Creates OAuth state (`mode=creator`, TTL 10m)
-   - Sends creator auth button
-4. OAuth callback:
-   - Exchanges code for token
-   - Verifies required scope `channel:read:subscriptions`
-   - Stores creator record + tokens
-   - EventSub and subscriber dump are deferred until `/linkgroup`
-
-</details>
-
-<details>
-<summary><strong>Group Registration Flow</strong></summary>
-
-`/linkgroup` checks:
-
-1. Must be in group chat.
-2. Caller must be admin/creator in that group.
-3. Caller must have a creator account linked.
-
-If valid, bot stores a managed-group record keyed by `chat_id` and initializes:
-
-- EventSub subscriptions (`channel.subscribe`, `channel.subscription.end`)
-- Initial subscriber dump in background
-
-> **Note:** A single Telegram user can only link one Twitch creator account, but a creator may own multiple managed groups.
-
-</details>
-
-<details>
-<summary><strong>Reset Flow</strong></summary>
-
-`/reset` is role-aware and supports deleting viewer data, creator data, or both.
-
-**Viewer reset:**
-- Reads tracked group IDs directly from Redis
-- Kicks/unbans the user from those groups (best-effort)
-- Removes the user's tracked-group links
-- Ignores groups where the user was only observed as untracked
-- Deletes viewer identity and Twitch mapping
-
-**Creator reset:**
-- Deletes owned creator records, managed groups, and subscriber cache
-- Removes creator from all indices
-
-</details>
-
-<details>
-<summary><strong>EventSub Behavior</strong></summary>
-
-**Startup bootstrap:**
-- Waits ~3 seconds after boot
-- Loads creators, verifies required EventSub types, repairs missing subscriptions
-
-**Webhook processing:**
-- Verifies Twitch HMAC signature
-- Enforces message freshness (±10 minutes)
-- Deduplicates by message ID in Redis (1h TTL)
-- `channel.subscribe` → adds to subscription cache and can proactively DM fresh invites to linked viewers
-- `channel.subscription.end` → removes from cache, kicks from group, notifies user
-
-</details>
+End-to-end sequence and state-machine diagrams (viewer OAuth & join requests, creator onboarding & reconnect, group linking & MTProto bootstrap, per-member tracked/untracked states, subscription-end grace windows, blocklist sync, policy sweeps, token revocations, reset/privacy, and bot capability health) live in [docs/flows.md](docs/flows.md).
 
 ### Known Constraints
 
-- OAuth state TTL is 10 minutes.
-- EventSub bootstrap runs shortly after startup; if Redis has no creators, no verification happens.
-- Localization currently supports only English and Italian.
+- OAuth state TTL is 30 minutes (`OAuthStateTTL` in `internal/core/link_ttl.go`); viewer invite links expire after 60 minutes.
+- EventSub bootstrap runs shortly after startup; if Redis has no active creators, no EventSub sync work is needed.
+- Localization currently supports English and Italian.
 
 ---
 

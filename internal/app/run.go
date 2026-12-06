@@ -364,28 +364,24 @@ func Run() error {
 		})
 		return nil
 	})
-	schedules := []jobs.Schedule{
-		{Task: eventSubTask, InitialDelay: jitteredDelay(30 * time.Second), Interval: 1 * time.Hour, Timeout: 10 * time.Minute},
-		{Task: subscriberTask, InitialDelay: jitteredDelay(60 * time.Second), Interval: 15 * time.Minute, Timeout: 10 * time.Minute},
-		{Task: blocklistTask, InitialDelay: jitteredDelay(90 * time.Second), Interval: 1 * time.Hour, Timeout: 10 * time.Minute},
-		{Task: integrityTask, InitialDelay: jitteredDelay(120 * time.Second), Interval: 24 * time.Hour, Timeout: 15 * time.Minute},
-		{Task: gracePolicyTask, InitialDelay: jitteredDelay(120 * time.Second), Interval: 3 * time.Hour, Timeout: 15 * time.Minute},
-		{Task: kickPolicyTask, InitialDelay: jitteredDelay(60 * time.Second), Interval: 15 * time.Minute, Timeout: 10 * time.Minute},
-		{Task: memberTagSyncTask, InitialDelay: jitteredDelay(90 * time.Second), Interval: 1 * time.Hour, Timeout: 10 * time.Minute},
-		{Task: subscriptionGraceTask, Interval: 15 * time.Minute, Timeout: 10 * time.Minute},
-		{Task: memberCleanupTask, Interval: 3 * time.Minute, Timeout: 45 * time.Second},
-		{Task: productMetricsTask, InitialDelay: jitteredDelay(60 * time.Second), Interval: 30 * time.Minute, Timeout: 2 * time.Minute},
-		{Task: creatorMetricsTask, InitialDelay: jitteredDelay(60 * time.Second), Interval: 1 * time.Hour, Timeout: 4 * time.Minute},
-		{Task: privacyRetentionTask, InitialDelay: jitteredDelay(300 * time.Second), Interval: 12 * time.Hour, Timeout: 2 * time.Hour},
+	tasks := []jobs.Task{
+		eventSubTask,
+		subscriberTask,
+		blocklistTask,
+		integrityTask,
+		gracePolicyTask,
+		kickPolicyTask,
+		memberTagSyncTask,
+		subscriptionGraceTask,
+		memberCleanupTask,
+		productMetricsTask,
+		creatorMetricsTask,
+		privacyRetentionTask,
 	}
 	if backupTask != nil {
-		schedules = append(schedules, jobs.Schedule{
-			Task:         backupTask,
-			InitialDelay: jitteredDelay(30 * time.Second),
-			Interval:     cfg.BackupInterval,
-			Timeout:      25 * time.Minute,
-		})
+		tasks = append(tasks, backupTask)
 	}
+	schedules := bindSchedules(DefaultScheduleSpecs(cfg.BackupInterval), tasks, jitteredDelay)
 	for _, schedule := range schedules {
 		g.Go(func() error {
 			return jobRunner.RunScheduled(gctx, schedule)

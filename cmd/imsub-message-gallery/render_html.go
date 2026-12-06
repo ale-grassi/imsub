@@ -5,13 +5,15 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
+
+	"imsub/internal/transport/telegram/preview"
 )
 
 func renderHTML(page galleryPage) ([]byte, error) {
 	tmpl, err := template.New("gallery").Funcs(template.FuncMap{
-		//nolint:gosec // Gallery message HTML is produced by trusted internal view builders.
-		"renderHTML": func(s string) template.HTML {
-			return template.HTML(s)
+		"renderHTML": preview.TrustedTelegramHTML,
+		"messageCSS": func() template.CSS {
+			return template.CSS(preview.MessageCSS) // #nosec G203 -- static internal CSS constant.
 		},
 		"joinLangs": func(langs []string) string {
 			return strings.Join(langs, ", ")

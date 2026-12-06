@@ -1,6 +1,11 @@
 package bot
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -30,6 +35,70 @@ func TestPreviewScenariosRenderAllLanguages(t *testing.T) {
 		for _, lang := range []string{"en", "it"} {
 			view := scenario.Render(lang)
 			assertRenderedPreview(t, scenario.ID, lang, view)
+		}
+	}
+}
+
+func TestGalleryCoversAllViewBuilders(t *testing.T) {
+	t.Parallel()
+
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+
+	// Internal composition helpers that are only invoked by other build*View builders.
+	excluded := map[string]struct{}{
+		"buildSubscriptionNoticeView":     {},
+		"buildSubscriptionGraceStartView": {}, // Covered deterministically via buildSubscriptionGraceStartViewAt.
+		"buildTextViewWithArgs":           {},
+	}
+
+	fset := token.NewFileSet()
+	builders := make(map[string]struct{})
+	calledInGallery := make(map[string]struct{})
+
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Clean(name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil {
+				continue
+			}
+			fnName := fn.Name.Name
+			if strings.HasPrefix(fnName, "build") && strings.HasSuffix(fnName, "View") {
+				if _, skip := excluded[fnName]; !skip {
+					builders[fnName] = struct{}{}
+				}
+			}
+		}
+		if name == "gallery.go" {
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if id, ok := call.Fun.(*ast.Ident); ok {
+					calledInGallery[id.Name] = struct{}{}
+				}
+				return true
+			})
+		}
+	}
+
+	if len(builders) == 0 {
+		t.Fatal("found 0 build*View functions in bot package")
+	}
+	for builder := range builders {
+		if _, ok := calledInGallery[builder]; !ok {
+			t.Errorf("view builder %s is not exercised by any scenario in gallery.go", builder)
 		}
 	}
 }

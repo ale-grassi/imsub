@@ -113,7 +113,11 @@ func buildSubscriptionEndView(lang, broadcasterLogin string) sharedView {
 }
 
 func buildSubscriptionGraceStartView(lang, broadcasterLogin string, dueAt time.Time) sharedView {
-	remainingHours := graceRemainingHours(dueAt, time.Now().UTC())
+	return buildSubscriptionGraceStartViewAt(lang, broadcasterLogin, dueAt, time.Now().UTC())
+}
+
+func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now time.Time) sharedView {
+	remainingHours := graceRemainingHours(dueAt, now)
 	return buildSubscriptionNoticeView(
 		fmt.Sprintf(
 			i18n.Translate(lang, msgSubGraceStart),
