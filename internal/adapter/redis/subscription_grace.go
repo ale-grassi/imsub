@@ -104,31 +104,51 @@ func (s *Store) UpsertSubscriptionEndGrace(ctx context.Context, job core.Pending
 	return job, nil
 }
 
-// DeleteSubscriptionEndGrace deletes a pending delayed sub-end job.
-// When the due-set cache is warm and does not contain the job ID, the no-op
-// Redis delete is skipped; when cold or oversized, DEL+ZREM executes directly
-// without scanning the due set.
+func legacySubscriptionEndGraceIDs(canonical string) []string {
+	return []string{
+		canonical,
+		canonical + ":" + string(core.SubscriptionEndGrace24h),
+		canonical + ":" + string(core.SubscriptionEndGrace48h),
+		canonical + ":" + string(core.SubscriptionEndGrace72h),
+	}
+}
+
+// DeleteSubscriptionEndGrace deletes a pending delayed sub-end job, including
+// legacy "<creatorID>:<twitchUserID>:<grace>" IDs created by earlier releases.
+// When the due-set cache is warm and contains no matching IDs, the no-op Redis
+// delete is skipped; when cold or oversized, DEL+ZREM covers both canonical and
+// legacy suffixed IDs in a single pipeline.
 func (s *Store) DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error {
 	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
 	defer unlock()
 
-	jobID := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
-	if present, ok := s.reads.hasGraceDue(jobID); ok {
+	canonical := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	var idsToDelete []string
+	if matched, ok := s.reads.matchingGraceDueIDs(canonical); ok {
 		s.emitReadCache(ctx, "grace_due", "hit")
-		if !present {
+		if len(matched) == 0 {
 			return nil
 		}
+		idsToDelete = matched
+	} else {
+		idsToDelete = legacySubscriptionEndGraceIDs(canonical)
 	}
 
+	jobKeys := make([]string, len(idsToDelete))
+	members := make([]any, len(idsToDelete))
+	for i, id := range idsToDelete {
+		jobKeys[i] = keySubscriptionEndGraceJob(id)
+		members[i] = id
+	}
 	writeCtx := skipReadCacheInvalidation(ctx)
 	pipe := s.rdb.Pipeline()
-	pipe.Del(writeCtx, keySubscriptionEndGraceJob(jobID))
-	pipe.ZRem(writeCtx, keySubscriptionEndGraceDue(), jobID)
+	pipe.Del(writeCtx, jobKeys...)
+	pipe.ZRem(writeCtx, keySubscriptionEndGraceDue(), members...)
 	if _, err := pipe.Exec(writeCtx); err != nil {
 		s.reads.invalidateGraceDue()
 		return fmt.Errorf("redis exec delete subscription-end grace: %w", err)
 	}
-	s.reads.removeGraceDue(jobID)
+	s.reads.removeGraceDue(idsToDelete...)
 	return nil
 }
 
@@ -189,6 +209,7 @@ func (s *Store) ListDueSubscriptionEndGrace(ctx context.Context, now time.Time, 
 		if err := json.Unmarshal([]byte(raw), &job); err != nil {
 			return nil, fmt.Errorf("unmarshal subscription-end grace job %s: %w", id, err)
 		}
+		job.ID = id
 		out = append(out, job)
 	}
 	if len(stale) > 0 {

@@ -3,6 +3,7 @@ package redis
 import (
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -116,20 +117,29 @@ func (c *readCache) dueGraceIDs(now time.Time, limit int64) (ids []string, gen u
 	return selectDueGraceIDs(c.graceDue, now, limit), c.graceDueGen, true, false
 }
 
-func (c *readCache) hasGraceDue(jobID string) (present, ok bool) {
+// matchingGraceDueIDs returns all cached due-set member IDs matching canonical
+// ("<creatorID>:<twitchUserID>") or any legacy suffixed form
+// ("<creatorID>:<twitchUserID>:<grace>").
+func (c *readCache) matchingGraceDueIDs(canonical string) (ids []string, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	clockNow := c.clock()
 	if c.graceDueOversizedLocked(clockNow) || !c.graceDueSet {
-		return false, false
+		return nil, false
 	}
 	if clockNow.Sub(c.graceDueAt) >= auxCacheTTL {
 		c.graceDue = nil
 		c.graceDueSet = false
-		return false, false
+		return nil, false
 	}
-	_, present = c.graceDue[jobID]
-	return present, true
+	legacyPrefix := canonical + ":"
+	for id := range c.graceDue {
+		if id == canonical || strings.HasPrefix(id, legacyPrefix) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, true
 }
 
 func (c *readCache) graceDueLoadGen() uint64 {
@@ -186,7 +196,7 @@ func (c *readCache) upsertGraceDue(jobID string, dueUnix int64) {
 	c.graceDue[jobID] = dueUnix
 }
 
-func (c *readCache) removeGraceDue(jobID string) {
+func (c *readCache) removeGraceDue(jobIDs ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.graceDueGen++
@@ -198,7 +208,9 @@ func (c *readCache) removeGraceDue(jobID string) {
 		c.graceDueSet = false
 		return
 	}
-	delete(c.graceDue, jobID)
+	for _, jobID := range jobIDs {
+		delete(c.graceDue, jobID)
+	}
 }
 
 func (c *readCache) invalidateGraceDue() {
