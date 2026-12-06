@@ -47,10 +47,19 @@ func TestParseCallbackAction(t *testing.T) {
 		{name: "invalid domain", in: "other:refresh", ok: false},
 		{name: "invalid creator target", in: "creator:open:other", ok: false},
 		{name: "invalid creator policy", in: "creator:pick:policy:nope:123", ok: false},
+		{name: "invalid creator language", in: "creator:exec:language:garbage:-1001", ok: false},
 		{name: "invalid group exec removed", in: "group:exec:keep_members:-100", ok: false},
 		{name: "invalid reset scope", in: "reset:pick:nope", ok: false},
 		{name: "invalid reset action", in: "reset:exec:creator:nope", ok: false},
 		{name: "legacy reset with origin rejected", in: "reset:pick:viewer:both", ok: false},
+		{name: "invalid legacy reset open origin rejected", in: "reset:open:garbage", ok: false},
+	}
+
+	for _, legacy := range []string{"reset:open:viewer", "reset:open:creator", "reset:open:reset"} {
+		got, ok := parseCallbackAction(legacy)
+		if !ok || got != (callbackAction{domain: callbackDomainReset, verb: callbackVerbOpen}) {
+			t.Fatalf("parseCallbackAction(%q) = (%+v, %t), want (reset:open, true)", legacy, got, ok)
+		}
 	}
 
 	for _, tt := range tests {

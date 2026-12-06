@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"imsub/internal/platform/clock"
+	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -357,6 +358,14 @@ func (s *Store) MigrateManagedGroup(ctx context.Context, oldChatID, newChatID in
 	if oldChatID == 0 || newChatID == 0 || oldChatID == newChatID {
 		return core.ManagedGroup{}, false, nil
 	}
+	unlock := s.reads.writeLocks.lockInt64s(
+		stripeKey{namespace: writeLockGroupMembership, intKey: oldChatID},
+		stripeKey{namespace: writeLockGroupMembership, intKey: newChatID},
+		stripeKey{namespace: writeLockMemberTags, intKey: oldChatID},
+		stripeKey{namespace: writeLockMemberTags, intKey: newChatID},
+	)
+	defer unlock()
+
 	group, ok, err := s.ManagedGroupByChatID(ctx, oldChatID)
 	if err != nil {
 		return core.ManagedGroup{}, false, err
@@ -491,10 +500,14 @@ func (s *Store) MigrateManagedGroup(ctx context.Context, oldChatID, newChatID in
 		pipe.SAdd(ctx, keyManagedMemberTags(newChatID), args...)
 	}
 	for uid, vals := range metaVals {
-		pipe.HSet(ctx, keyTrackedGroupMemberMeta(newChatID, uid), vals)
+		cloned := maps.Clone(vals)
+		cloned["group_chat_id"] = newStr
+		pipe.HSet(ctx, keyTrackedGroupMemberMeta(newChatID, uid), cloned)
 	}
 	for uid, vals := range tagVals {
-		pipe.HSet(ctx, keyManagedMemberTag(newChatID, uid), vals)
+		cloned := maps.Clone(vals)
+		cloned["chat_id"] = newStr
+		pipe.HSet(ctx, keyManagedMemberTag(newChatID, uid), cloned)
 	}
 
 	keysToDel := make([]string, 0, len(metaUIDs)+len(tagIDs)+4)

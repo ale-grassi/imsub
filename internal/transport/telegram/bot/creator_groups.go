@@ -38,15 +38,22 @@ func (c *Bot) onCreatorChatShared(ctx *tghandler.Context, msg telego.Message) er
 	if msg.From == nil || msg.ChatShared == nil {
 		return nil
 	}
+	if msg.ChatShared.RequestID != int(requestChatLinkGroupID) || msg.ChatShared.ChatID == 0 {
+		return nil
+	}
 	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
 	userID := msg.From.ID
 	chatID := msg.ChatShared.ChatID
 	groupTitle := strings.TrimSpace(msg.ChatShared.Title)
 
-	// Dismiss the one-time RequestChat reply keyboard immediately.
-	c.sendMsg(ctx, userID, i18n.Translate(lang, msgGroupCheckingSettings), &client.MessageOptions{
+	// Dismiss the one-time RequestChat reply keyboard immediately and delete
+	// this transient status message once the real DM follow-up has been sent.
+	checkingMsgID := c.sendMsg(ctx, userID, i18n.Translate(lang, msgGroupCheckingSettings), &client.MessageOptions{
 		ReplyMarkup: &telego.ReplyKeyboardRemove{RemoveKeyboard: true},
 	})
+	if checkingMsgID != 0 {
+		defer c.deleteMessage(ctx, userID, checkingMsgID)
+	}
 
 	creator, ok, err := c.creatorStatus.LoadOwnedCreator(ctx, userID)
 	if err != nil {
@@ -59,12 +66,28 @@ func (c *Bot) onCreatorChatShared(ctx *tghandler.Context, msg telego.Message) er
 		c.replyCreatorOAuthPrompt(ctx, userID, 0, lang, false)
 		return nil
 	}
+	lookedUpTitle, chatType, chatFound := c.lookupGroupChat(ctx, chatID)
+	if !chatFound || !isLinkableGroupChatType(chatType) {
+		view := buildTextView(lang, msgGroupNotGroup)
+		c.sendMsg(ctx, userID, view.text, &view.opts)
+		return nil
+	}
+	if groupTitle == "" {
+		groupTitle = lookedUpTitle
+	}
 	if !c.userCanRegisterGroup(ctx, userID, chatID) {
 		view := buildTextView(lang, msgGroupNotAdmin)
 		c.sendMsg(ctx, userID, view.text, &view.opts)
 		return nil
 	}
-	if existing, managed, managedErr := c.store.ManagedGroupByChatID(ctx, chatID); managedErr == nil && managed {
+	existing, managed, managedErr := c.store.ManagedGroupByChatID(ctx, chatID)
+	if managedErr != nil {
+		c.log().Warn("ManagedGroupByChatID for chat_shared failed", "telegram_user_id", userID, "chat_id", chatID, "error", managedErr)
+		view := buildCreatorStatusErrorView(lang)
+		c.sendMsg(ctx, userID, view.text, &view.opts)
+		return nil
+	}
+	if managed {
 		if existing.CreatorID == creator.ID {
 			c.replyCreatorGroupSettings(ctx, userID, 0, lang, chatID, i18n.Translate(lang, msgCbGroupAlreadyLinked))
 			return nil
@@ -78,9 +101,6 @@ func (c *Bot) onCreatorChatShared(ctx *tghandler.Context, msg telego.Message) er
 		c.sendMsg(ctx, userID, view.text, &view.opts)
 		return nil
 	}
-	if groupTitle == "" {
-		groupTitle = c.lookupGroupTitle(ctx, chatID)
-	}
 	estimatedMembers := c.estimateExistingNonAdminMembers(ctx, chatID)
 	view := buildCreatorLinkGroupPolicyPickerView(lang, chatID, groupTitle, estimatedMembers)
 	c.sendMsg(ctx, userID, view.text, &view.opts)
@@ -91,6 +111,10 @@ func (c *Bot) executeCreatorLinkGroup(ctx context.Context, userID int64, editMsg
 	if c.groupRegistration == nil || policy == "" {
 		return noCallbackFeedback()
 	}
+	groupTitle, chatType, chatFound := c.lookupGroupChat(ctx, groupChatID)
+	if !chatFound || !isLinkableGroupChatType(chatType) {
+		return callbackAlert(i18n.Translate(lang, msgGroupNotGroup))
+	}
 	if !c.userCanRegisterGroup(ctx, userID, groupChatID) {
 		return callbackAlert(i18n.Translate(lang, msgGroupNotAdmin))
 	}
@@ -99,7 +123,6 @@ func (c *Bot) executeCreatorLinkGroup(ctx context.Context, userID int64, editMsg
 		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
 		return noCallbackFeedback()
 	}
-	groupTitle := c.lookupGroupTitle(ctx, groupChatID)
 	regRes, err := c.groupRegistration.RegisterGroup(ctx, userID, groupChatID, groupTitle, lang, policy, 0)
 	if err != nil {
 		c.log().Warn("RegisterGroup from DM chat_shared failed", "chat_id", groupChatID, "owner_telegram_id", userID, "policy", policy, "error", err)
@@ -131,20 +154,24 @@ func (c *Bot) executeCreatorLinkGroup(ctx context.Context, userID int64, editMsg
 	}
 }
 
-func (c *Bot) lookupGroupTitle(ctx context.Context, chatID int64) string {
+func isLinkableGroupChatType(chatType string) bool {
+	return chatType == telego.ChatTypeGroup || chatType == telego.ChatTypeSupergroup
+}
+
+func (c *Bot) lookupGroupChat(ctx context.Context, chatID int64) (title, chatType string, ok bool) {
 	if c.tg == nil {
-		return ""
+		return "", "", false
 	}
 	if c.tgLimiter != nil {
 		if err := c.tgLimiter.Wait(ctx, chatID); err != nil {
-			return ""
+			return "", "", false
 		}
 	}
 	chat, err := c.tg.GetChat(ctx, &telego.GetChatParams{ChatID: telegoutil.ID(chatID)})
 	if err != nil || chat == nil {
-		return ""
+		return "", "", false
 	}
-	return strings.TrimSpace(chat.Title)
+	return strings.TrimSpace(chat.Title), chat.Type, true
 }
 
 func (c *Bot) replyCreatorManagedGroups(ctx context.Context, telegramUserID int64, editMsgID int, lang, notice string) string {

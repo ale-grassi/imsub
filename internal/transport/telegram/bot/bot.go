@@ -15,6 +15,7 @@ import (
 	"imsub/internal/events"
 	"imsub/internal/platform/i18n"
 	"imsub/internal/transport/telegram/client"
+	"imsub/internal/usecase"
 
 	"github.com/mymmrac/telego"
 	tghandler "github.com/mymmrac/telego/telegohandler"
@@ -94,13 +95,14 @@ func (c *Bot) oauthStartURL(state string) string {
 	return c.cfg.PublicBaseURL + "/auth/start/" + url.PathEscape(state)
 }
 
-// sendMsg sends a Telegram message and returns its message ID, or 0 on failure.
+// sendMsg sends a Telegram message and returns its editable message ID, or 0
+// on failure or when sending a Bot API 10.2 ephemeral message.
 func (c *Bot) sendMsg(ctx context.Context, chatID int64, text string, opts *client.MessageOptions) int {
 	if c == nil || c.telegramClient == nil {
 		return 0
 	}
-	messageID := c.telegramClient.Send(ctx, chatID, text, opts)
-	if messageID != 0 {
+	messageID, ok := c.telegramClient.SendWithStatus(ctx, chatID, text, opts)
+	if ok {
 		c.observeTelegramCommandResponse(ctx, "ok")
 		c.observeTelegramCallbackResponse(ctx, "ok")
 		return messageID
@@ -114,8 +116,8 @@ func (c *Bot) reply(ctx context.Context, chatID int64, messageID int, text strin
 	if c == nil || c.telegramClient == nil {
 		return
 	}
-	replyID := c.telegramClient.Reply(ctx, chatID, messageID, text, opts)
-	if replyID != 0 {
+	_, ok := c.telegramClient.ReplyWithStatus(ctx, chatID, messageID, text, opts)
+	if ok {
 		c.observeTelegramCommandResponse(ctx, "ok")
 		c.observeTelegramCallbackResponse(ctx, "ok")
 		return
@@ -449,7 +451,7 @@ func (c *Bot) RegisterTelegramHandlers() {
 	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
 		return c.onGroupMigrated(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_group_migrated")), msg)
 	}, func(_ context.Context, update telego.Update) bool {
-		return update.Message != nil && update.Message.MigrateToChatID != 0
+		return update.Message != nil && (update.Message.MigrateToChatID != 0 || update.Message.MigrateFromChatID != 0)
 	})
 	c.tgHandler.HandleMessage(func(ctx *tghandler.Context, msg telego.Message) error {
 		return c.onGroupMessage(ctx.WithContext(events.WithForegroundOperationContext(ctx, "telegram_group_message")), msg)
@@ -766,10 +768,33 @@ func (c *Bot) sendSubscriptionStartDM(ctx context.Context, broadcasterID, broadc
 // dropped during deploy shutdown), while dispatching best-effort Telegram DMs
 // in the background so EventSub webhook replies stay fast.
 func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error {
-	ctx = events.WithForegroundOperationContext(ctx, "eventsub_subscription_end")
-	res, err := c.subscriptionEnd.Prepare(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	return c.runSubscriptionEnd(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin, false)
+}
+
+// HandleReconciledSubscriptionEnd enforces a lapsed subscriber detected during
+// periodic reconciliation without mutating the subscriber set (preventing races
+// with concurrent channel.subscribe events) and returns any kick/untrack errors.
+func (c *Bot) HandleReconciledSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error {
+	return c.runSubscriptionEnd(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin, true)
+}
+
+func (c *Bot) runSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string, fromReconcile bool) error {
+	op := "eventsub_subscription_end"
+	if fromReconcile {
+		op = "reconcile_subscription_end"
+	}
+	ctx = events.WithForegroundOperationContext(ctx, op)
+	var (
+		res usecase.SubscriptionEndResult
+		err error
+	)
+	if fromReconcile {
+		res, err = c.subscriptionEnd.PrepareFromReconcile(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	} else {
+		res, err = c.subscriptionEnd.Prepare(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	}
 	if err != nil {
-		c.log().Warn("process subscription end failed", "error", err)
+		c.log().Warn("process subscription end failed", "from_reconcile", fromReconcile, "error", err)
 		return fmt.Errorf("prepare subscription end: %w", err)
 	}
 	if !res.Prepared.Found {
@@ -778,10 +803,25 @@ func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcas
 
 	prepared := res.Prepared
 	if prepared.Mode != core.SubscriptionEndModeGrace {
+		var kickErrs []error
 		for _, groupChatID := range prepared.GroupChatIDs {
 			if err := c.KickFromGroup(ctx, groupChatID, prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
 				c.log().Warn("kickFromGroup failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
+				kickErrs = append(kickErrs, fmt.Errorf("kick group %d: %w", groupChatID, err))
+				continue
 			}
+			if c.store != nil {
+				if err := c.store.RemoveTrackedGroupMember(ctx, groupChatID, prepared.TelegramUserID); err != nil {
+					c.log().Warn("remove tracked member after immediate sub-end kick failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
+					kickErrs = append(kickErrs, fmt.Errorf("untrack group %d: %w", groupChatID, err))
+				}
+			}
+		}
+		if len(kickErrs) > 0 {
+			if fromReconcile {
+				return errors.Join(kickErrs...)
+			}
+			return nil
 		}
 	}
 

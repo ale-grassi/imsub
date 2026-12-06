@@ -8,14 +8,21 @@ import (
 )
 
 type subscriptionFakeStore struct {
+	isCreatorSubscriberFn     func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	removeCreatorSubscriberFn func(ctx context.Context, creatorID, twitchUserID string) error
 	getCreatorFn              func(ctx context.Context, creatorID string) (Creator, bool, error)
 	listManagedGroupsFn       func(ctx context.Context, creatorID string) ([]ManagedGroup, error)
-	removeByTwitchFn          func(ctx context.Context, twitchUserID, creatorID string) (int64, bool, error)
 	resolveByTwitchFn         func(ctx context.Context, twitchUserID string) (int64, bool, error)
 	getUserIdentityFn         func(ctx context.Context, telegramUserID int64) (UserIdentity, bool, error)
 	upsertGraceFn             func(ctx context.Context, job PendingSubscriptionEndGrace) (PendingSubscriptionEndGrace, error)
 	deleteGraceFn             func(ctx context.Context, creatorID, twitchUserID string) error
+}
+
+func (f *subscriptionFakeStore) IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
+	if f.isCreatorSubscriberFn != nil {
+		return f.isCreatorSubscriberFn(ctx, creatorID, twitchUserID)
+	}
+	return false, nil
 }
 
 func (f *subscriptionFakeStore) RemoveCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) error {
@@ -30,13 +37,6 @@ func (f *subscriptionFakeStore) Creator(ctx context.Context, creatorID string) (
 		return f.getCreatorFn(ctx, creatorID)
 	}
 	return Creator{}, false, nil
-}
-
-func (f *subscriptionFakeStore) RemoveUserCreatorByTwitch(ctx context.Context, twitchUserID, creatorID string) (int64, bool, error) {
-	if f.removeByTwitchFn != nil {
-		return f.removeByTwitchFn(ctx, twitchUserID, creatorID)
-	}
-	return 0, false, nil
 }
 
 func (f *subscriptionFakeStore) ResolveTelegramUserIDByTwitch(ctx context.Context, twitchUserID string) (int64, bool, error) {
@@ -87,9 +87,9 @@ func TestProcessEndFound(t *testing.T) {
 		listManagedGroupsFn: func(_ context.Context, creatorID string) ([]ManagedGroup, error) {
 			return []ManagedGroup{{ChatID: 123, CreatorID: creatorID, GroupName: "VIP"}}, nil
 		},
-		removeByTwitchFn: func(_ context.Context, twitchUserID, creatorID string) (int64, bool, error) {
-			if twitchUserID != "tw-1" || creatorID != "c1" {
-				t.Fatalf("removeByTwitchFn() args = twitch=%q creator=%q, want twitch=\"tw-1\" creator=\"c1\"", twitchUserID, creatorID)
+		resolveByTwitchFn: func(_ context.Context, twitchUserID string) (int64, bool, error) {
+			if twitchUserID != "tw-1" {
+				t.Fatalf("resolveByTwitchFn() twitchUserID = %q, want \"tw-1\"", twitchUserID)
 			}
 			return 777, true, nil
 		},
@@ -123,7 +123,7 @@ func TestProcessEndNotFound(t *testing.T) {
 	t.Parallel()
 
 	svc := NewSubscriptionService(&subscriptionFakeStore{
-		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
 			return 0, false, nil
 		},
 	}, nil)
@@ -141,7 +141,7 @@ func TestProcessEndStoreError(t *testing.T) {
 	t.Parallel()
 
 	svc := NewSubscriptionService(&subscriptionFakeStore{
-		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
 			return 0, false, errors.New("redis down")
 		},
 	}, nil)
@@ -189,7 +189,7 @@ func TestProcessEndGetIdentityError(t *testing.T) {
 		getCreatorFn: func(_ context.Context, creatorID string) (Creator, bool, error) {
 			return Creator{ID: creatorID}, true, nil
 		},
-		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
 			return 777, true, nil
 		},
 		getUserIdentityFn: func(context.Context, int64) (UserIdentity, bool, error) {
@@ -206,17 +206,20 @@ func TestProcessEndGetIdentityError(t *testing.T) {
 func TestProcessEndGodUserStillRemovesSubscriberStateButSuppressesEffects(t *testing.T) {
 	t.Parallel()
 
-	removedByTwitch := false
+	removedSubscriber := false
 	identityLookedUp := false
 	svc := NewSubscriptionService(&subscriptionFakeStore{
+		removeCreatorSubscriberFn: func(context.Context, string, string) error {
+			removedSubscriber = true
+			return nil
+		},
 		getCreatorFn: func(_ context.Context, creatorID string) (Creator, bool, error) {
 			return Creator{ID: creatorID, TwitchLogin: "creator"}, true, nil
 		},
 		listManagedGroupsFn: func(_ context.Context, creatorID string) ([]ManagedGroup, error) {
 			return []ManagedGroup{{ChatID: 100, CreatorID: creatorID, GroupName: "VIP"}}, nil
 		},
-		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
-			removedByTwitch = true
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
 			return 777, true, nil
 		},
 		getUserIdentityFn: func(context.Context, int64) (UserIdentity, bool, error) {
@@ -229,14 +232,40 @@ func TestProcessEndGodUserStillRemovesSubscriberStateButSuppressesEffects(t *tes
 	if err != nil {
 		t.Fatalf("ProcessEnd() error = %v", err)
 	}
-	if !removedByTwitch {
-		t.Fatal("RemoveUserCreatorByTwitch was not called, want subscriber-derived state cleanup")
+	if !removedSubscriber {
+		t.Fatal("RemoveCreatorSubscriber was not called, want subscriber state cleanup")
 	}
 	if identityLookedUp {
 		t.Fatal("UserIdentity was called, want god-path suppression before identity lookup")
 	}
 	if got.Found {
 		t.Fatalf("ProcessEnd() Found = %t, want false for suppressed god user", got.Found)
+	}
+}
+
+func TestPrepareEndFromReconcileSkipsConcurrentResubscribeWithoutDeletingSub(t *testing.T) {
+	t.Parallel()
+
+	removedSub := false
+	svc := NewSubscriptionService(&subscriptionFakeStore{
+		isCreatorSubscriberFn: func(context.Context, string, string) (bool, error) {
+			return true, nil
+		},
+		removeCreatorSubscriberFn: func(context.Context, string, string) error {
+			removedSub = true
+			return nil
+		},
+	}, nil)
+
+	got, err := svc.PrepareEndFromReconcile(t.Context(), "c1", "creator", "tw-1", "viewer")
+	if err != nil {
+		t.Fatalf("PrepareEndFromReconcile() error = %v", err)
+	}
+	if got.Found {
+		t.Fatalf("PrepareEndFromReconcile() Found = true, want false when viewer resubscribed concurrently")
+	}
+	if removedSub {
+		t.Fatal("PrepareEndFromReconcile() called RemoveCreatorSubscriber, want untouched subscriber set")
 	}
 }
 
@@ -250,7 +279,7 @@ func TestPrepareEndFoundResult(t *testing.T) {
 		listManagedGroupsFn: func(_ context.Context, creatorID string) ([]ManagedGroup, error) {
 			return []ManagedGroup{{ChatID: 100, CreatorID: creatorID, GroupName: "VIP"}}, nil
 		},
-		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
 			return 10, true, nil
 		},
 		getUserIdentityFn: func(context.Context, int64) (UserIdentity, bool, error) {
@@ -317,7 +346,7 @@ func TestPrepareEndNotFound(t *testing.T) {
 	t.Parallel()
 
 	svc := NewSubscriptionService(&subscriptionFakeStore{
-		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
 			return 0, false, nil
 		},
 	}, nil)
@@ -335,7 +364,7 @@ func TestPrepareEndPropagatesError(t *testing.T) {
 	t.Parallel()
 
 	svc := NewSubscriptionService(&subscriptionFakeStore{
-		removeByTwitchFn: func(context.Context, string, string) (int64, bool, error) {
+		resolveByTwitchFn: func(context.Context, string) (int64, bool, error) {
 			return 0, false, errors.New("boom")
 		},
 	}, nil)

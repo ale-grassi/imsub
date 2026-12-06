@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -67,6 +68,7 @@ func EnforceLapsedMembers(
 	}
 	slices.Sort(memberIDs)
 
+	var memberErrs []error
 	for _, tgID := range memberIDs {
 		if tgID == creator.OwnerTelegramID {
 			continue
@@ -76,21 +78,24 @@ func EnforceLapsedMembers(
 		}
 		identity, ok, err := store.UserIdentity(ctx, tgID)
 		if err != nil {
-			return fmt.Errorf("load identity for tracked member %d: %w", tgID, err)
+			memberErrs = append(memberErrs, fmt.Errorf("load identity for tracked member %d: %w", tgID, err))
+			continue
 		}
 		if !ok || identity.TwitchUserID == "" {
 			continue
 		}
 		isSub, err := store.IsCreatorSubscriber(ctx, creator.ID, identity.TwitchUserID)
 		if err != nil {
-			return fmt.Errorf("check subscriber status for %s: %w", identity.TwitchUserID, err)
+			memberErrs = append(memberErrs, fmt.Errorf("check subscriber status for %s: %w", identity.TwitchUserID, err))
+			continue
 		}
 		if isSub {
 			continue
 		}
 		hasGrace, err := store.HasSubscriptionEndGraceJob(ctx, creator.ID, identity.TwitchUserID)
 		if err != nil {
-			return fmt.Errorf("check pending grace for %s: %w", identity.TwitchUserID, err)
+			memberErrs = append(memberErrs, fmt.Errorf("check pending grace for %s: %w", identity.TwitchUserID, err))
+			continue
 		}
 		if hasGrace {
 			continue
@@ -107,7 +112,8 @@ func EnforceLapsedMembers(
 				"twitch_user_id", identity.TwitchUserID,
 				"error", err,
 			)
+			memberErrs = append(memberErrs, fmt.Errorf("enforce lapsed subscriber %s: %w", identity.TwitchUserID, err))
 		}
 	}
-	return nil
+	return errors.Join(memberErrs...)
 }

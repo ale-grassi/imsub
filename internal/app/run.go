@@ -360,6 +360,19 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 		{
 			phase: "telegram_set_commands",
 			run: func(stepCtx context.Context) error {
+				// Clear legacy BotCommandScopeDefault registrations so non-admin
+				// group members no longer inherit old unscoped menus after upgrade.
+				for _, langCode := range []string{"", "it"} {
+					if err := tgLimiter.Wait(stepCtx, 0); err != nil {
+						return fmt.Errorf("limiter wait for delete default commands: %w", err)
+					}
+					if err := bot.DeleteMyCommands(stepCtx, &telego.DeleteMyCommandsParams{
+						Scope:        &telego.BotCommandScopeDefault{Type: telego.ScopeTypeDefault},
+						LanguageCode: langCode,
+					}); err != nil {
+						return fmt.Errorf("delete default commands (%s): %w", langCode, err)
+					}
+				}
 				commandSets := []*telego.SetMyCommandsParams{
 					{
 						Scope: &telego.BotCommandScopeAllPrivateChats{Type: telego.ScopeTypeAllPrivateChats},
@@ -383,7 +396,7 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 					{
 						Scope: &telego.BotCommandScopeAllChatAdministrators{Type: telego.ScopeTypeAllChatAdministrators},
 						Commands: []telego.BotCommand{
-							{Command: "linkgroup", Description: "Link this group or topic to creator", IsEphemeral: true},
+							{Command: "linkgroup", Description: "Link this group or topic to creator"},
 							{Command: "unlinkgroup", Description: "Unlink this group from creator", IsEphemeral: true},
 						},
 					},
@@ -391,7 +404,7 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 						Scope:        &telego.BotCommandScopeAllChatAdministrators{Type: telego.ScopeTypeAllChatAdministrators},
 						LanguageCode: "it",
 						Commands: []telego.BotCommand{
-							{Command: "linkgroup", Description: "Collega questo gruppo o topic", IsEphemeral: true},
+							{Command: "linkgroup", Description: "Collega questo gruppo o topic"},
 							{Command: "unlinkgroup", Description: "Scollega questo gruppo", IsEphemeral: true},
 						},
 					},

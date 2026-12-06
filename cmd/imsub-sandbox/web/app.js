@@ -196,7 +196,7 @@ function renderTimeline(container, msgs, chatID, actorID) {
         ${m.buttons.map(row => `<tr>${row.map(b => `
           <td class="bot_button_row">
             <div class="bot_button ${escapeHTML(b.style || "")} ${b.kind === "disabled" ? "disabled" : ""}">
-              <a href="#" class="sim_btn" data-msg="${m.id}" data-chat="${chatID}" data-kind="${escapeHTML(b.kind)}" data-target="${escapeHTML(b.target || "")}">
+              <a href="#" class="sim_btn" data-msg="${m.id}" data-chat="${chatID}" data-ephemeral-user="${m.ephemeral_user_id || 0}" data-kind="${escapeHTML(b.kind)}" data-target="${escapeHTML(b.target || "")}">
                 <div class="bot_button_label">${b.icon_custom_emoji_id ? '<span class="bot_button_icon"></span>' : ''}${escapeHTML(b.text)}</div>
               </a>
             </div>
@@ -245,6 +245,20 @@ function renderTimeline(container, msgs, chatID, actorID) {
         const oauthPrefix = state.public_url + "/auth/start/";
         if (target.startsWith(oauthPrefix)) {
           openOAuthModal(decodeURIComponent(target.slice(oauthPrefix.length)));
+          return;
+        }
+        const botUsername = state.telegram?.bot_user?.username || "";
+        const deepLinkPrefix = botUsername ? `https://t.me/${botUsername}?start=` : "";
+        if (deepLinkPrefix && target.startsWith(deepLinkPrefix)) {
+          const payload = decodeURIComponent(target.slice(deepLinkPrefix.length));
+          const ephUID = Number(a.dataset.ephemeralUser || 0);
+          const clicker = ephUID > 0
+            ? ephUID
+            : (cid < 0 ? Number(document.getElementById("groupSenderSelect").value || selectedUserID) : selectedUserID);
+          selectedUserID = clicker;
+          state = await api("/api/message", { user_id: clicker, chat_id: clicker, text: "/start " + payload });
+          showToast(`Opened /start ${payload} in DM for user ${clicker}`);
+          renderAll();
           return;
         }
         if (target.startsWith("https://t.me/+sandbox_")) {

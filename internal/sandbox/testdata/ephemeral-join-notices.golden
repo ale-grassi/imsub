@@ -29,7 +29,7 @@ MEMBERS: 100:creator, 300:left, 400:member, 500:member, 999:administrator
     BTNS: Refresh(callback:creator:refresh) | Delete my data(callback:reset:open)
   #4 ImSub: <tg-emoji emoji-id="5271604874419647061">🔗</tg-emoji> <b>Link a Telegram group</b>\n\nTap <b>Choose a Telegram group</b> below to pick a group where you are an admin. Telegram will add ImSub and grant the required admin permissions automatically.\n\n<i>For forum groups with topics, add ImSub to the group and run <code>/linkgroup</code> inside the topic instead.</i>
     REQ_CHAT: Choose a Telegram group(req=1)
-  #6 ImSub: <tg-emoji emoji-id="5386367538735104399">⏳</tg-emoji> <b>Checking group settings...</b>
+  #6 ImSub [deleted]: <tg-emoji emoji-id="5386367538735104399">⏳</tg-emoji> <b>Checking group settings...</b>
   #7 ImSub [edited]: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Group policy saved</b>\n\n<b>Group:</b> VIP Lounge\n<b>Unverified members:</b> Remove now\n\n<tg-emoji emoji-id="5341715473882955310">⚙️</tg-emoji> <b>Group settings</b>\n\n<b>Current data</b>\n<b>Group:</b> VIP Lounge\n<b>Unverified members:</b> Remove now\n<b>Current language:</b> 🇬🇧 English\n<b>Member tags:</b> Disabled
     BTNS: Change policy(callback:creator:open:policy:-1001)
     BTNS: Change language(callback:creator:open:language:-1001)

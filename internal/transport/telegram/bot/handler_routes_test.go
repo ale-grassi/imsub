@@ -1945,3 +1945,138 @@ func TestRegisterTelegramHandlersStartDeepLinks(t *testing.T) {
 	h.assertSendMessageHasCallback(t, body, creatorGroupExecuteWithActionCallback(-10082, core.CreatorResetKeepMembers))
 	h.assertSendMessageHasCallback(t, body, creatorGroupExecuteWithActionCallback(-10082, core.CreatorResetKickTrackedMembers))
 }
+
+func TestRegisterTelegramHandlersChatMemberRestrictedNonMemberAndPermissionEdit(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.caller.setBotUserID()
+	h.caller.setChatAdministrators(json.RawMessage(`[
+		{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}}
+	]`))
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -10083,
+		CreatorID: "creator-1",
+		GroupName: "VIP",
+		Policy:    core.GroupPolicyObserve,
+	})
+
+	// Restricted with IsMember == false is a left/non-member, not a join.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 130,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10083, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 77},
+			OldChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 705, FirstName: "Bob"},
+			},
+			NewChatMember: &telego.ChatMemberRestricted{
+				Status:   telego.MemberStatusRestricted,
+				IsMember: false,
+				User:     telego.User{ID: 705, FirstName: "Bob"},
+			},
+		},
+	})
+	if h.caller.lastSendMessageBody() != nil {
+		t.Fatalf("restricted non-member triggered sendMessage: %s", h.caller.lastSendMessageBody())
+	}
+
+	// Muting an already-present unverified member (member -> restricted IsMember=true)
+	// must NOT re-announce them as a fresh join.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 131,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10083, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 77},
+			OldChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 706, FirstName: "Eve"},
+			},
+			NewChatMember: &telego.ChatMemberRestricted{
+				Status:   telego.MemberStatusRestricted,
+				IsMember: true,
+				User:     telego.User{ID: 706, FirstName: "Eve"},
+			},
+		},
+	})
+	if h.caller.lastSendMessageBody() != nil {
+		t.Fatalf("existing member permission edit triggered join notice: %s", h.caller.lastSendMessageBody())
+	}
+}
+
+func TestRegisterTelegramHandlersCreatorChatSharedRejectsWrongRequestIDAndChannel(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.caller.setBotUserID()
+	h.store.setOwnedCreator(core.Creator{
+		ID:              "creator-1",
+		TwitchLogin:     "streamer",
+		OwnerTelegramID: 77,
+	})
+
+	// Wrong RequestID must be ignored completely (no sendMessage).
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 132,
+		Message: &telego.Message{
+			MessageID: 60,
+			Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			From:      &telego.User{ID: 77, LanguageCode: "en"},
+			ChatShared: &telego.ChatShared{
+				RequestID: 999,
+				ChatID:    -10084,
+				Title:     "Wrong Request",
+			},
+		},
+	})
+	if h.caller.lastSendMessageBody() != nil {
+		t.Fatalf("wrong RequestID triggered sendMessage: %s", h.caller.lastSendMessageBody())
+	}
+
+	// Broadcast channel must be rejected even with matching RequestID.
+	h.caller.mu.Lock()
+	h.caller.getChatResult = json.RawMessage(`{"id":-10085,"type":"channel","title":"Announcements"}`)
+	h.caller.mu.Unlock()
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 133,
+		Message: &telego.Message{
+			MessageID: 61,
+			Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			From:      &telego.User{ID: 77, LanguageCode: "en"},
+			ChatShared: &telego.ChatShared{
+				RequestID: int(requestChatLinkGroupID),
+				ChatID:    -10085,
+				Title:     "Announcements",
+			},
+		},
+	})
+	body := parseSendMessageRequest(t, h.caller.lastSendMessageBody())
+	if !strings.Contains(body.Text, "Use this command in a group") {
+		t.Fatalf("channel rejection text = %q, want group-only error", body.Text)
+	}
+}
+
+func TestRegisterTelegramHandlersMigrateFromChatIDDoesNotTriggerGroupMessage(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:    -1000000000086,
+		CreatorID: "creator-1",
+		GroupName: "Upgraded VIP",
+		Policy:    core.GroupPolicyKick,
+	})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 134,
+		Message: &telego.Message{
+			MessageID:         70,
+			Chat:              telego.Chat{ID: -1000000000086, Type: telego.ChatTypeSupergroup},
+			From:              &telego.User{ID: 77, FirstName: "Owner"},
+			MigrateFromChatID: -86,
+		},
+	})
+	// Must NOT call banChatMember or sendMessage for the paired migration service message.
+	h.caller.assertExactMethods(t)
+}

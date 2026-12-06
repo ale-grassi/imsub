@@ -23,6 +23,18 @@ For interactive state diagrams and end-to-end sequences, see [docs/flows.md](flo
 
 | Command | Scope | Language | Ephemeral | Description |
 |---|---|---|---|---|
+| `/start` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | Open viewer dashboard |
+| `/creator` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | Manage creator setup & groups |
+| `/reset` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | Delete your linked data |
+| `/info` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | About ImSub & export data |
+| `/start` | `BotCommandScopeAllPrivateChats` | `it` | no | Apri dashboard viewer |
+| `/creator` | `BotCommandScopeAllPrivateChats` | `it` | no | Gestisci setup creator e gruppi |
+| `/reset` | `BotCommandScopeAllPrivateChats` | `it` | no | Elimina i tuoi dati collegati |
+| `/info` | `BotCommandScopeAllPrivateChats` | `it` | no | Info su ImSub ed esporta dati |
+| `/linkgroup` | `BotCommandScopeAllChatAdministrators` | `default (en)` | no | Link this group or topic to creator |
+| `/unlinkgroup` | `BotCommandScopeAllChatAdministrators` | `default (en)` | yes | Unlink this group from creator |
+| `/linkgroup` | `BotCommandScopeAllChatAdministrators` | `it` | no | Collega questo gruppo o topic |
+| `/unlinkgroup` | `BotCommandScopeAllChatAdministrators` | `it` | yes | Scollega questo gruppo |
 
 ## Callback Grammar
 

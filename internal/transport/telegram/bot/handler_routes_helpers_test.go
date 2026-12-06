@@ -153,6 +153,9 @@ func (h routeTestHarness) handleUpdate(t *testing.T, update telego.Update) {
 	if err := h.baseGroup.HandleUpdate(t.Context(), h.bot, update); err != nil {
 		t.Fatalf("HandleUpdate(%+v) error = %v, want nil", update, err)
 	}
+	if err := h.controller.WaitBackground(t.Context()); err != nil {
+		t.Fatalf("WaitBackground() after HandleUpdate error = %v, want nil", err)
+	}
 }
 
 func (h routeTestHarness) assertOAuthPromptSaved(t *testing.T, wantCalls int, wantMode core.OAuthMode, wantUserID int64, wantPromptMessageID int) {
@@ -360,7 +363,7 @@ func (c *routeTestCaller) Call(_ context.Context, url string, data *telegoapi.Re
 				"chat": {"id": 1, "type": "private"}
 			}`),
 		}, nil
-	case "answerCallbackQuery", "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "setChatMemberTag":
+	case "answerCallbackQuery", "approveChatJoinRequest", "declineChatJoinRequest", "banChatMember", "unbanChatMember", "setChatMemberTag", "deleteMessage":
 		return &telegoapi.Response{
 			Ok:     true,
 			Result: json.RawMessage(`true`),

@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -82,12 +83,25 @@ func TestMigrateManagedGroupMovesGroupAndAllIndices(t *testing.T) {
 	}
 
 	untracked, err := s.ListUntrackedGroupMembers(ctx, newChatID)
-	if err != nil || len(untracked) != 1 || untracked[0].TelegramUserID != 300 {
-		t.Fatalf("ListUntrackedGroupMembers(new) = (%+v, %v), want user 300", untracked, err)
+	if err != nil || len(untracked) != 1 || untracked[0].TelegramUserID != 300 || untracked[0].ChatID != newChatID {
+		t.Fatalf("ListUntrackedGroupMembers(new) = (%+v, %v), want user 300 with chat_id=%d", untracked, err, newChatID)
+	}
+	rawMetaChatID, err := s.rdb.HGet(ctx, keyTrackedGroupMemberMeta(newChatID, 300), "group_chat_id").Result()
+	if err != nil || rawMetaChatID != strconv.FormatInt(newChatID, 10) {
+		t.Fatalf("migrated meta group_chat_id = (%q, %v), want %d", rawMetaChatID, err, newChatID)
 	}
 
 	tags, err := s.ListManagedMemberTags(ctx, newChatID)
-	if err != nil || len(tags) != 1 || tags[0].TelegramUserID != 200 || tags[0].Tag != "BobSub" {
-		t.Fatalf("ListManagedMemberTags(new) = (%+v, %v), want BobSub for 200", tags, err)
+	if err != nil || len(tags) != 1 || tags[0].TelegramUserID != 200 || tags[0].Tag != "BobSub" || tags[0].ChatID != newChatID {
+		t.Fatalf("ListManagedMemberTags(new) = (%+v, %v), want BobSub for 200 with chat_id=%d", tags, err, newChatID)
+	}
+	rawTagChatID, err := s.rdb.HGet(ctx, keyManagedMemberTag(newChatID, 200), "chat_id").Result()
+	if err != nil || rawTagChatID != strconv.FormatInt(newChatID, 10) {
+		t.Fatalf("migrated tag chat_id = (%q, %v), want %d", rawTagChatID, err, newChatID)
+	}
+
+	// Second call (e.g. paired migrate_from_chat_id) must be an idempotent no-op.
+	if _, ok, err := s.MigrateManagedGroup(ctx, oldChatID, newChatID); err != nil || ok {
+		t.Fatalf("second MigrateManagedGroup() = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
 }

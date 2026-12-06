@@ -194,6 +194,9 @@ type Bot struct {
 	dauLastTracked     map[int64]time.Time
 	dauThrottleSweptAt time.Time
 
+	groupAdminsMu sync.RWMutex
+	groupAdmins   map[int64]cachedGroupAdmins
+
 	now func() time.Time
 }
 

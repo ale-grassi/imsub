@@ -85,6 +85,42 @@ func TestEnforceLapsedMembersFiltersEligibleAndDeduplicates(t *testing.T) {
 	}
 }
 
+func TestEnforceLapsedMembersContinuesAndJoinsErrors(t *testing.T) {
+	t.Parallel()
+
+	store := &lapsedFakeStore{
+		groups:  []ManagedGroup{{ChatID: -1001, CreatorID: "c1"}},
+		tracked: map[int64][]int64{-1001: {201, 202}},
+		identities: map[int64]UserIdentity{
+			201: {TelegramUserID: 201, TwitchUserID: "tw-fail", TwitchLogin: "fail"},
+			202: {TelegramUserID: 202, TwitchUserID: "tw-ok", TwitchLogin: "ok"},
+		},
+	}
+
+	var enforced []string
+	err := EnforceLapsedMembers(
+		t.Context(),
+		store,
+		nil,
+		func(_ context.Context, _, _, twitchUserID, _ string) error {
+			enforced = append(enforced, twitchUserID)
+			if twitchUserID == "tw-fail" {
+				return errors.New("telegram 429")
+			}
+			return nil
+		},
+		slog.New(slog.DiscardHandler),
+		Creator{ID: "c1", TwitchLogin: "alice", OwnerTelegramID: 100},
+	)
+	if err == nil {
+		t.Fatal("EnforceLapsedMembers() error = nil, want joined enforcement error")
+	}
+	want := []string{"tw-fail", "tw-ok"}
+	if !slices.Equal(enforced, want) {
+		t.Fatalf("enforced = %v, want %v (must continue after first failure)", enforced, want)
+	}
+}
+
 func TestReconcilerPostSyncHookRunsOnlyAfterSuccessfulDump(t *testing.T) {
 	t.Parallel()
 

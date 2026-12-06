@@ -205,6 +205,7 @@ func (s *CreatorBlocklistService) HandleBanEvent(ctx context.Context, creatorID,
 	if err := s.store.AddCreatorBlockedUser(ctx, creatorID, twitchUserID); err != nil {
 		return fmt.Errorf("add creator blocked user: %w", err)
 	}
+	s.clearPendingGrace(ctx, creatorID, twitchUserID)
 	groups, err := s.store.ListManagedGroupsByCreator(ctx, creator.ID)
 	if err != nil {
 		return fmt.Errorf("list managed groups by creator: %w", err)
@@ -276,6 +277,7 @@ func (s *CreatorBlocklistService) enforceBlockedBatch(ctx context.Context, creat
 	}
 
 	for _, twitchUserID := range twitchUserIDs {
+		s.clearPendingGrace(ctx, creatorID, twitchUserID)
 		telegramUserID, ok := resolved[twitchUserID]
 		if !ok {
 			continue
@@ -322,6 +324,18 @@ func (s *CreatorBlocklistService) enforceBlockedUser(ctx context.Context, creato
 	}
 	s.emitBlocklistEnforcement(ctx, creatorID, "ok", enforcedGroups)
 	return nil
+}
+
+func (s *CreatorBlocklistService) clearPendingGrace(ctx context.Context, creatorID, twitchUserID string) {
+	deleter, ok := s.store.(interface {
+		DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error
+	})
+	if !ok {
+		return
+	}
+	if err := deleter.DeleteSubscriptionEndGrace(ctx, creatorID, twitchUserID); err != nil {
+		s.log.Warn("delete pending subscription-end grace for blocked user failed", "creator_id", creatorID, "twitch_user_id", twitchUserID, "error", err)
+	}
 }
 
 func (s *CreatorBlocklistService) refreshCreatorAccessToken(ctx context.Context, creator Creator) (Creator, error) {

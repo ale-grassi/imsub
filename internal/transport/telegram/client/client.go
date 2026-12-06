@@ -32,17 +32,19 @@ type MessageOptions struct {
 	Markup             *telego.InlineKeyboardMarkup
 	// ReplyMarkup sends any Telegram ReplyMarkup (e.g. ReplyKeyboardMarkup or
 	// ReplyKeyboardRemove). When set on Send, it takes precedence over Markup.
-	ReplyMarkup      telego.ReplyMarkup
-	DisablePreview   bool
-	EnablePreview    bool
-	MessageThreadID  int
-	ReplyToMessageID int
+	ReplyMarkup               telego.ReplyMarkup
+	DisablePreview            bool
+	EnablePreview             bool
+	MessageThreadID           int
+	ReplyToMessageID          int
+	ReplyToEphemeralMessageID int
 	// EphemeralUserID sends a Bot API 10.2 ephemeral message visible only to
 	// this Telegram user. Send returns 0 for ephemeral messages so their
 	// separate EphemeralMessageID namespace cannot be passed to Edit/Delete.
 	EphemeralUserID int64
 	// EphemeralStrict disables the public-message fallback when Telegram
-	// rejects an ephemeral send (e.g. offline recipient or unsupported chat).
+	// rejects an ephemeral send (e.g. offline recipient or unsupported chat),
+	// and suppresses the send entirely when EphemeralUserID <= 0.
 	EphemeralStrict bool
 }
 
@@ -121,8 +123,21 @@ func isEphemeralSendRejected(err error) bool {
 // Send sends a Telegram message and returns its message ID, or 0 on failure or
 // when sending an ephemeral message (whose ID lives in a separate namespace).
 func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *MessageOptions) int {
+	messageID, _ := c.SendWithStatus(ctx, chatID, text, opts)
+	return messageID
+}
+
+// SendWithStatus sends a Telegram message and returns its editable message ID
+// along with whether Telegram accepted the send. For Bot API 10.2 ephemeral
+// messages, ok is true while messageID is 0 because ephemeral IDs live in a
+// separate namespace that cannot be passed to Edit or Delete.
+func (c *Client) SendWithStatus(ctx context.Context, chatID int64, text string, opts *MessageOptions) (int, bool) {
 	if c == nil || c.bot == nil {
-		return 0
+		return 0, false
+	}
+	if opts != nil && opts.EphemeralStrict && opts.EphemeralUserID <= 0 {
+		c.logger.Debug("Strict ephemeral send skipped; missing receiver user ID", "chat_id", chatID)
+		return 0, false
 	}
 	text = transformOutgoingText(text, opts)
 	params := tu.Message(tu.ID(chatID), text)
@@ -145,7 +160,10 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 		if opts.MessageThreadID > 0 {
 			params.WithMessageThreadID(opts.MessageThreadID)
 		}
-		if opts.ReplyToMessageID > 0 {
+		if opts.ReplyToEphemeralMessageID > 0 && opts.EphemeralUserID > 0 {
+			params.WithReplyParameters((&telego.ReplyParameters{}).
+				WithEphemeralMessageID(opts.ReplyToEphemeralMessageID))
+		} else if opts.ReplyToMessageID > 0 {
 			params.WithReplyParameters((&telego.ReplyParameters{}).
 				WithMessageID(opts.ReplyToMessageID).
 				WithAllowSendingWithoutReply())
@@ -158,21 +176,24 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 	if c.limiter != nil {
 		if err := c.limiter.Wait(ctx, chatID); err != nil {
 			c.logger.Warn("Send message rate limit wait failed", "chat_id", chatID, "error", err)
-			return 0
+			return 0, false
 		}
 	}
 	msg, err := c.bot.SendMessage(ctx, params)
 	if err != nil && params.EphemeralMessageParameters != nil && isEphemeralSendRejected(err) {
 		if opts.EphemeralStrict {
 			c.logger.Debug("Strict ephemeral send rejected; skipping public fallback", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
-			return 0
+			return 0, false
 		}
 		c.logger.Debug("Ephemeral send rejected; retrying as standard message", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
 		params.EphemeralMessageParameters = nil
+		if opts.ReplyToEphemeralMessageID > 0 {
+			params.ReplyParameters = nil
+		}
 		if c.limiter != nil {
 			if waitErr := c.limiter.Wait(ctx, chatID); waitErr != nil {
 				c.logger.Warn("Send message fallback rate limit wait failed", "chat_id", chatID, "error", waitErr)
-				return 0
+				return 0, false
 			}
 		}
 		msg, err = c.bot.SendMessage(ctx, params)
@@ -182,12 +203,12 @@ func (c *Client) Send(ctx context.Context, chatID int64, text string, opts *Mess
 			c.logger.Warn("Send message failed", "chat_id", chatID, "error", err)
 		}
 		c.emitTelegramAPIError(ctx, "send_message", err)
-		return 0
+		return 0, false
 	}
 	if msg == nil {
-		return 0
+		return 0, false
 	}
-	return msg.MessageID
+	return msg.MessageID, true
 }
 
 // Edit edits a Telegram message in place and returns the edited message ID, or 0 on failure.
@@ -231,13 +252,21 @@ func (c *Client) Edit(ctx context.Context, chatID int64, messageID int, text str
 
 // Reply edits when messageID != 0, otherwise sends a new message.
 func (c *Client) Reply(ctx context.Context, chatID int64, messageID int, text string, opts *MessageOptions) int {
+	replyID, _ := c.ReplyWithStatus(ctx, chatID, messageID, text, opts)
+	return replyID
+}
+
+// ReplyWithStatus edits when messageID != 0, otherwise sends a new message,
+// reporting whether Telegram accepted the edit or send.
+func (c *Client) ReplyWithStatus(ctx context.Context, chatID int64, messageID int, text string, opts *MessageOptions) (int, bool) {
 	if messageID != 0 {
 		if c == nil || c.bot == nil {
-			return messageID
+			return messageID, true
 		}
-		return c.Edit(ctx, chatID, messageID, text, opts)
+		edited := c.Edit(ctx, chatID, messageID, text, opts)
+		return edited, edited != 0
 	}
-	return c.Send(ctx, chatID, text, opts)
+	return c.SendWithStatus(ctx, chatID, text, opts)
 }
 
 // Delete deletes a Telegram message.

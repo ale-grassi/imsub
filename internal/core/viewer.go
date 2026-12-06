@@ -253,15 +253,26 @@ func (r *viewerEligibilityResolver) resolveActiveCreators(ctx context.Context, a
 		}
 		if !eligible {
 			inGrace := false
-			if graceChecker, ok := r.store.(interface {
-				HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
-			}); ok {
-				pending, graceErr := graceChecker.HasPendingSubscriptionEndGrace(ctx, item.Creator.ID, twitchUserID)
-				if graceErr != nil {
-					r.log.Warn("check pending subscription-end grace failed", "creator_id", item.Creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
-					inGrace = true
+			blocked := false
+			if item.Creator.BlocklistSyncEnabled {
+				isBlocked, blockErr := r.store.IsCreatorBlocked(ctx, item.Creator.ID, twitchUserID)
+				if blockErr != nil {
+					r.log.Warn("check creator blocked before grace fallback failed", "creator_id", item.Creator.ID, "telegram_user_id", telegramUserID, "error", blockErr)
 				} else {
-					inGrace = pending
+					blocked = isBlocked
+				}
+			}
+			if !blocked {
+				if graceChecker, ok := r.store.(interface {
+					HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+				}); ok {
+					pending, graceErr := graceChecker.HasPendingSubscriptionEndGrace(ctx, item.Creator.ID, twitchUserID)
+					if graceErr != nil {
+						r.log.Warn("check pending subscription-end grace failed", "creator_id", item.Creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
+						inGrace = true
+					} else {
+						inGrace = pending
+					}
 				}
 			}
 			if !inGrace {

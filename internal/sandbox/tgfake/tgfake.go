@@ -588,12 +588,16 @@ func (c *Client) BuildChatSharedUpdate(userID int64, requestID int32, sharedChat
 	if c.members[sharedChatID] == nil {
 		c.members[sharedChatID] = make(map[int64]Member)
 	}
-	c.members[sharedChatID][c.botUser.ID] = Member{
-		UserID:             c.botUser.ID,
-		Status:             telego.MemberStatusAdministrator,
-		CanInviteUsers:     true,
-		CanRestrictMembers: true,
-		CanManageTags:      grantManageTags,
+	callerMember := c.members[sharedChatID][userID]
+	if callerMember.Status == telego.MemberStatusCreator || callerMember.Status == telego.MemberStatusAdministrator {
+		existingBot := c.members[sharedChatID][c.botUser.ID]
+		c.members[sharedChatID][c.botUser.ID] = Member{
+			UserID:             c.botUser.ID,
+			Status:             telego.MemberStatusAdministrator,
+			CanInviteUsers:     true,
+			CanRestrictMembers: true,
+			CanManageTags:      existingBot.CanManageTags || grantManageTags,
+		}
 	}
 	c.nextMsgID++
 	c.nextUpdateID++
@@ -720,7 +724,7 @@ func (c *Client) Call(_ context.Context, rawURL string, data *telegoapi.RequestD
 		return c.handleSetChatMemberTagLocked(data)
 	case "setMyCommands":
 		return c.handleSetMyCommandsLocked(data)
-	case "setMyShortDescription", "setMyDescription", "setMySettings", "setWebhook":
+	case "deleteMyCommands", "setMyShortDescription", "setMyDescription", "setMySettings", "setWebhook":
 		c.logCallLocked(method, "", true, "", false)
 		return okResponse(true), nil
 	default:

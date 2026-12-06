@@ -52,6 +52,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -79,6 +80,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupReplyView(lang, msgGroupNotAdmin, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -99,6 +101,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupReplyView(lang, msgGroupNotCreator, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -107,6 +110,7 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		view := buildGroupPermissionsBlockedView(lang, msg.MessageID)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
@@ -273,17 +277,25 @@ func (c *Bot) onUnregisterCommand(ctx *tghandler.Context, msg telego.Message) er
 		c.log().Warn("OwnedCreatorForUser failed before unregister prompt", "chat_id", msg.Chat.ID, "owner_telegram_id", msg.From.ID, "error", err)
 		return nil
 	}
+	ephemeralUID := ephemeralReplyUserID(msg)
+	if ephemeralUID == 0 {
+		setTelegramCommandResponseResult(ctx, "ignored")
+		c.observeTelegramCommandResponse(ctx, "ignored")
+		return nil
+	}
 	if !ok || group.CreatorID != creator.ID {
-		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+		view.opts.EphemeralUserID = ephemeralUID
 		view.opts.EphemeralStrict = true
+		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
 
 	prompt := buildGroupUnlinkDMPromptView(lang, msg.MessageID, msg.Chat.ID, singleManagedGroupLabel(group), c.botUsername(ctx))
 	prompt.opts.MessageThreadID = threadID
-	prompt.opts.EphemeralUserID = ephemeralReplyUserID(msg)
+	prompt.opts.EphemeralUserID = ephemeralUID
 	prompt.opts.EphemeralStrict = true
+	prompt.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
 	c.sendMsg(ctx, msg.Chat.ID, prompt.text, &prompt.opts)
 	return nil
 }

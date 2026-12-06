@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -51,14 +52,43 @@ type stripedLocks struct {
 	stripes [writeLockStripeCount]sync.Mutex
 }
 
-func (l *stripedLocks) lockInt64(namespace uint8, key int64) func() {
+type stripeKey struct {
+	namespace uint8
+	intKey    int64
+}
+
+func stripeIndexInt64(namespace uint8, key int64) uint32 {
 	var buf [24]byte
 	buf[0] = namespace
 	h := fnv.New32a()
 	_, _ = h.Write(strconv.AppendInt(buf[:1], key, 10))
-	idx := h.Sum32() % writeLockStripeCount
+	return h.Sum32() % writeLockStripeCount
+}
+
+func (l *stripedLocks) lockInt64(namespace uint8, key int64) func() {
+	idx := stripeIndexInt64(namespace, key)
 	l.stripes[idx].Lock()
 	return l.stripes[idx].Unlock
+}
+
+// lockInt64s acquires multiple striped locks in deterministic ascending stripe
+// order (deduplicating colliding stripes) so callers that span two chat IDs
+// cannot deadlock against concurrent single-key mutations.
+func (l *stripedLocks) lockInt64s(keys ...stripeKey) func() {
+	indices := make([]uint32, 0, len(keys))
+	for _, k := range keys {
+		indices = append(indices, stripeIndexInt64(k.namespace, k.intKey))
+	}
+	slices.Sort(indices)
+	indices = slices.Compact(indices)
+	for _, idx := range indices {
+		l.stripes[idx].Lock()
+	}
+	return func() {
+		for i := len(indices) - 1; i >= 0; i-- {
+			l.stripes[indices[i]].Unlock()
+		}
+	}
 }
 
 func (l *stripedLocks) lockString(namespace uint8, key string) func() {

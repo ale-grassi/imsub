@@ -16,6 +16,7 @@ const (
 
 type subscriptionEndService interface {
 	PrepareEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) (core.PreparedEnd, error)
+	PrepareEndFromReconcile(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) (core.PreparedEnd, error)
 	CancelGrace(ctx context.Context, broadcasterID, twitchUserID string) error
 }
 
@@ -36,9 +37,23 @@ func NewSubscriptionEndUseCase(svc subscriptionEndService, sink events.EventSink
 	return &SubscriptionEndUseCase{svc: svc, events: events.EnsureSink(sink)}
 }
 
-// Prepare resolves transport-ready side effects for a sub-end event.
+// Prepare resolves transport-ready side effects for a webhook sub-end event.
 func (u *SubscriptionEndUseCase) Prepare(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) (SubscriptionEndResult, error) {
-	res, err := u.svc.PrepareEnd(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	return u.runPrepare(ctx, func() (core.PreparedEnd, error) {
+		return u.svc.PrepareEnd(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	})
+}
+
+// PrepareFromReconcile resolves transport-ready side effects for a lapsed
+// subscriber detected during reconciliation without deleting subscriber state.
+func (u *SubscriptionEndUseCase) PrepareFromReconcile(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) (SubscriptionEndResult, error) {
+	return u.runPrepare(ctx, func() (core.PreparedEnd, error) {
+		return u.svc.PrepareEndFromReconcile(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
+	})
+}
+
+func (u *SubscriptionEndUseCase) runPrepare(ctx context.Context, fn func() (core.PreparedEnd, error)) (SubscriptionEndResult, error) {
+	res, err := fn()
 	if err != nil {
 		u.recordResult(ctx, subscriptionEndResultFailed)
 		return SubscriptionEndResult{ResultLabel: subscriptionEndResultFailed}, fmt.Errorf("prepare subscription end: %w", err)

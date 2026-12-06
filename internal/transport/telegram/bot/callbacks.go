@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"imsub/internal/core"
-	"imsub/internal/platform/i18n"
 )
 
 type callbackDomain string
@@ -166,15 +165,15 @@ var callbackRoutes = []callbackRoute{
 		target: creatorCallbackTargetLanguage,
 		arity:  5,
 		decode: func(parts []string, a *callbackAction) bool {
-			lang := i18n.NormalizeLanguage(parts[3])
-			if !validGroupLanguage(lang) {
+			raw := strings.ToLower(strings.TrimSpace(parts[3]))
+			if !validGroupLanguage(raw) {
 				return false
 			}
 			chatID, ok := parseNonZeroInt64(parts[4])
 			if !ok {
 				return false
 			}
-			a.language = lang
+			a.language = raw
 			a.chatID = chatID
 			return true
 		},
@@ -254,6 +253,17 @@ var callbackRoutes = []callbackRoute{
 
 	// Reset (2-step, origin-free) & GDPR data export
 	{domain: callbackDomainReset, verb: callbackVerbOpen, arity: 2},
+	{
+		// Decode-only compatibility alias for pre-deploy messages carrying
+		// reset:open:<origin> buttons.
+		domain: callbackDomainReset,
+		verb:   callbackVerbOpen,
+		arity:  3,
+		match:  func(callbackAction) bool { return false },
+		decode: func(parts []string, _ *callbackAction) bool {
+			return parts[2] == "viewer" || parts[2] == "creator" || parts[2] == "reset"
+		},
+	},
 	{domain: callbackDomainReset, verb: callbackVerbBack, arity: 2},
 	{domain: callbackDomainReset, verb: callbackVerbMenu, arity: 2},
 	{domain: callbackDomainReset, verb: callbackVerbExport, arity: 2},

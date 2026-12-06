@@ -51,6 +51,7 @@ type fakeMemberCleanupStore struct {
 type fakeSubscriptionGraceStore struct {
 	listDueFn             func(ctx context.Context, now time.Time, limit int64) ([]core.PendingSubscriptionEndGrace, error)
 	claimFn               func(ctx context.Context, jobID string, ttl time.Duration) (bool, error)
+	upsertFn              func(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error)
 	deleteFn              func(ctx context.Context, creatorID, twitchUserID string) error
 	isSubscriberFn        func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	listManagedGroupsByFn func(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
@@ -207,6 +208,13 @@ func (f *fakeSubscriptionGraceStore) ClaimSubscriptionEndGrace(ctx context.Conte
 		return f.claimFn(ctx, jobID, ttl)
 	}
 	return true, nil
+}
+
+func (f *fakeSubscriptionGraceStore) UpsertSubscriptionEndGrace(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error) {
+	if f.upsertFn != nil {
+		return f.upsertFn(ctx, job)
+	}
+	return job, nil
 }
 
 func (f *fakeSubscriptionGraceStore) DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error {
@@ -1122,6 +1130,7 @@ func TestSubscriptionGraceTaskRetainsJobWhenKickFails(t *testing.T) {
 	t.Parallel()
 
 	deleted := 0
+	var rescheduled core.PendingSubscriptionEndGrace
 	store := &fakeSubscriptionGraceStore{
 		listDueFn: func(_ context.Context, now time.Time, _ int64) ([]core.PendingSubscriptionEndGrace, error) {
 			return []core.PendingSubscriptionEndGrace{{
@@ -1134,6 +1143,10 @@ func TestSubscriptionGraceTaskRetainsJobWhenKickFails(t *testing.T) {
 				Language:       "en",
 				DueAt:          now.Add(-time.Minute),
 			}}, nil
+		},
+		upsertFn: func(_ context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error) {
+			rescheduled = job
+			return job, nil
 		},
 		deleteFn: func(_ context.Context, _, _ string) error {
 			deleted++
@@ -1153,9 +1166,66 @@ func TestSubscriptionGraceTaskRetainsJobWhenKickFails(t *testing.T) {
 	if deleted != 0 {
 		t.Fatalf("deleted jobs = %d, want 0 so grace job is retried", deleted)
 	}
+	if rescheduled.Attempts != 1 || !rescheduled.DueAt.After(time.Now()) {
+		t.Fatalf("rescheduled = %+v, want Attempts=1 and backed-off DueAt in the future", rescheduled)
+	}
 	if len(notifier.results) != 0 {
 		t.Fatalf("notifications = %+v, want none until kicks succeed", notifier.results)
 	}
+}
+
+func TestSubscriptionGraceTaskExhaustsRetriesAndSkipsCompletedChats(t *testing.T) {
+	t.Parallel()
+
+	deleted := 0
+	var kickedChats []int64
+	store := &fakeSubscriptionGraceStore{
+		listDueFn: func(_ context.Context, now time.Time, _ int64) ([]core.PendingSubscriptionEndGrace, error) {
+			return []core.PendingSubscriptionEndGrace{{
+				ID:               "c1:u1",
+				CreatorID:        "c1",
+				CreatorLogin:     "creator",
+				TwitchUserID:     "u1",
+				TelegramUserID:   7,
+				ViewerLogin:      "viewer",
+				Language:         "en",
+				DueAt:            now.Add(-time.Minute),
+				Attempts:         subscriptionGraceMaxAttempts - 1,
+				CompletedChatIDs: []int64{100},
+			}}, nil
+		},
+		deleteFn: func(_ context.Context, _, _ string) error {
+			deleted++
+			return nil
+		},
+		listManagedGroupsByFn: func(_ context.Context, creatorID string) ([]core.ManagedGroup, error) {
+			return []core.ManagedGroup{
+				{ChatID: 100, CreatorID: creatorID},
+				{ChatID: 101, CreatorID: creatorID},
+			}, nil
+		},
+	}
+	kicker := groupKickerFunc(func(_ context.Context, chatID, _ int64, _ core.KickReason) error {
+		kickedChats = append(kickedChats, chatID)
+		return errors.New("persistent 500")
+	})
+	task := NewSubscriptionGraceTask(store, kicker, nil, nil, nil)
+
+	if err := task.Run(t.Context()); err == nil {
+		t.Fatal("Run() error = nil, want kick failure error")
+	}
+	if len(kickedChats) != 1 || kickedChats[0] != 101 {
+		t.Fatalf("kickedChats = %v, want [101] (skipping already-completed chat 100)", kickedChats)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted jobs = %d, want 1 after max attempts exhausted", deleted)
+	}
+}
+
+type groupKickerFunc func(ctx context.Context, groupChatID, telegramUserID int64, reason core.KickReason) error
+
+func (f groupKickerFunc) KickFromGroup(ctx context.Context, groupChatID, telegramUserID int64, reason core.KickReason) error {
+	return f(ctx, groupChatID, telegramUserID, reason)
 }
 
 type slowTask struct {

@@ -164,6 +164,52 @@ func TestSendEphemeralStrictNeverFallsBackToPublic(t *testing.T) {
 	}
 }
 
+func TestSendEphemeralStrictWithZeroUserNeverSendsPublic(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"sendMessage": json.RawMessage(`{"message_id":88,"date":0,"chat":{"id":-1001,"type":"group"}}`),
+		},
+	}
+	c := newTestClient(t, caller)
+
+	id, ok := c.SendWithStatus(t.Context(), -1001, "private-only notice", &MessageOptions{
+		EphemeralUserID: 0,
+		EphemeralStrict: true,
+	})
+	if id != 0 || ok {
+		t.Fatalf("SendWithStatus() = (%d, %v), want (0, false)", id, ok)
+	}
+	if len(caller.requests) != 0 {
+		t.Fatalf("sendMessage call count = %d, want 0 (must not leak public message)", len(caller.requests))
+	}
+}
+
+func TestSendWithStatusReportsOKForSuccessfulEphemeralMessage(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		results: map[string]json.RawMessage{
+			"sendMessage": json.RawMessage(`{"message_id":0,"ephemeral_message_id":42,"date":0,"chat":{"id":-1001,"type":"supergroup"}}`),
+		},
+	}
+	c := newTestClient(t, caller)
+
+	id, ok := c.SendWithStatus(t.Context(), -1001, "ephemeral reply", &MessageOptions{
+		EphemeralUserID:           77,
+		EphemeralStrict:           true,
+		ReplyToEphemeralMessageID: 19,
+	})
+	if id != 0 || !ok {
+		t.Fatalf("SendWithStatus() = (%d, %v), want (0, true)", id, ok)
+	}
+	rp, hasRP := caller.request["sendMessage"]["reply_parameters"].(map[string]any)
+	if !hasRP || rp["ephemeral_message_id"] != float64(19) {
+		t.Fatalf("reply_parameters = %#v, want ephemeral_message_id=19", caller.request["sendMessage"]["reply_parameters"])
+	}
+}
+
 func TestSendSupportsCustomReplyMarkup(t *testing.T) {
 	t.Parallel()
 

@@ -290,16 +290,7 @@ func extractRegisteredCommands(fset *token.FileSet, file *ast.File) []registered
 
 func extractAdvertisedCommands(file *ast.File) []advertisedCommand {
 	var out []advertisedCommand
-	ast.Inspect(file, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		sel, ok := lit.Type.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "SetMyCommandsParams" {
-			return true
-		}
-		paramsLit := lit
+	parseParamsLit := func(paramsLit *ast.CompositeLit) {
 		scope := "default (all chats)"
 		lang := "default (en)"
 		var cmds []advertisedCommand
@@ -368,6 +359,33 @@ func extractAdvertisedCommands(file *ast.File) []advertisedCommand {
 			cmds[i].Scope = scope
 			cmds[i].Language = lang
 			out = append(out, cmds[i])
+		}
+	}
+
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.CompositeLit)
+		if !ok {
+			return true
+		}
+		if sel, ok := lit.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "SetMyCommandsParams" {
+			parseParamsLit(lit)
+			return false
+		}
+		arr, ok := lit.Type.(*ast.ArrayType)
+		if !ok {
+			return true
+		}
+		eltType := arr.Elt
+		if star, ok := eltType.(*ast.StarExpr); ok {
+			eltType = star.X
+		}
+		if sel, ok := eltType.(*ast.SelectorExpr); ok && sel.Sel.Name == "SetMyCommandsParams" {
+			for _, elt := range lit.Elts {
+				if elemLit := unwrapCompositeLit(elt); elemLit != nil {
+					parseParamsLit(elemLit)
+				}
+			}
+			return false
 		}
 		return true
 	})

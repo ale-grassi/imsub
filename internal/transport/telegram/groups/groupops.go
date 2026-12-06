@@ -134,8 +134,11 @@ func (c *Client) IsGroupMember(ctx context.Context, groupChatID, telegramUserID 
 	if err != nil {
 		return false
 	}
+	if restricted, ok := member.(*telego.ChatMemberRestricted); ok {
+		return restricted.IsMember
+	}
 	switch member.MemberStatus() {
-	case telego.MemberStatusMember, telego.MemberStatusAdministrator, telego.MemberStatusCreator, telego.MemberStatusRestricted:
+	case telego.MemberStatusMember, telego.MemberStatusAdministrator, telego.MemberStatusCreator:
 		return true
 	}
 	return false
@@ -178,6 +181,11 @@ func (c *Client) KickFromGroup(ctx context.Context, groupChatID int64, telegramU
 		OnlyIfBanned: true,
 	})
 	if err != nil {
+		if telegram.IsForbidden(err) || telegram.IsBadRequest(err) {
+			c.logger.Warn("unban after kick returned permanent telegram error; treating kick as completed", "group_chat_id", groupChatID, "telegram_user_id", telegramUserID, "error", err)
+			c.recordKick(ctx, reason, "ok")
+			return nil
+		}
 		c.recordKick(ctx, reason, "failed")
 		return fmt.Errorf("unban chat member: %w", err)
 	}

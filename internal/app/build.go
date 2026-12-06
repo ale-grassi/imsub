@@ -263,7 +263,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	eventSubSvc.SetNotifier(flowController)
 	blocklistSvc.SetNotifier(flowController)
 	reconcileSvc.SetPostSyncHook(func(ctx context.Context, creator core.Creator) error {
-		return core.EnforceLapsedMembers(ctx, s, godAccess, flowController.HandleSubscriptionEnd, logger, creator)
+		return core.EnforceLapsedMembers(ctx, s, godAccess, flowController.HandleReconciledSubscriptionEnd, logger, creator)
 	})
 	flowController.RegisterTelegramHandlers()
 

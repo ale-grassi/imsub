@@ -26,16 +26,18 @@ func (g SubscriptionEndGrace) Enabled() bool {
 // PendingSubscriptionEndGrace captures a delayed removal scheduled after a
 // subscription-end event.
 type PendingSubscriptionEndGrace struct {
-	ID             string    `json:"id"`
-	CreatorID      string    `json:"creator_id"`
-	CreatorLogin   string    `json:"creator_login"`
-	TwitchUserID   string    `json:"twitch_user_id"`
-	TelegramUserID int64     `json:"telegram_user_id"`
-	ViewerLogin    string    `json:"viewer_login"`
-	Language       string    `json:"language"`
-	DueAt          time.Time `json:"due_at"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID               string    `json:"id"`
+	CreatorID        string    `json:"creator_id"`
+	CreatorLogin     string    `json:"creator_login"`
+	TwitchUserID     string    `json:"twitch_user_id"`
+	TelegramUserID   int64     `json:"telegram_user_id"`
+	ViewerLogin      string    `json:"viewer_login"`
+	Language         string    `json:"language"`
+	DueAt            time.Time `json:"due_at"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	Attempts         int       `json:"attempts,omitempty"`
+	CompletedChatIDs []int64   `json:"completed_chat_ids,omitempty"`
 }
 
 // SubscriptionEndMode identifies how a subscription-end event should be
