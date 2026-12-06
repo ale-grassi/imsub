@@ -55,8 +55,21 @@ func TestNewTelegramAPICallerUsesRetryPolicy(t *testing.T) {
 	if !retryCaller.BufferRequestData {
 		t.Error("RetryCaller.BufferRequestData = false, want true")
 	}
-	if _, ok := retryCaller.Caller.(telegoapi.FastHTTPCaller); !ok {
-		t.Errorf("RetryCaller.Caller type = %T, want telegoapi.FastHTTPCaller", retryCaller.Caller)
+	fastCaller, ok := retryCaller.Caller.(telegoapi.FastHTTPCaller)
+	if !ok {
+		t.Fatalf("RetryCaller.Caller type = %T, want telegoapi.FastHTTPCaller", retryCaller.Caller)
+	}
+	if fastCaller.Client == nil {
+		t.Fatal("FastHTTPCaller.Client = nil, want non-nil")
+	}
+	if fastCaller.Client.ReadTimeout != telegramHTTPTimeout {
+		t.Errorf("FastHTTPCaller.Client.ReadTimeout = %s, want %s", fastCaller.Client.ReadTimeout, telegramHTTPTimeout)
+	}
+	if fastCaller.Client.WriteTimeout != telegramHTTPTimeout {
+		t.Errorf("FastHTTPCaller.Client.WriteTimeout = %s, want %s", fastCaller.Client.WriteTimeout, telegramHTTPTimeout)
+	}
+	if fastCaller.Client.MaxIdleConnDuration != telegramHTTPIdleConnTimeout {
+		t.Errorf("FastHTTPCaller.Client.MaxIdleConnDuration = %s, want %s", fastCaller.Client.MaxIdleConnDuration, telegramHTTPIdleConnTimeout)
 	}
 }
 

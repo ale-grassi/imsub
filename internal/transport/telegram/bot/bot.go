@@ -687,9 +687,12 @@ const (
 )
 
 var errReconnectNotificationSend = errors.New("send reconnect-required notification")
-var errSubscriptionStartSend = errors.New("send subscription start dm")
 
-// HandleSubscriptionStart proactively sends fresh invites after a Twitch subscription starts.
+const telegramEventSubFollowUpTimeout = 30 * time.Second
+
+// HandleSubscriptionStart cancels any pending grace window synchronously and
+// dispatches proactive invite DMs in the background so EventSub webhooks can
+// acknowledge Twitch quickly without being cancelled if Twitch disconnects.
 func (c *Bot) HandleSubscriptionStart(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, _ string) error {
 	ctx = events.WithForegroundOperationContext(ctx, "eventsub_subscription_start")
 	if c.viewerAccess == nil || c.store == nil {
@@ -711,12 +714,23 @@ func (c *Bot) HandleSubscriptionStart(ctx context.Context, broadcasterID, broadc
 	if c.godAccess != nil && c.godAccess.IsGodTelegramUser(telegramUserID) {
 		return nil
 	}
+
+	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
+		followCtx, cancel := context.WithTimeout(bgCtx, telegramEventSubFollowUpTimeout)
+		defer cancel()
+		c.sendSubscriptionStartDM(followCtx, broadcasterID, broadcasterLogin, telegramUserID)
+	})
+	return nil
+}
+
+func (c *Bot) sendSubscriptionStartDM(ctx context.Context, broadcasterID, broadcasterLogin string, telegramUserID int64) {
 	access, err := c.viewerAccess.LoadAccessForCreator(ctx, broadcasterID, telegramUserID)
 	if err != nil {
-		return fmt.Errorf("load viewer access for creator: %w", err)
+		c.log().Warn("load viewer access for subscription start dm failed", "broadcaster_id", broadcasterID, "telegram_user_id", telegramUserID, "error", err)
+		return
 	}
 	if !access.HasIdentity || len(access.Targets.JoinLinks) == 0 {
-		return nil
+		return
 	}
 
 	lang := "en"
@@ -733,12 +747,14 @@ func (c *Bot) HandleSubscriptionStart(ctx context.Context, broadcasterID, broadc
 	}
 	view := buildSubscriptionStartView(lang, access.Identity, creatorName, targets)
 	if messageID := c.sendMsg(ctx, telegramUserID, view.text, &view.opts); messageID == 0 {
-		return errSubscriptionStartSend
+		c.log().Warn("send subscription start dm failed", "broadcaster_id", broadcasterID, "telegram_user_id", telegramUserID)
 	}
-	return nil
 }
 
-// HandleSubscriptionEnd revokes Telegram group access after a Twitch subscription ends.
+// HandleSubscriptionEnd records subscription revocation state and performs
+// immediate-mode group kicks synchronously (so access revocation cannot be
+// dropped during deploy shutdown), while dispatching best-effort Telegram DMs
+// in the background so EventSub webhook replies stay fast.
 func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin string) error {
 	ctx = events.WithForegroundOperationContext(ctx, "eventsub_subscription_end")
 	res, err := c.subscriptionEnd.Prepare(ctx, broadcasterID, broadcasterLogin, twitchUserID, twitchLogin)
@@ -749,19 +765,31 @@ func (c *Bot) HandleSubscriptionEnd(ctx context.Context, broadcasterID, broadcas
 	if !res.Prepared.Found {
 		return nil
 	}
-	if res.Prepared.Mode == core.SubscriptionEndModeGrace {
-		view := buildSubscriptionGraceStartView(res.Prepared.Language, res.Prepared.BroadcasterLogin, res.Prepared.GraceUntil)
-		c.sendMsg(ctx, res.Prepared.TelegramUserID, view.text, &view.opts)
-		return nil
-	}
 
-	for _, groupChatID := range res.Prepared.GroupChatIDs {
-		if err := c.KickFromGroup(ctx, groupChatID, res.Prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
-			c.log().Warn("kickFromGroup failed", "telegram_user_id", res.Prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
+	prepared := res.Prepared
+	if prepared.Mode != core.SubscriptionEndModeGrace {
+		for _, groupChatID := range prepared.GroupChatIDs {
+			if err := c.KickFromGroup(ctx, groupChatID, prepared.TelegramUserID, core.KickReasonSubscriptionEnd); err != nil {
+				c.log().Warn("kickFromGroup failed", "telegram_user_id", prepared.TelegramUserID, "group_chat_id", groupChatID, "error", err)
+			}
 		}
 	}
 
-	view := buildSubscriptionEndView(res.Prepared.Language, res.Prepared.BroadcasterLogin)
-	c.sendMsg(ctx, res.Prepared.TelegramUserID, view.text, &view.opts)
+	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
+		followCtx, cancel := context.WithTimeout(bgCtx, telegramEventSubFollowUpTimeout)
+		defer cancel()
+		c.sendSubscriptionEndDM(followCtx, prepared)
+	})
 	return nil
+}
+
+func (c *Bot) sendSubscriptionEndDM(ctx context.Context, prepared core.PreparedEnd) {
+	if prepared.Mode == core.SubscriptionEndModeGrace {
+		view := buildSubscriptionGraceStartView(prepared.Language, prepared.BroadcasterLogin, prepared.GraceUntil)
+		c.sendMsg(ctx, prepared.TelegramUserID, view.text, &view.opts)
+		return
+	}
+
+	view := buildSubscriptionEndView(prepared.Language, prepared.BroadcasterLogin)
+	c.sendMsg(ctx, prepared.TelegramUserID, view.text, &view.opts)
 }
