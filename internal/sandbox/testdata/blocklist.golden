@@ -22,10 +22,12 @@ MEMBERS: 100:creator, 200:left, 999:administrator
     BTNS: Copy bot link(copy:https://sandbox.local/auth/start/<STATE>)
   #3 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Creator setup not completed</b>\n\nTap <b>Link a group</b> below to pick your Telegram group and grant ImSub admin rights automatically.\n\n<i>For forum groups with topics, add the bot to the group and run <code>/linkgroup</code> inside the topic.</i>\n\n<b>Setup status</b>\n• <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Twitch connection:</b> <b>Connected</b>\n• <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Managed groups:</b> No groups linked yet.\n• Last sync: <tg-emoji emoji-id="5359543311897998264">⏸️</tg-emoji> <b>Disabled</b>\n\n<b>Current data</b>\n<b>Account:</b> <code>AliceTV</code> (<a href="https://twitch.tv/alice_tv">twitch.tv/alice_tv</a>)\n<b>Active subscribers:</b> <b>0</b>\n<b>Synced banned users:</b> <b>0</b>\n\n<b>Managed groups</b>\n\nNo groups linked yet.
     BTNS: Link a group(callback:creator:open:link_group)[primary]
+    BTNS: ⚙️ Open Settings App(webapp:https://sandbox.local/app/creator/)[success]
     BTNS: Refresh(callback:creator:refresh) | Delete my data(callback:reset:open)
   #9 Alice: /creator
   #10 ImSub [edited]: <tg-emoji emoji-id="5348125953090403204">▶️</tg-emoji> <b>Remove Twitch-banned users enabled</b>\n\nUsers banned on Twitch will no longer keep access to these groups.\n\n<tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Setup completed</b>\n\nUse the buttons below to manage your groups or change access settings.\n\n<b>Setup status</b>\n• <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Twitch connection:</b> <b>Connected</b>\n\n<b>Current data</b>\n<b>Account:</b> <code>AliceTV</code> (<a href="https://twitch.tv/alice_tv">twitch.tv/alice_tv</a>)\n<b>After a sub ends:</b> <tg-emoji emoji-id="5359543311897998264">⏸️</tg-emoji> <b>Remove now</b>\n<b>Remove Twitch-banned users:</b> <tg-emoji emoji-id="5348125953090403204">▶️</tg-emoji> <b>Enabled</b>\n<b>Active subscribers:</b> <b>1</b>\n<b>Synced banned users:</b> <b>0</b>\n\n<b>Managed groups</b>\n\n• VIP Lounge\nSubscribers can now use the bot to connect to your group through <b>@imsub_sandbox_bot</b> or <b>t.me/imsub_sandbox_bot</b>.
     BTNS: Manage groups(callback:creator:open:groups)
+    BTNS: ⚙️ Open Settings App(webapp:https://sandbox.local/app/creator/)[success]
     BTNS: Refresh(callback:creator:refresh) | After sub ends(callback:creator:open:grace) | Remove banned users(callback:creator:exec:blocklist)[success] | Delete my data(callback:reset:open)
 
 [CHAT 200 (private) "Bob"]
@@ -49,7 +51,7 @@ MEMBERS: 100:creator, 200:left, 999:administrator
   imsub:creators (set) = [tw-alice]
   imsub:eventmsg:sandbox-es-1 (string) = 1
   imsub:eventmsg:sandbox-es-3 (string) = 1
-  imsub:group:-1001 (hash) = {chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=observe, registered_at=2026-03-11T10:00:00Z, updated_at=2026-03-11T10:00:00Z}
+  imsub:group:-1001 (hash) = {chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=observe, registered_at=2026-03-11T10:00:00Z, subscription_end_grace_override=, updated_at=2026-03-11T10:00:00Z}
   imsub:groups (set) = [-1001]
   imsub:groups:by_creator:tw-alice (set) = [-1001]
   imsub:twitch_to_tg:tw-bob (string) = 200

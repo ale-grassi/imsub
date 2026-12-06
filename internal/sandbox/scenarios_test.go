@@ -4,6 +4,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -134,7 +135,7 @@ func firstLineDiff(want, got string) string {
 	limit := min(len(wLines), len(gLines))
 	for i := range limit {
 		if wLines[i] != gLines[i] {
-			return "line " + string(rune('0'+((i+1)/10)%10)) + ":\n  want: " + wLines[i] + "\n  got:  " + gLines[i]
+			return "line " + strconv.Itoa(i+1) + ":\n  want: " + wLines[i] + "\n  got:  " + gLines[i]
 		}
 	}
 	return "length mismatch"

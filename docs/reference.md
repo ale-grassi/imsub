@@ -75,11 +75,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `creatorCallbackTargetPolicy` | `policy` |  |
 | `creatorCallbackTargetLanguage` | `language` |  |
 | `creatorCallbackTargetMemberTags` | `member_tags` |  |
-
-### Reset Origins
-
-| Constant | Value | Notes |
-|---|---|---|
+| `creatorCallbackTargetGroupGrace` | `group_grace` |  |
 
 ### Reset Scopes
 
@@ -194,6 +190,18 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `POST {TwitchWebhookPath}` | no | EventSubWebhook |
 | `POST {TelegramWebhookPath}` | no | TelegramWebhook |
 | `GET {MetricsPath}` | no | Metrics.Handler |
+| `GET {WebAppPath}` | no | WebAppPageRedirect |
+| `GET {WebAppPath}/{$}` | no | WebAppPage |
+| `GET {WebAppPath}/assets/{file...}` | no | WebAppAsset |
+| `GET {WebAppPath}/api/status` | yes (public limiter) | WebAppStatus |
+| `POST {WebAppPath}/api/oauth/start` | yes (public limiter) | WebAppOAuthStart |
+| `PUT {WebAppPath}/api/groups/{chatID}/policy` | yes (public limiter) | WebAppGroupPolicy |
+| `PUT {WebAppPath}/api/groups/{chatID}/language` | yes (public limiter) | WebAppGroupLanguage |
+| `PUT {WebAppPath}/api/groups/{chatID}/member-tags` | yes (public limiter) | WebAppGroupMemberTags |
+| `PUT {WebAppPath}/api/groups/{chatID}/grace` | yes (public limiter) | WebAppGroupGrace |
+| `DELETE {WebAppPath}/api/groups/{chatID}` | yes (public limiter) | WebAppGroupUnregister |
+| `PUT {WebAppPath}/api/grace` | yes (public limiter) | WebAppGrace |
+| `PUT {WebAppPath}/api/blocklist` | yes (public limiter) | WebAppBlocklist |
 
 ## Redis Keys
 
@@ -251,4 +259,5 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `groupMsgDebounceTrackedTTL` | `15 * time.Minute` | `internal/transport/telegram/bot/groups_membership.go` |  |
 | `groupMsgDebounceUntrackedTTL` | `30 * time.Minute` | `internal/transport/telegram/bot/groups_membership.go` |  |
 | `groupMsgKickFailBackoff` | `2 * time.Minute` | `internal/transport/telegram/bot/groups_membership.go` |  |
+| `groupAdminsCacheTTL` | `5 * time.Minute` | `internal/transport/telegram/bot/groups_membership.go` |  |
 | `dauThrottleWindow` | `30 * time.Minute` | `internal/transport/telegram/bot/bot.go` |  |

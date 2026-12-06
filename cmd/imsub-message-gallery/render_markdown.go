@@ -27,12 +27,22 @@ func renderMarkdown(page galleryPage) ([]byte, error) {
 				if len(page.Languages) > 1 {
 					fmt.Fprintf(&buf, "\n#### %s\n", card.Language)
 				}
+				body := card.DisplayHTML
+				if body == "" {
+					body = card.RawText
+				}
+				if card.HasRichMessage {
+					buf.WriteString("\nFormat: `RichMessage`\n")
+				}
 				buf.WriteString("\n```text\n")
-				buf.WriteString(card.RawText)
-				if !strings.HasSuffix(card.RawText, "\n") {
+				buf.WriteString(body)
+				if !strings.HasSuffix(body, "\n") {
 					buf.WriteByte('\n')
 				}
 				buf.WriteString("```\n")
+				if card.RichDocCaption != "" {
+					fmt.Fprintf(&buf, "Attachment: `%s`\n", card.RichDocCaption)
+				}
 				if card.HasButtons {
 					fmt.Fprintf(&buf, "Buttons:\n")
 					for _, row := range card.Buttons {

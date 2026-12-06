@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"imsub/internal/transport/telegram/bot"
+
+	"github.com/mymmrac/telego"
 )
 
 type outputFormat string
@@ -51,9 +53,13 @@ type galleryScenario struct {
 type galleryCard struct {
 	Language       string
 	RawText        string
+	DisplayHTML    string
 	Buttons        [][]bot.PreviewButton
 	HasButtons     bool
 	DisablePreview bool
+	RichMessage    *telego.InputRichMessage
+	HasRichMessage bool
+	RichDocCaption string
 }
 
 func parseFormat(flagValue string) (outputFormat, error) {
@@ -115,12 +121,30 @@ func buildPage(langs []string, filters galleryFilters) (galleryPage, error) {
 		}
 		for _, lang := range langs {
 			view := scenario.Render(lang)
+			displayHTML := view.Text
+			docCaption := ""
+			if view.RichMessage != nil {
+				if view.RichMessage.HTML != "" {
+					displayHTML = view.RichMessage.HTML
+				}
+				for _, blk := range view.RichMessage.Blocks {
+					if docBlk, ok := blk.(*telego.InputRichBlockDocument); ok && docBlk.Caption != nil {
+						if plain, ok := docBlk.Caption.Text.(*telego.RichTextPlain); ok {
+							docCaption = string(*plain)
+						}
+					}
+				}
+			}
 			item.Cards = append(item.Cards, galleryCard{
 				Language:       strings.ToUpper(lang),
 				RawText:        view.Text,
+				DisplayHTML:    displayHTML,
 				Buttons:        view.Buttons,
 				HasButtons:     len(view.Buttons) > 0,
 				DisablePreview: view.DisablePreview,
+				RichMessage:    view.RichMessage,
+				HasRichMessage: view.RichMessage != nil,
+				RichDocCaption: docCaption,
 			})
 		}
 		sections[idx].Scenarios = append(sections[idx].Scenarios, item)

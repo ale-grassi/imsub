@@ -150,12 +150,13 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
     </div>
   </div>
   <div class="body">
-    <div class="from_name">ImSub</div>
-    <div class="text">{{ renderHTML .RawText }}</div>
+    <div class="from_name">ImSub{{ if .HasRichMessage }} <span class="ephemeral_badge">Rich</span>{{ end }}</div>
+    <div class="text">{{ renderHTML .DisplayHTML }}</div>
+    {{ if .RichDocCaption }}<div class="bot_button_empty">Attachment: {{ .RichDocCaption }}</div>{{ end }}
     {{ if .HasButtons }}{{ template "button_table" .Buttons }}{{ else }}<div class="bot_button_empty">No inline keyboard</div>{{ end }}
     <details class="raw_toggle">
       <summary>Show raw Telegram HTML</summary>
-      <pre>{{ .RawText }}</pre>
+      <pre>{{ .DisplayHTML }}</pre>
     </details>
   </div>
 </div>
@@ -169,7 +170,7 @@ const htmlTemplates = `{{ define "page" }}<!doctype html>
       <tr>
         {{ range . }}
           <td class="bot_button_row">
-            <div class="bot_button {{ .Style }}">
+            <div class="bot_button {{ .Style }}{{ if eq .Kind "disabled" }} disabled{{ end }}">
               <a href="" onclick="return ShowTextCopied({{ printf "Data: %s | Type: %s" .Target .Kind | printf "%q" }});">
                 <div class="bot_button_label">{{ if .HasIcon }}<span class="bot_button_icon" aria-hidden="true"></span>{{ end }}{{ .Label }}</div>
               </a>

@@ -462,7 +462,7 @@ func extractHTTPRoutes(fset *token.FileSet, file *ast.File) []httpRoute {
 	var out []httpRoute
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "newMux" || fn.Body == nil {
+		if !ok || (fn.Name.Name != "newMux" && fn.Name.Name != "registerWebAppRoutes") || fn.Body == nil {
 			continue
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -476,7 +476,7 @@ func extractHTTPRoutes(fset *token.FileSet, file *ast.File) []httpRoute {
 			}
 			route := formatRouteExpr(fset, call.Args[0])
 			handlerExpr := exprString(fset, call.Args[1])
-			limited := strings.Contains(handlerExpr, "RateLimit(")
+			limited := strings.Contains(handlerExpr, "RateLimit(") || strings.Contains(handlerExpr, "RateLimitJSON(")
 			handler := summarizeHTTPHandler(handlerExpr)
 			out = append(out, httpRoute{
 				Route:   route,
@@ -498,6 +498,9 @@ func formatRouteExpr(fset *token.FileSet, expr ast.Expr) string {
 		right := formatRouteExpr(fset, bin.Y)
 		return left + right
 	}
+	if id, ok := expr.(*ast.Ident); ok && id.Name == "base" {
+		return "{WebAppPath}"
+	}
 	if sel, ok := expr.(*ast.SelectorExpr); ok {
 		return "{" + sel.Sel.Name + "}"
 	}
@@ -506,6 +509,30 @@ func formatRouteExpr(fset *token.FileSet, expr ast.Expr) string {
 
 func summarizeHTTPHandler(expr string) string {
 	switch {
+	case strings.Contains(expr, "WebAppPageRedirect"):
+		return "WebAppPageRedirect"
+	case strings.Contains(expr, "WebAppPage"):
+		return "WebAppPage"
+	case strings.Contains(expr, "WebAppAsset"):
+		return "WebAppAsset"
+	case strings.Contains(expr, "WebAppStatus"):
+		return "WebAppStatus"
+	case strings.Contains(expr, "WebAppOAuthStart"):
+		return "WebAppOAuthStart"
+	case strings.Contains(expr, "WebAppGroupPolicy"):
+		return "WebAppGroupPolicy"
+	case strings.Contains(expr, "WebAppGroupLanguage"):
+		return "WebAppGroupLanguage"
+	case strings.Contains(expr, "WebAppGroupMemberTags"):
+		return "WebAppGroupMemberTags"
+	case strings.Contains(expr, "WebAppGroupGrace"):
+		return "WebAppGroupGrace"
+	case strings.Contains(expr, "WebAppGroupUnregister"):
+		return "WebAppGroupUnregister"
+	case strings.Contains(expr, "WebAppGrace"):
+		return "WebAppGrace"
+	case strings.Contains(expr, "WebAppBlocklist"):
+		return "WebAppBlocklist"
 	case strings.Contains(expr, "OAuthStart"):
 		return "OAuthStart"
 	case strings.Contains(expr, "TwitchCallback"):
@@ -592,7 +619,7 @@ func extractTTLs(root string) ([]ttlEntry, error) {
 		},
 		{
 			rel:   "internal/transport/telegram/bot/groups_membership.go",
-			names: []string{"groupMsgDebounceTrackedTTL", "groupMsgDebounceUntrackedTTL", "groupMsgKickFailBackoff"},
+			names: []string{"groupAdminsCacheTTL", "groupMsgDebounceTrackedTTL", "groupMsgDebounceUntrackedTTL", "groupMsgKickFailBackoff"},
 		},
 		{
 			rel:   "internal/transport/telegram/bot/bot.go",
@@ -719,7 +746,6 @@ func renderReferenceMarkdown(data referenceData) []byte {
 	writeConstTable(&b, "Domains", data.callbackDomains)
 	writeConstTable(&b, "Verbs", data.callbackVerbs)
 	writeConstTable(&b, "Creator Targets", data.creatorTargets)
-	writeConstTable(&b, "Reset Origins", data.resetOrigins)
 	writeConstTable(&b, "Reset Scopes", data.resetScopes)
 
 	b.WriteString("## Domain Enums\n\n")

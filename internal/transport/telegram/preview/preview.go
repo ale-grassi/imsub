@@ -173,4 +173,48 @@ const MessageCSS = `
       color: #5c4b8a;
       background: #ece7fb;
     }
+    .text p, .bubble_text p {
+      margin: 0 0 8px;
+    }
+    .text p:last-child, .bubble_text p:last-child {
+      margin-bottom: 0;
+    }
+    .text table, .bubble_text table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 8px 0;
+      font-size: 13px;
+      white-space: normal;
+    }
+    .text table caption, .bubble_text table caption {
+      text-align: left;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: #4f6477;
+    }
+    .text table th, .text table td,
+    .bubble_text table th, .bubble_text table td {
+      padding: 5px 8px;
+      text-align: left;
+      border: 1px solid #d8e2ec;
+    }
+    .text table th, .bubble_text table th {
+      font-weight: 600;
+      color: #475b6d;
+      background: #f5f8fb;
+      width: 42%;
+    }
+    .text table[striped] tr:nth-child(even) td,
+    .bubble_text table[striped] tr:nth-child(even) td {
+      background: #fafcfe;
+    }
+    .text blockquote, .bubble_text blockquote {
+      margin: 8px 0;
+      padding: 6px 10px;
+      border-left: 3px solid #3390ec;
+      background: rgba(51, 144, 236, 0.08);
+      border-radius: 4px;
+      font-size: 13px;
+      white-space: normal;
+    }
 `

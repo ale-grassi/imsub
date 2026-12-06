@@ -692,6 +692,8 @@ func (c *Client) Call(_ context.Context, rawURL string, data *telegoapi.RequestD
 		return okResponse(c.botUser.TelegoUser()), nil
 	case "sendMessage":
 		return c.handleSendMessageLocked(data)
+	case "sendRichMessage":
+		return c.handleSendRichMessageLocked(data)
 	case "editMessageText":
 		return c.handleEditMessageTextLocked(data)
 	case "editMessageReplyMarkup":
@@ -724,7 +726,7 @@ func (c *Client) Call(_ context.Context, rawURL string, data *telegoapi.RequestD
 		return c.handleSetChatMemberTagLocked(data)
 	case "setMyCommands":
 		return c.handleSetMyCommandsLocked(data)
-	case "deleteMyCommands", "setMyShortDescription", "setMyDescription", "setMySettings", "setChatMenuButton", "setWebhook":
+	case "deleteMyCommands", "setMyShortDescription", "setMyDescription", "setMySettings", "setChatMenuButton", "setWebhook", "editEphemeralMessageText", "deleteEphemeralMessage":
 		c.logCallLocked(method, "", true, "", false)
 		return okResponse(true), nil
 	default:
@@ -816,22 +818,254 @@ func (c *Client) handleSendMessageLocked(data *telegoapi.RequestData) (*telegoap
 	}), nil
 }
 
+func (c *Client) handleSendRichMessageLocked(data *telegoapi.RequestData) (*telegoapi.Response, error) {
+	var (
+		chatID          int64
+		threadID        int
+		replyToID       int
+		ephemeralUID    int64
+		hasEphemeral    bool
+		rawRichMessage  json.RawMessage
+		rawReplyMarkup  json.RawMessage
+		attachedFiles   = make(map[string]string)
+		firstFileName   string
+		firstFileBody   string
+	)
+
+	if mediaType, mediaParams, parseErr := mime.ParseMediaType(data.ContentType); parseErr == nil && strings.HasPrefix(mediaType, "multipart/") {
+		var reader io.Reader
+		if len(data.BodyRaw) > 0 {
+			reader = bytes.NewReader(data.BodyRaw)
+		} else if data.BodyStream != nil {
+			reader = data.BodyStream
+		}
+		if reader != nil {
+			mr := multipart.NewReader(reader, mediaParams["boundary"])
+			for {
+				part, partErr := mr.NextPart()
+				if partErr != nil {
+					break
+				}
+				raw, _ := io.ReadAll(part)
+				switch part.FormName() {
+				case "chat_id":
+					chatID, _ = strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+				case "message_thread_id":
+					threadID, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+				case "rich_message":
+					rawRichMessage = append(json.RawMessage(nil), raw...)
+				case "reply_markup":
+					rawReplyMarkup = append(json.RawMessage(nil), raw...)
+				case "ephemeral_message_parameters":
+					var eph struct {
+						ReceiverUserID int64 `json:"receiver_user_id"`
+					}
+					if json.Unmarshal(raw, &eph) == nil {
+						hasEphemeral = true
+						ephemeralUID = eph.ReceiverUserID
+					}
+				default:
+					if fn := part.FileName(); fn != "" {
+						attachedFiles[fn] = string(raw)
+						if firstFileName == "" {
+							firstFileName = fn
+							firstFileBody = string(raw)
+						}
+					}
+				}
+				_ = part.Close()
+			}
+		}
+	} else {
+		var params struct {
+			ChatID          any             `json:"chat_id"`
+			MessageThreadID int             `json:"message_thread_id"`
+			RichMessage     json.RawMessage `json:"rich_message"`
+			ReplyMarkup     json.RawMessage `json:"reply_markup"`
+			ReplyParameters *struct {
+				MessageID int `json:"message_id"`
+			} `json:"reply_parameters"`
+			Ephemeral *struct {
+				ReceiverUserID int64 `json:"receiver_user_id"`
+			} `json:"ephemeral_message_parameters"`
+		}
+		if err := json.Unmarshal(data.BodyRaw, &params); err != nil {
+			return nil, fmt.Errorf("decode sendRichMessage: %w", err)
+		}
+		chatID = parseChatIDAny(params.ChatID)
+		threadID = params.MessageThreadID
+		rawRichMessage = params.RichMessage
+		rawReplyMarkup = params.ReplyMarkup
+		if params.ReplyParameters != nil {
+			replyToID = params.ReplyParameters.MessageID
+		}
+		if params.Ephemeral != nil {
+			hasEphemeral = true
+			ephemeralUID = params.Ephemeral.ReceiverUserID
+		}
+	}
+
+	if hasEphemeral && c.rejectEphemeral {
+		c.logCallLocked("sendRichMessage", fmt.Sprintf("chat=%d ephemeral rejected", chatID), false, "Bad Request: ephemeral message rejected", false)
+		return &telegoapi.Response{
+			Ok:    false,
+			Error: &telegoapi.Error{ErrorCode: 400, Description: "Bad Request: ephemeral message not supported"},
+		}, nil
+	}
+
+	text, docName, docBody := extractRichMessageSummary(rawRichMessage, attachedFiles)
+	if docName == "" && firstFileName != "" {
+		docName = firstFileName
+		docBody = firstFileBody
+	}
+	buttons, reqChats, kbRemoved := parseReplyMarkup(rawReplyMarkup)
+	if len(reqChats) > 0 {
+		c.activeKeyboards[chatID] = append([]RequestChatSpec(nil), reqChats...)
+	}
+	if kbRemoved {
+		delete(c.activeKeyboards, chatID)
+	}
+
+	c.nextMsgID++
+	msgID := c.nextMsgID
+	msg := Message{
+		ID:              msgID,
+		ChatID:          chatID,
+		ThreadID:        threadID,
+		ReplyToID:       replyToID,
+		FromID:          c.botUser.ID,
+		FromName:        c.botUser.DisplayName(),
+		IsBot:           true,
+		Text:            text,
+		EphemeralUserID: ephemeralUID,
+		Buttons:         buttons,
+		RequestChats:    reqChats,
+		KeyboardRemoved: kbRemoved,
+		DocumentName:    docName,
+		DocumentBody:    docBody,
+		CreatedAt:       clock.Now(),
+	}
+	c.messages[chatID] = append(c.messages[chatID], msg)
+
+	summary := fmt.Sprintf("chat=%d msg=%d", chatID, msgID)
+	if ephemeralUID != 0 {
+		summary += fmt.Sprintf(" ephemeral=%d", ephemeralUID)
+	}
+	if docName != "" {
+		summary += fmt.Sprintf(" file=%s", docName)
+	}
+	c.logCallLocked("sendRichMessage", summary, true, "", false)
+
+	returnedID := msgID
+	if ephemeralUID != 0 {
+		returnedID = 0
+	}
+	chat := c.chats[chatID]
+	if chat.ID == 0 {
+		chat = Chat{ID: chatID, Type: chatTypePrivate}
+	}
+	return okResponse(telego.Message{
+		MessageID: returnedID,
+		Date:      msg.CreatedAt.Unix(),
+		Chat:      chat.TelegoChat(),
+		Text:      text,
+	}), nil
+}
+
+func extractRichMessageSummary(raw json.RawMessage, attachedFiles map[string]string) (text, docName, docBody string) {
+	if len(raw) == 0 {
+		return "", "", ""
+	}
+	var rm struct {
+		HTML   string            `json:"html"`
+		Blocks []json.RawMessage `json:"blocks"`
+	}
+	if err := json.Unmarshal(raw, &rm); err != nil {
+		return "", "", ""
+	}
+	if rm.HTML != "" {
+		return rm.HTML, "", ""
+	}
+	var parts []string
+	for _, rawBlock := range rm.Blocks {
+		var blk struct {
+			Type    string          `json:"type"`
+			Text    json.RawMessage `json:"text"`
+			Caption *struct {
+				Text json.RawMessage `json:"text"`
+			} `json:"caption"`
+			Document *struct {
+				Media string `json:"media"`
+			} `json:"document"`
+		}
+		if err := json.Unmarshal(rawBlock, &blk); err != nil {
+			continue
+		}
+		switch blk.Type {
+		case "paragraph":
+			if plain := extractRichTextPlain(blk.Text); plain != "" {
+				parts = append(parts, plain)
+			}
+		case "document":
+			if blk.Document != nil && strings.HasPrefix(blk.Document.Media, "attach://") {
+				name := strings.TrimPrefix(blk.Document.Media, "attach://")
+				docName = name
+				docBody = attachedFiles[name]
+			}
+			if docName == "" && blk.Caption != nil {
+				docName = extractRichTextPlain(blk.Caption.Text)
+			}
+		}
+	}
+	return strings.Join(parts, "\n\n"), docName, docBody
+}
+
+func extractRichTextPlain(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var plain string
+	if err := json.Unmarshal(raw, &plain); err == nil {
+		return plain
+	}
+	var obj struct {
+		Text json.RawMessage `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &obj); err == nil && len(obj.Text) > 0 {
+		return extractRichTextPlain(obj.Text)
+	}
+	var arr []json.RawMessage
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		var b strings.Builder
+		for _, item := range arr {
+			b.WriteString(extractRichTextPlain(item))
+		}
+		return b.String()
+	}
+	return ""
+}
+
 func (c *Client) handleEditMessageTextLocked(data *telegoapi.RequestData) (*telegoapi.Response, error) {
 	var params struct {
 		ChatID      any             `json:"chat_id"`
 		MessageID   int             `json:"message_id"`
 		Text        string          `json:"text"`
+		RichMessage json.RawMessage `json:"rich_message"`
 		ReplyMarkup json.RawMessage `json:"reply_markup"`
 	}
 	if err := json.Unmarshal(data.BodyRaw, &params); err != nil {
 		return nil, fmt.Errorf("decode editMessageText: %w", err)
+	}
+	text := params.Text
+	if text == "" && len(params.RichMessage) > 0 {
+		text, _, _ = extractRichMessageSummary(params.RichMessage, nil)
 	}
 	chatID := parseChatIDAny(params.ChatID)
 	buttons, _, _ := parseReplyMarkup(params.ReplyMarkup)
 	list := c.messages[chatID]
 	for i := range list {
 		if list[i].ID == params.MessageID {
-			list[i].Text = params.Text
+			list[i].Text = text
 			list[i].Buttons = buttons
 			list[i].Edited = true
 			break
@@ -847,7 +1081,7 @@ func (c *Client) handleEditMessageTextLocked(data *telegoapi.RequestData) (*tele
 		MessageID: params.MessageID,
 		Date:      clock.Now().Unix(),
 		Chat:      chat.TelegoChat(),
-		Text:      params.Text,
+		Text:      text,
 	}), nil
 }
 

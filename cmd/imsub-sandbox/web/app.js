@@ -1425,8 +1425,12 @@ function renderBubbles(msgs, chatID, actorID, hiddenEphemeralCount, adminIDs) {
         return;
       }
       if (kind === "webapp") {
-        window.open(target, "_blank", "noopener");
-        showToast("Opened Creator Settings Mini App (in Telegram this opens inside the app with signed initData)");
+        let openURL = target;
+        if (state.public_url && target.startsWith(state.public_url + "/")) {
+          openURL = target.slice(state.public_url.length);
+        }
+        window.open(openURL, "_blank", "noopener");
+        showToast("Opened Creator Settings Mini App (in Telegram this opens in-app with signed initData)");
         return;
       }
       if (kind === "url") {

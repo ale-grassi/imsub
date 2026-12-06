@@ -26,14 +26,16 @@ MEMBERS: 100:creator, 300:left, 400:member, 500:member, 999:administrator
     BTNS: Copy bot link(copy:https://sandbox.local/auth/start/<STATE>)
   #3 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Creator setup not completed</b>\n\nTap <b>Link a group</b> below to pick your Telegram group and grant ImSub admin rights automatically.\n\n<i>For forum groups with topics, add the bot to the group and run <code>/linkgroup</code> inside the topic.</i>\n\n<b>Setup status</b>\n• <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Twitch connection:</b> <b>Connected</b>\n• <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Managed groups:</b> No groups linked yet.\n• Last sync: <tg-emoji emoji-id="5359543311897998264">⏸️</tg-emoji> <b>Disabled</b>\n\n<b>Current data</b>\n<b>Account:</b> <code>AliceTV</code> (<a href="https://twitch.tv/alice_tv">twitch.tv/alice_tv</a>)\n<b>Active subscribers:</b> <b>0</b>\n<b>Synced banned users:</b> <b>0</b>\n\n<b>Managed groups</b>\n\nNo groups linked yet.
     BTNS: Link a group(callback:creator:open:link_group)[primary]
+    BTNS: ⚙️ Open Settings App(webapp:https://sandbox.local/app/creator/)[success]
     BTNS: Refresh(callback:creator:refresh) | Delete my data(callback:reset:open)
   #4 ImSub: <tg-emoji emoji-id="5271604874419647061">🔗</tg-emoji> <b>Link a Telegram group</b>\n\nTap <b>Choose a Telegram group</b> below to pick a group where you are an admin. Telegram will add ImSub and grant the required admin permissions automatically.\n\n<i>For forum groups with topics, add ImSub to the group and run <code>/linkgroup</code> inside the topic instead.</i>
     REQ_CHAT: Choose a Telegram group(req=1)
   #6 ImSub [deleted]: <tg-emoji emoji-id="5386367538735104399">⏳</tg-emoji> <b>Checking group settings...</b>
-  #7 ImSub [edited]: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Group policy saved</b>\n\n<b>Group:</b> VIP Lounge\n<b>Unverified members:</b> Remove now\n\n<tg-emoji emoji-id="5341715473882955310">⚙️</tg-emoji> <b>Group settings</b>\n\n<b>Current data</b>\n<b>Group:</b> VIP Lounge\n<b>Unverified members:</b> Remove now\n<b>Current language:</b> 🇬🇧 English\n<b>Member tags:</b> Disabled
+  #7 ImSub [edited]: <p><tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Group policy saved</b><br><br><b>Group:</b> VIP Lounge<br><b>Unverified members:</b> Remove now<br><br><tg-emoji emoji-id="5341715473882955310">⚙️</tg-emoji> <b>Group settings</b></p>\n<table bordered striped compact><caption>Current data</caption><tr><th>Group</th><td>VIP Lounge</td></tr><tr><th>Unverified members</th><td>Remove now</td></tr><tr><th>Current language</th><td>🇬🇧 English</td></tr><tr><th>Member tags</th><td>Disabled</td></tr><tr><th>Grace period</th><td>Remove now (inherited)</td></tr></table>
     BTNS: Change policy(callback:creator:open:policy:-1001)
     BTNS: Change language(callback:creator:open:language:-1001)
     BTNS: Enable member tags(callback:creator:exec:member_tags:on:-1001)
+    BTNS: Change grace period(callback:creator:open:group_grace:-1001)
     BTNS: Unlink group(callback:creator:open:group_confirm:-1001)[danger]
     BTNS: Back(callback:creator:back:groups)
 
@@ -48,7 +50,7 @@ MEMBERS: 100:creator, 300:left, 400:member, 500:member, 999:administrator
   imsub:creator:by_owner:100 (set) = [tw-alice]
   imsub:creator:tw-alice (hash) = {access_token=access-<TOK>, auth_error_code=, auth_status=healthy, auth_status_changed_at=2026-03-11T10:00:00Z, blocklist_sync_enabled=0, granted_scopes=channel:read:subscriptions,moderation:read,channel:moderate, id=tw-alice, last_subscriber_sync_at=2026-03-11T10:00:00Z, owner_telegram_id=100, refresh_token=refresh-<TOK>, subscription_end_grace=off, twitch_display_name=AliceTV, twitch_login=alice_tv, updated_at=2026-03-11T10:00:00Z}
   imsub:creators (set) = [tw-alice]
-  imsub:group:-1001 (hash) = {chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=kick, registered_at=2026-03-11T10:00:00Z, updated_at=2026-03-11T10:00:00Z}
+  imsub:group:-1001 (hash) = {chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=kick, registered_at=2026-03-11T10:00:00Z, subscription_end_grace_override=, updated_at=2026-03-11T10:00:00Z}
   imsub:group:member:-1001:400 (hash) = {first_seen_at=2026-03-11T10:00:00Z, group_chat_id=-1001, last_seen_at=2026-03-11T10:00:00Z, last_status=member, source=chat_member, state=untracked, telegram_user=400}
   imsub:group:member:-1001:500 (hash) = {first_seen_at=2026-03-11T10:00:00Z, group_chat_id=-1001, last_seen_at=2026-03-11T10:00:00Z, last_status=member, source=chat_member, state=untracked, telegram_user=500}
   imsub:group:untracked:-1001 (set) = [400, 500]
