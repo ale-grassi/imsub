@@ -190,7 +190,7 @@ func TestTwitchCallbackHappyPathSkipsPreviewOAuthStateGet(t *testing.T) {
 		return "ok", "Alice", nil
 	}
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/callback?state=good&code=code-1", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/callback?state=good-state0000000000000000000000&code=code-1", nil)
 	rec := httptest.NewRecorder()
 	c.TwitchCallback(rec, req)
 
