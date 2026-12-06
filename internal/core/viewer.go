@@ -252,8 +252,22 @@ func (r *viewerEligibilityResolver) resolveActiveCreators(ctx context.Context, a
 			continue
 		}
 		if !eligible {
-			for _, group := range item.Groups {
-				out.untrackedGroups = append(out.untrackedGroups, group.ChatID)
+			inGrace := false
+			if graceChecker, ok := r.store.(interface {
+				HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+			}); ok {
+				pending, graceErr := graceChecker.HasPendingSubscriptionEndGrace(ctx, item.Creator.ID, twitchUserID)
+				if graceErr != nil {
+					r.log.Warn("check pending subscription-end grace failed", "creator_id", item.Creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
+					inGrace = true
+				} else {
+					inGrace = pending
+				}
+			}
+			if !inGrace {
+				for _, group := range item.Groups {
+					out.untrackedGroups = append(out.untrackedGroups, group.ChatID)
+				}
 			}
 			continue
 		}

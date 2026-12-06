@@ -35,7 +35,7 @@ MEMBERS: 100:creator, 200:left, 300:left, 999:administrator
     BTNS: Refresh(callback:viewer:refresh)
     BTNS: Manage data(callback:reset:open:viewer)
   #12 Bob: /reset
-  #13 ImSub [edited]: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Viewer data deleted</b>\n\n<b>Account:</b> <code>BobSub</code> (<a href="https://twitch.tv/bob_sub">twitch.tv/bob_sub</a>)\n<b>Removed from subscribers-only groups:</b>\nNo groups\n\nReceipt ID: <code><RECEIPT></code>
+  #13 ImSub [edited]: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Viewer data deleted</b>\n\n<b>Account:</b> <code>BobSub</code> (<a href="https://twitch.tv/bob_sub">twitch.tv/bob_sub</a>)\n<b>Removed from subscribers-only groups:</b>\n• VIP Lounge\n\nReceipt ID: <code><RECEIPT></code>
 
 [CHAT 300 (private) "Charlie"]
   #9 Charlie: /start

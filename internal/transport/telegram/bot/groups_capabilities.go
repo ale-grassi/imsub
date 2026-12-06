@@ -86,7 +86,7 @@ func (s membershipCapabilitySnapshot) healthy() bool {
 func capabilitiesFromChatMember(member telego.ChatMember) membershipCapabilitySnapshot {
 	switch m := member.(type) {
 	case *telego.ChatMemberOwner:
-		return membershipCapabilitySnapshot{isAdmin: true, canInviteUsers: true, canRestrictMembers: true}
+		return membershipCapabilitySnapshot{isAdmin: true, canInviteUsers: true, canRestrictMembers: true, canManageTags: true}
 	case *telego.ChatMemberAdministrator:
 		return membershipCapabilitySnapshot{
 			isAdmin:            true,

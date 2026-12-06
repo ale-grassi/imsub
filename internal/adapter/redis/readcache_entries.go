@@ -117,6 +117,33 @@ func (c *readCache) dueGraceIDs(now time.Time, limit int64) (ids []string, gen u
 	return selectDueGraceIDs(c.graceDue, now, limit), c.graceDueGen, true, false
 }
 
+// graceDueUnix returns the latest due timestamp among cached due-set entries
+// matching canonical ("<creatorID>:<twitchUserID>") or any legacy suffixed
+// form ("<creatorID>:<twitchUserID>:<grace>").
+func (c *readCache) graceDueUnix(canonical string) (dueUnix int64, present, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clockNow := c.clock()
+	if c.graceDueOversizedLocked(clockNow) || !c.graceDueSet {
+		return 0, false, false
+	}
+	if clockNow.Sub(c.graceDueAt) >= auxCacheTTL {
+		c.graceDue = nil
+		c.graceDueSet = false
+		return 0, false, false
+	}
+	legacyPrefix := canonical + ":"
+	for id, due := range c.graceDue {
+		if id == canonical || strings.HasPrefix(id, legacyPrefix) {
+			if !present || due > dueUnix {
+				dueUnix = due
+				present = true
+			}
+		}
+	}
+	return dueUnix, present, true
+}
+
 // matchingGraceDueIDs returns all cached due-set member IDs matching canonical
 // ("<creatorID>:<twitchUserID>") or any legacy suffixed form
 // ("<creatorID>:<twitchUserID>:<grace>").

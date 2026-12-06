@@ -437,7 +437,20 @@ func (c *Bot) handleObservedUntrackedIdentity(ctx context.Context, group core.Ma
 		return observeOutcomeFailed, true
 	}
 	if !subscribed {
-		return observeOutcomeFailed, false
+		graceChecker, ok := c.store.(interface {
+			HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+		})
+		if !ok {
+			return observeOutcomeFailed, false
+		}
+		inGrace, graceErr := graceChecker.HasPendingSubscriptionEndGrace(ctx, creator.ID, identity.TwitchUserID)
+		if graceErr != nil {
+			c.log().Warn("check pending grace for observed group member failed", "chat_id", group.ChatID, "creator_id", creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
+			return observeOutcomeFailed, true
+		}
+		if !inGrace {
+			return observeOutcomeFailed, false
+		}
 	}
 	if err := c.store.AddTrackedGroupMember(ctx, group.ChatID, telegramUserID, core.SourceObservedExistingMember, now); err != nil {
 		c.log().Warn("track observed group member failed", "chat_id", group.ChatID, "creator_id", group.CreatorID, "telegram_user_id", telegramUserID, "error", err)

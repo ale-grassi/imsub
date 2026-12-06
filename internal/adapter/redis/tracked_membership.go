@@ -276,3 +276,34 @@ func (s *Store) CountTrackedGroupMembers(ctx context.Context, chatID int64) (int
 	}
 	return len(set), nil
 }
+
+// ListTrackedGroupMembers returns all tracked Telegram user IDs for chatID.
+func (s *Store) ListTrackedGroupMembers(ctx context.Context, chatID int64) ([]int64, error) {
+	items, gen, cached, oversized := s.reads.trackedMembers.list(chatID, s.reads.clock())
+	if cached {
+		s.emitReadCache(ctx, "tracked_members", "hit")
+		return items, nil
+	}
+	s.emitReadCache(ctx, "tracked_members", "miss")
+	if oversized {
+		rawIDs, err := s.rdb.SMembers(ctx, keyTrackedGroupMembers(chatID)).Result()
+		if err != nil {
+			return nil, fmt.Errorf("redis smembers tracked group members: %w", err)
+		}
+		set := s.parseGroupMemberIDSet("ListTrackedGroupMembers", chatID, rawIDs)
+		out := make([]int64, 0, len(set))
+		for id := range set {
+			out = append(out, id)
+		}
+		return out, nil
+	}
+	set, err := s.loadTrackedGroupMembersSet(ctx, chatID, gen)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int64, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	return out, nil
+}

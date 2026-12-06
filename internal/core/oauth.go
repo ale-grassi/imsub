@@ -158,7 +158,10 @@ func (o *OAuthService) LinkCreator(ctx context.Context, code string, payload OAu
 			return CreatorResult{}, &FlowError{Kind: KindCreatorMismatch, Cause: errReconnectCreatorMismatch}
 		}
 		creator.LastSyncAt = existing.LastSyncAt
+		creator.LastBanSyncAt = existing.LastBanSyncAt
 		creator.LastNoticeAt = existing.LastNoticeAt
+		creator.BlocklistSyncEnabled = existing.BlocklistSyncEnabled
+		creator.SubscriptionEndGrace = existing.SubscriptionEndGrace
 	}
 	if err := o.store.UpsertCreator(ctx, creator); err != nil {
 		return CreatorResult{}, &FlowError{Kind: KindStore, Cause: err}

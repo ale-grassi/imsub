@@ -120,6 +120,15 @@ func TestBuildGroupReplyView(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesFromChatMemberOwnerSetsCanManageTags(t *testing.T) {
+	t.Parallel()
+
+	caps := capabilitiesFromChatMember(&telego.ChatMemberOwner{User: telego.User{ID: 1}})
+	if !caps.isAdmin || !caps.canInviteUsers || !caps.canRestrictMembers || !caps.canManageTags {
+		t.Fatalf("owner capabilities = %+v, want all rights including canManageTags", caps)
+	}
+}
+
 func TestBuildGroupSettingWarningsView(t *testing.T) {
 	t.Parallel()
 	view := buildGroupSettingWarningsView("en", 10, []string{"warn"})

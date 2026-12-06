@@ -213,13 +213,13 @@ func (r *ResetService) ExecuteViewerReset(ctx context.Context, telegramUserID in
 	if !hasIdentity {
 		return ViewerResetResult{HasIdentity: false}, nil
 	}
-	groupCount, resolution, err := r.ResetViewerDataAndRevokeGroupAccess(ctx, telegramUserID)
-	if err != nil {
-		return ViewerResetResult{}, fmt.Errorf("reset viewer data and revoke: %w", err)
-	}
 	groupNames, err := r.SubLinkedGroupNamesForUser(ctx, telegramUserID)
 	if err != nil {
 		return ViewerResetResult{}, fmt.Errorf("sub linked group names: %w", err)
+	}
+	groupCount, resolution, err := r.ResetViewerDataAndRevokeGroupAccess(ctx, telegramUserID)
+	if err != nil {
+		return ViewerResetResult{}, fmt.Errorf("reset viewer data and revoke: %w", err)
 	}
 	return ViewerResetResult{
 		HasIdentity:     true,

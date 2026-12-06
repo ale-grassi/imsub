@@ -28,10 +28,17 @@ type reconcilerStore interface {
 
 // ReconcilerService periodically refreshes subscriber caches for active creators.
 type ReconcilerService struct {
-	store   reconcilerStore
-	dump    dumpFunc
-	log     *slog.Logger
-	timeout time.Duration
+	store        reconcilerStore
+	dump         dumpFunc
+	postSyncHook func(ctx context.Context, creator Creator) error
+	log          *slog.Logger
+	timeout      time.Duration
+}
+
+// SetPostSyncHook registers an optional hook invoked for each creator only
+// after its dump succeeds cleanly.
+func (r *ReconcilerService) SetPostSyncHook(fn func(ctx context.Context, creator Creator) error) {
+	r.postSyncHook = fn
 }
 
 // NewReconcilerService creates a reconciler service with default timeout settings.
@@ -63,13 +70,21 @@ func (r *ReconcilerService) ReconcileSubscribersOnce(ctx context.Context) error 
 			creatorCtx, cancel := context.WithTimeout(runCtx, r.timeout)
 			defer cancel()
 			_, err := r.dump(creatorCtx, creator)
-			if err == nil {
+			if err != nil {
+				r.log.Warn("reconciler dumpCurrentSubscribers failed", "creator_id", creator.ID, "error", err)
+				partialMu.Lock()
+				partialErr = errors.Join(partialErr, fmt.Errorf("creator %s: %w", creator.ID, err))
+				partialMu.Unlock()
 				return nil
 			}
-			r.log.Warn("reconciler dumpCurrentSubscribers failed", "creator_id", creator.ID, "error", err)
-			partialMu.Lock()
-			partialErr = errors.Join(partialErr, fmt.Errorf("creator %s: %w", creator.ID, err))
-			partialMu.Unlock()
+			if r.postSyncHook != nil {
+				if hookErr := r.postSyncHook(creatorCtx, creator); hookErr != nil {
+					r.log.Warn("reconciler post-sync hook failed", "creator_id", creator.ID, "error", hookErr)
+					partialMu.Lock()
+					partialErr = errors.Join(partialErr, fmt.Errorf("creator %s post-sync: %w", creator.ID, hookErr))
+					partialMu.Unlock()
+				}
+			}
 			return nil
 		})
 	}

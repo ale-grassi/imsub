@@ -1118,6 +1118,46 @@ func TestSubscriptionGraceTaskEnforcesDueJobs(t *testing.T) {
 	}
 }
 
+func TestSubscriptionGraceTaskRetainsJobWhenKickFails(t *testing.T) {
+	t.Parallel()
+
+	deleted := 0
+	store := &fakeSubscriptionGraceStore{
+		listDueFn: func(_ context.Context, now time.Time, _ int64) ([]core.PendingSubscriptionEndGrace, error) {
+			return []core.PendingSubscriptionEndGrace{{
+				ID:             "c1:u1",
+				CreatorID:      "c1",
+				CreatorLogin:   "creator",
+				TwitchUserID:   "u1",
+				TelegramUserID: 7,
+				ViewerLogin:    "viewer",
+				Language:       "en",
+				DueAt:          now.Add(-time.Minute),
+			}}, nil
+		},
+		deleteFn: func(_ context.Context, _, _ string) error {
+			deleted++
+			return nil
+		},
+		listManagedGroupsByFn: func(_ context.Context, creatorID string) ([]core.ManagedGroup, error) {
+			return []core.ManagedGroup{{ChatID: 100, CreatorID: creatorID}}, nil
+		},
+	}
+	kicker := &failingKicker{fail: map[int64]bool{7: true}}
+	notifier := &fakeSubscriptionGraceNotifier{}
+	task := NewSubscriptionGraceTask(store, kicker, notifier, nil, nil)
+
+	if err := task.Run(t.Context()); err == nil {
+		t.Fatal("Run() error = nil, want kick failure error")
+	}
+	if deleted != 0 {
+		t.Fatalf("deleted jobs = %d, want 0 so grace job is retried", deleted)
+	}
+	if len(notifier.results) != 0 {
+		t.Fatalf("notifications = %+v, want none until kicks succeed", notifier.results)
+	}
+}
+
 type slowTask struct {
 	sleep  time.Duration
 	called bool

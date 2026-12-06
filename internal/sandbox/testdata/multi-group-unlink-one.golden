@@ -44,6 +44,8 @@ MEMBERS: 100:creator, 200:member, 999:administrator
     BTNS: Manage data(callback:reset:open:viewer)
 
 --- EVENTSUBS ---
+  broadcaster="tw-alice" type=channel.subscribe status=enabled
+  broadcaster="tw-alice" type=channel.subscription.end status=enabled
 
 --- REDIS ---
   imsub:creator:by_owner:100 (set) = [tw-alice]

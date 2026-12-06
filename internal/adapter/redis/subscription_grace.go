@@ -114,6 +114,72 @@ func legacySubscriptionEndGraceIDs(canonical string) []string {
 	}
 }
 
+// HasPendingSubscriptionEndGrace reports whether creatorID/twitchUserID has an
+// unexpired delayed subscription-end removal job (matching both canonical and
+// legacy grace-suffixed job IDs).
+func (s *Store) HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
+	canonical := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	nowUnix := clock.Now().Unix()
+	if dueUnix, present, ok := s.reads.graceDueUnix(canonical); ok {
+		s.emitReadCache(ctx, "grace_due", "hit")
+		return present && dueUnix > nowUnix, nil
+	}
+	s.emitReadCache(ctx, "grace_due", "miss")
+	candidates := legacySubscriptionEndGraceIDs(canonical)
+	pipe := s.rdb.Pipeline()
+	cmds := make([]*redis.FloatCmd, len(candidates))
+	for i, id := range candidates {
+		cmds[i] = pipe.ZScore(ctx, keySubscriptionEndGraceDue(), id)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return false, fmt.Errorf("redis zscore subscription-end grace: %w", err)
+	}
+	for _, cmd := range cmds {
+		score, err := cmd.Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("redis zscore subscription-end grace: %w", err)
+		}
+		if int64(score) > nowUnix {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// HasSubscriptionEndGraceJob reports whether creatorID/twitchUserID currently
+// has any queued delayed subscription-end removal job (whether unexpired or due).
+func (s *Store) HasSubscriptionEndGraceJob(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
+	canonical := s.SubscriptionEndGraceJobID(creatorID, twitchUserID)
+	if matched, ok := s.reads.matchingGraceDueIDs(canonical); ok {
+		s.emitReadCache(ctx, "grace_due", "hit")
+		return len(matched) > 0, nil
+	}
+	s.emitReadCache(ctx, "grace_due", "miss")
+	candidates := legacySubscriptionEndGraceIDs(canonical)
+	pipe := s.rdb.Pipeline()
+	cmds := make([]*redis.FloatCmd, len(candidates))
+	for i, id := range candidates {
+		cmds[i] = pipe.ZScore(ctx, keySubscriptionEndGraceDue(), id)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return false, fmt.Errorf("redis zscore subscription-end grace job: %w", err)
+	}
+	for _, cmd := range cmds {
+		_, err := cmd.Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("redis zscore subscription-end grace job: %w", err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 // DeleteSubscriptionEndGrace deletes a pending delayed sub-end job, including
 // legacy "<creatorID>:<twitchUserID>:<grace>" IDs created by earlier releases.
 // When the due-set cache is warm and contains no matching IDs, the no-op Redis

@@ -815,17 +815,23 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 	if err != nil {
 		return fmt.Errorf("list managed groups by creator: %w", err)
 	}
+	var kickErrs []error
 	for _, group := range groups {
 		if err := t.kicker.KickFromGroup(ctx, group.ChatID, job.TelegramUserID, core.KickReasonSubscriptionGrace); err != nil {
 			t.logger.Warn("subscription grace kick failed", "creator_id", job.CreatorID, "chat_id", group.ChatID, "telegram_user_id", job.TelegramUserID, "error", err)
+			kickErrs = append(kickErrs, fmt.Errorf("kick chat %d: %w", group.ChatID, err))
 			continue
 		}
 		t.counts.inc("kicked")
 		if err := t.store.RemoveTrackedGroupMember(ctx, group.ChatID, job.TelegramUserID); err != nil {
 			t.logger.Warn("subscription grace tracked membership cleanup failed", "creator_id", job.CreatorID, "chat_id", group.ChatID, "telegram_user_id", job.TelegramUserID, "error", err)
+			kickErrs = append(kickErrs, fmt.Errorf("remove tracked chat %d: %w", group.ChatID, err))
 			continue
 		}
 		t.counts.inc("removed")
+	}
+	if len(kickErrs) > 0 {
+		return errors.Join(kickErrs...)
 	}
 	if err := t.store.DeleteSubscriptionEndGrace(ctx, job.CreatorID, job.TwitchUserID); err != nil {
 		return fmt.Errorf("delete subscription-end grace job: %w", err)
