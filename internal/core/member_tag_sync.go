@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"imsub/internal/transport/telegram/mtproto"
 )
 
 const untrackedMemberTag = "Untracked"
@@ -33,7 +31,7 @@ type memberTagSetter interface {
 }
 
 type memberTagMemberSnapshot interface {
-	DumpMembersByChatID(ctx context.Context, chatID int64) ([]mtproto.Member, error)
+	DumpMembersByChatID(ctx context.Context, chatID int64) ([]TelegramMember, error)
 	SelfUserID() int64
 }
 
@@ -429,9 +427,9 @@ func (s *MemberTagSyncService) snapshotRegularMembers(ctx context.Context, chatI
 			continue
 		}
 		switch member.Role {
-		case mtproto.MemberRoleMember, mtproto.MemberRoleRestricted:
+		case MemberRoleMember, MemberRoleRestricted:
 			members[member.TelegramUserID] = struct{}{}
-		case mtproto.MemberRoleAdmin, mtproto.MemberRoleCreator:
+		case MemberRoleAdmin, MemberRoleCreator:
 			continue
 		}
 	}

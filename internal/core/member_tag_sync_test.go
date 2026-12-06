@@ -7,8 +7,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"imsub/internal/transport/telegram/mtproto"
 )
 
 type memberTagSyncStoreStub struct {
@@ -101,15 +99,15 @@ func (s *memberTagSetterStub) SetMemberTag(_ context.Context, groupChatID, teleg
 
 type memberTagMemberSnapshotStub struct {
 	selfID int64
-	dump   map[int64][]mtproto.Member
+	dump   map[int64][]TelegramMember
 	err    error
 }
 
-func (s *memberTagMemberSnapshotStub) DumpMembersByChatID(_ context.Context, chatID int64) ([]mtproto.Member, error) {
+func (s *memberTagMemberSnapshotStub) DumpMembersByChatID(_ context.Context, chatID int64) ([]TelegramMember, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	return append([]mtproto.Member(nil), s.dump[chatID]...), nil
+	return append([]TelegramMember(nil), s.dump[chatID]...), nil
 }
 
 func (s *memberTagMemberSnapshotStub) SelfUserID() int64 {
@@ -340,11 +338,11 @@ func TestMemberTagSyncServiceSyncGroupUsesLiveMemberSnapshot(t *testing.T) {
 	}
 	setter := &memberTagSetterStub{}
 	live := &memberTagMemberSnapshotStub{
-		dump: map[int64][]mtproto.Member{
+		dump: map[int64][]TelegramMember{
 			100: {
-				{TelegramUserID: 10, Role: mtproto.MemberRoleMember},
-				{TelegramUserID: 20, Role: mtproto.MemberRoleMember},
-				{TelegramUserID: 11, Role: mtproto.MemberRoleAdmin},
+				{TelegramUserID: 10, Role: MemberRoleMember},
+				{TelegramUserID: 20, Role: MemberRoleMember},
+				{TelegramUserID: 11, Role: MemberRoleAdmin},
 			},
 		},
 	}
@@ -400,9 +398,9 @@ func TestMemberTagSyncServiceSyncGroupSkipsDesiredWhenSnapshotMissesMembers(t *t
 	}
 	setter := &memberTagSetterStub{}
 	live := &memberTagMemberSnapshotStub{
-		dump: map[int64][]mtproto.Member{
+		dump: map[int64][]TelegramMember{
 			100: {
-				{TelegramUserID: 77, Role: mtproto.MemberRoleMember},
+				{TelegramUserID: 77, Role: MemberRoleMember},
 			},
 		},
 	}

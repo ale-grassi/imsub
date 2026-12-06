@@ -21,7 +21,6 @@ import (
 	telegrambot "imsub/internal/transport/telegram/bot"
 	telegramclient "imsub/internal/transport/telegram/client"
 	telegramgroups "imsub/internal/transport/telegram/groups"
-	telegrammtproto "imsub/internal/transport/telegram/mtproto"
 	"imsub/internal/usecase"
 
 	"github.com/mymmrac/telego"
@@ -45,8 +44,8 @@ type TwitchPort interface {
 // MTProtoPort is the optional MTProto surface used for group bootstrap and tag snapshots.
 // A nil MTProtoPort cleanly disables MTProto without passing a typed-nil pointer.
 type MTProtoPort interface {
-	DumpMembersViaInvite(ctx context.Context, inviteLink string) ([]telegrammtproto.Member, error)
-	DumpMembersByChatID(ctx context.Context, chatID int64) ([]telegrammtproto.Member, error)
+	DumpMembersViaInvite(ctx context.Context, inviteLink string) ([]core.TelegramMember, error)
+	DumpMembersByChatID(ctx context.Context, chatID int64) ([]core.TelegramMember, error)
 	SelfUserID() int64
 }
 

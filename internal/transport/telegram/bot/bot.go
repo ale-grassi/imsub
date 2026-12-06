@@ -584,7 +584,11 @@ func (c *Bot) onChatJoinRequest(ctx *tghandler.Context, req telego.ChatJoinReque
 	}
 	linkUserID, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil || linkUserID != req.From.ID {
-		c.log().Info("join request denied", "link_user", parts[1], "requester_id", req.From.ID, "chat_id", req.Chat.ID)
+		linkUserLabel := "invalid"
+		if err == nil {
+			linkUserLabel = strconv.FormatInt(linkUserID, 10)
+		}
+		c.log().Info("join request denied", "link_user", linkUserLabel, "requester_id", req.From.ID, "chat_id", req.Chat.ID)
 		if waitErr := c.tgLimiter.Wait(ctx, req.Chat.ID); waitErr != nil {
 			c.log().Warn("Decline join request rate limit wait failed", "error", waitErr)
 			return nil

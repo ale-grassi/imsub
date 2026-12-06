@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync"
 
+	"imsub/internal/core"
 	"imsub/internal/sandbox/tgfake"
-	"imsub/internal/transport/telegram/mtproto"
 
 	"github.com/mymmrac/telego"
 )
@@ -54,7 +54,7 @@ func (c *Client) FailNextDumps(count int, err error) {
 }
 
 // DumpMembersViaInvite resolves inviteLink in tgfake and returns all active group members.
-func (c *Client) DumpMembersViaInvite(_ context.Context, inviteLink string) ([]mtproto.Member, error) {
+func (c *Client) DumpMembersViaInvite(_ context.Context, inviteLink string) ([]core.TelegramMember, error) {
 	c.mu.Lock()
 	if c.failCount > 0 && c.failErr != nil {
 		c.failCount--
@@ -73,7 +73,7 @@ func (c *Client) DumpMembersViaInvite(_ context.Context, inviteLink string) ([]m
 }
 
 // DumpMembersByChatID returns all active group members in chatID from tgfake.
-func (c *Client) DumpMembersByChatID(_ context.Context, chatID int64) ([]mtproto.Member, error) {
+func (c *Client) DumpMembersByChatID(_ context.Context, chatID int64) ([]core.TelegramMember, error) {
 	c.mu.Lock()
 	if c.failCount > 0 && c.failErr != nil {
 		c.failCount--
@@ -87,24 +87,24 @@ func (c *Client) DumpMembersByChatID(_ context.Context, chatID int64) ([]mtproto
 	return c.dumpChat(chatID), nil
 }
 
-func (c *Client) dumpChat(chatID int64) []mtproto.Member {
+func (c *Client) dumpChat(chatID int64) []core.TelegramMember {
 	members := c.tg.GroupMembers(chatID)
-	out := make([]mtproto.Member, 0, len(members))
+	out := make([]core.TelegramMember, 0, len(members))
 	for _, mem := range members {
 		u, ok := c.tg.User(mem.UserID)
 		if !ok {
 			u = tgfake.User{ID: mem.UserID, FirstName: fmt.Sprintf("User %d", mem.UserID)}
 		}
-		role := mtproto.MemberRoleMember
+		role := core.MemberRoleMember
 		switch mem.Status {
 		case telego.MemberStatusCreator:
-			role = mtproto.MemberRoleCreator
+			role = core.MemberRoleCreator
 		case telego.MemberStatusAdministrator:
-			role = mtproto.MemberRoleAdmin
+			role = core.MemberRoleAdmin
 		case telego.MemberStatusRestricted:
-			role = mtproto.MemberRoleRestricted
+			role = core.MemberRoleRestricted
 		}
-		out = append(out, mtproto.Member{
+		out = append(out, core.TelegramMember{
 			TelegramUserID: mem.UserID,
 			Username:       u.Username,
 			DisplayName:    u.DisplayName(),
