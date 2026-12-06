@@ -44,6 +44,59 @@ func TestListDueSubscriptionEndGracePrunesStaleDueEntries(t *testing.T) {
 	}
 }
 
+func TestDeleteSubscriptionEndGraceRemovesLegacyGraceSuffixedIDs(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		warmCache bool
+	}{
+		{name: "warm_cache", warmCache: true},
+		{name: "cold_cache", warmCache: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := newTestStore(t)
+			ctx := t.Context()
+			now := time.Now().UTC()
+
+			legacyID := "creator1:viewer1:72h"
+			if _, err := s.UpsertSubscriptionEndGrace(ctx, core.PendingSubscriptionEndGrace{
+				ID:             legacyID,
+				CreatorID:      "creator1",
+				TwitchUserID:   "viewer1",
+				TelegramUserID: 42,
+				DueAt:          now.Add(-time.Minute),
+			}); err != nil {
+				t.Fatalf("UpsertSubscriptionEndGrace(legacy) failed: %v", err)
+			}
+
+			if tc.warmCache {
+				due, err := s.ListDueSubscriptionEndGrace(ctx, now, 10)
+				if err != nil || len(due) != 1 || due[0].ID != legacyID {
+					t.Fatalf("ListDueSubscriptionEndGrace() = (%+v, %v), want [%s]", due, err, legacyID)
+				}
+			} else {
+				s.reads.invalidateGraceDue()
+			}
+
+			if err := s.DeleteSubscriptionEndGrace(ctx, "creator1", "viewer1"); err != nil {
+				t.Fatalf("DeleteSubscriptionEndGrace() error = %v", err)
+			}
+			if due, err := s.ListDueSubscriptionEndGrace(ctx, now, 10); err != nil || len(due) != 0 {
+				t.Fatalf("ListDueSubscriptionEndGrace() after delete = (%+v, %v), want empty", due, err)
+			}
+			if _, err := s.rdb.ZScore(ctx, keySubscriptionEndGraceDue(), legacyID).Result(); err == nil {
+				t.Fatalf("legacy due member %q still present in Redis ZSET", legacyID)
+			}
+			if exists, err := s.rdb.Exists(ctx, keySubscriptionEndGraceJob(legacyID)).Result(); err != nil || exists != 0 {
+				t.Fatalf("legacy job key exists = (%d, %v), want 0", exists, err)
+			}
+		})
+	}
+}
+
 func TestListPendingMemberCleanupJobsSkipsMissingBlobs(t *testing.T) {
 	t.Parallel()
 
