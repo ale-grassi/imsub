@@ -300,10 +300,10 @@ func (c *Bot) onUnregisterCommand(ctx *tghandler.Context, msg telego.Message) er
 	return nil
 }
 
-func (c *Bot) activateCreatorOnFirstGroupRegistration(parent context.Context, creator core.Creator, lang string) {
+func (c *Bot) activateCreatorOnFirstGroupRegistration(parent context.Context, creator core.Creator, lang string) bool {
 	if parent == nil {
 		c.log().Warn("Activate creator called with nil context", "creator_id", creator.ID)
-		return
+		return false
 	}
 	baseCtx := context.WithoutCancel(parent)
 	ctx, cancel := context.WithTimeout(baseCtx, 3*time.Minute)
@@ -314,35 +314,48 @@ func (c *Bot) activateCreatorOnFirstGroupRegistration(parent context.Context, cr
 		if notifyErr := c.sendCreatorReconnectPrompt(baseCtx, creator.OwnerTelegramID, lang); notifyErr != nil {
 			c.log().Warn("creator reconnect prompt failed after first group registration", "creator_id", creator.ID, "owner_telegram_id", creator.OwnerTelegramID, "error", notifyErr)
 		}
-		return
+		return false
 	}
 	c.log().Info("creator activated on first group registration", "creator_id", creator.ID, "subscriber_count", res.SubscriberCount)
+	return true
 }
 
 func (c *Bot) dispatchGroupRegistrationFollowUp(ctx context.Context, lang string, regRes usecase.RegisterGroupResult) {
 	shouldBootstrap := regRes.Outcome == usecase.RegisterGroupOutcomeRegistered
-	if !regRes.FollowUp.NeedsActivation && !regRes.FollowUp.NeedsSettingsCheck && !shouldBootstrap {
+	needsActivation := regRes.FollowUp.NeedsActivation && c.creatorActivation != nil
+	if !needsActivation && !regRes.FollowUp.NeedsSettingsCheck && !shouldBootstrap {
 		return
 	}
-	if regRes.FollowUp.NeedsActivation && c.creatorActivation != nil {
-		c.runBackground(context.WithoutCancel(ctx), func(bg context.Context) {
-			c.activateCreatorOnFirstGroupRegistration(bg, regRes.Creator, lang)
-		})
+	runBootstrap := false
+	if shouldBootstrap {
+		if c.groupBootstrap == nil {
+			c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "disabled", "mtproto_not_configured")
+			c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", "mtproto_not_configured")
+		} else if supported, reason := c.groupBootstrapSupport(ctx, regRes.ExistingGroup); !supported {
+			c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "unsupported", reason)
+			c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", reason)
+		} else {
+			runBootstrap = true
+		}
 	}
-	if !shouldBootstrap {
+	if !needsActivation && !runBootstrap {
 		return
 	}
-	if c.groupBootstrap == nil {
-		c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "disabled", "mtproto_not_configured")
-		c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", "mtproto_not_configured")
-		return
-	}
-	if supported, reason := c.groupBootstrapSupport(ctx, regRes.ExistingGroup); !supported {
-		c.emitGroupBootstrapOutcome(ctx, regRes.ExistingGroup, "unsupported", reason)
-		c.log().Info("group mtproto bootstrap skipped", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID, "reason", reason)
-		return
-	}
+	// Run creator activation (initial Twitch subscriber dump) BEFORE MTProto
+	// group bootstrap in the same background sequence so kick-policy bootstrap
+	// never classifies existing subscribers against an unpopulated snapshot.
 	c.runBackground(context.WithoutCancel(ctx), func(bg context.Context) {
+		if needsActivation {
+			activated := c.activateCreatorOnFirstGroupRegistration(bg, regRes.Creator, lang)
+			if !activated && runBootstrap && regRes.ExistingGroup.Policy == core.GroupPolicyKick {
+				c.emitGroupBootstrapOutcome(bg, regRes.ExistingGroup, "skipped", "activation_failed")
+				c.log().Warn("group mtproto kick bootstrap skipped because creator activation failed", "chat_id", regRes.ExistingGroup.ChatID, "creator_id", regRes.ExistingGroup.CreatorID)
+				return
+			}
+		}
+		if !runBootstrap {
+			return
+		}
 		bootstrapCtx, cancel := context.WithTimeout(bg, groupBootstrapTimeout)
 		defer cancel()
 		if err := c.groupBootstrap.BootstrapGroup(bootstrapCtx, regRes.ExistingGroup); err != nil {
