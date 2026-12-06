@@ -3,123 +3,135 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ImSub Local Flow Simulator</title>
+  <title>ImSub Sandbox</title>
   <style>{{ messageCSS }}</style>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <strong>ImSub Sandbox</strong>
-      <span id="scenarioBadge" class="badge"></span>
-      <span id="clockDisplay" class="clock"></span>
+      <div class="brand_dot"></div>
+      <strong>ImSub</strong>
+      <span class="brand_sub">Interactive Preview</span>
     </div>
-    <div class="toolbar">
-      <select id="presetSelect" aria-label="Preset scenario"></select>
-      <button id="loadPresetBtn" class="btn primary">Load Preset</button>
-      <span class="sep"></span>
-      <button class="btn" data-advance="15m">+15m</button>
-      <button class="btn" data-advance="1h">+1h</button>
-      <button class="btn" data-advance="24h">+24h</button>
-      <button class="btn" data-advance="168h">+7d</button>
-      <button id="jumpGraceBtn" class="btn warn">Jump Grace Due</button>
-      <label class="chk"><input type="checkbox" id="runElapsedChk"> Run elapsed jobs</label>
-      <span class="sep"></span>
-      <input id="snapNameInput" class="input sm" placeholder="snapshot name">
-      <button id="saveSnapBtn" class="btn">Save</button>
-      <select id="snapSelect" aria-label="Saved snapshots"></select>
-      <button id="restoreSnapBtn" class="btn">Restore</button>
+    <div class="topbar_actions">
+      <span id="clockPill" class="clock_pill" title="Simulated clock"></span>
+      <button id="resetScenarioBtn" class="top_btn" title="Reload the current scenario from scratch">Reset</button>
+      <button id="devToggleBtn" class="top_btn" aria-expanded="false">Dev Tools</button>
     </div>
   </header>
 
   <div id="toastBar" class="toast hidden"></div>
 
-  <main class="grid">
-    <section class="panel" id="peoplePanel">
-      <div class="panel_head">
-        <h2>People (DMs)</h2>
-        <div id="peopleTabs" class="tabs"></div>
+  <div class="app_shell">
+    <!-- Left Sidebar: Scenarios + Telegram Chat List -->
+    <aside class="sidebar">
+      <div class="sidebar_section scenario_box">
+        <label class="section_label" for="presetSelect">Scenario</label>
+        <select id="presetSelect" class="scenario_select" aria-label="Choose a scenario"></select>
+        <div id="storyCard" class="story_card"></div>
       </div>
-      <div class="quick_cmds">
-        <button class="btn sm" data-dm-cmd="/start">/start</button>
-        <button class="btn sm" data-dm-cmd="/creator">/creator</button>
-        <button class="btn sm" data-dm-cmd="/reset">/reset</button>
-        <button class="btn sm" data-dm-cmd="/info">/info</button>
-        <button class="btn sm" data-dm-cmd="hello">text</button>
-      </div>
-      <div id="dmTimeline" class="timeline"></div>
-      <div id="replyKeyboardBar" class="reply_kb hidden"></div>
-      <form id="dmComposer" class="composer">
-        <input id="dmInput" class="input" placeholder="Send DM command or text...">
-        <button type="submit" class="btn primary">Send</button>
-      </form>
-    </section>
 
-    <section class="panel" id="groupsPanel">
-      <div class="panel_head">
-        <h2>Groups</h2>
-        <div id="groupTabs" class="tabs"></div>
-      </div>
-      <div id="groupControls" class="subbox"></div>
-      <div id="groupRoster" class="subbox"></div>
-      <div id="groupTimeline" class="timeline"></div>
-      <form id="groupComposer" class="composer">
-        <select id="groupSenderSelect" aria-label="Sender"></select>
-        <input id="groupThreadInput" class="input xs" placeholder="thread">
-        <input id="groupInput" class="input" placeholder="/linkgroup, /unlinkgroup, or chat msg...">
-        <button type="submit" class="btn primary">Send</button>
-      </form>
-    </section>
+      <div class="sidebar_scroll">
+        <div class="sidebar_section">
+          <div class="section_label">Direct Messages with ImSub</div>
+          <div id="dmChatList" class="chat_list"></div>
+        </div>
 
-    <section class="panel" id="worldPanel">
-      <div class="panel_head">
-        <h2>World Inspector</h2>
-        <div class="tabs" id="inspectorTabs">
-          <button class="tab active" data-tab="twitch">Twitch &amp; EventSub</button>
-          <button class="tab" data-tab="jobs">Jobs</button>
-          <button class="tab" data-tab="redis">Redis</button>
-          <button class="tab" data-tab="logs">Events &amp; API</button>
+        <div class="sidebar_section">
+          <div class="section_label">Telegram Groups</div>
+          <div id="groupChatList" class="chat_list"></div>
         </div>
       </div>
-      <div id="inspectorBody" class="inspector_body"></div>
-    </section>
-  </main>
+    </aside>
 
+    <!-- Main Stage: Single Focused Telegram Chat View -->
+    <main class="chat_stage">
+      <div class="chat_header">
+        <div class="chat_header_left">
+          <div id="chatHeaderAvatar" class="avatar lg"></div>
+          <div>
+            <div id="chatHeaderTitle" class="chat_title"></div>
+            <div id="chatHeaderSub" class="chat_subtitle"></div>
+          </div>
+        </div>
+        <div id="chatHeaderRight" class="chat_header_right"></div>
+      </div>
+
+      <div id="ephemeralBar" class="ephemeral_bar hidden"></div>
+
+      <div id="chatTimeline" class="chat_timeline"></div>
+
+      <div id="replyKeyboardBar" class="reply_kb hidden"></div>
+
+      <div class="action_bar" id="quickActionsBar"></div>
+
+      <form id="chatComposer" class="composer">
+        <select id="groupSenderSelect" class="sender_select hidden" aria-label="Send message as"></select>
+        <input id="chatInput" class="composer_input" placeholder="Type a command or message...">
+        <button type="submit" class="send_btn">Send</button>
+      </form>
+    </main>
+
+    <!-- Optional Dev Tools Drawer (Hidden by Default) -->
+    <aside id="devDrawer" class="dev_drawer hidden" aria-label="Developer tools">
+      <div class="dev_head">
+        <strong>Dev Tools</strong>
+        <button id="devCloseBtn" class="icon_btn" title="Close Dev Tools">&times;</button>
+      </div>
+      <div class="dev_tabs" id="devTabs">
+        <button class="dev_tab active" data-tab="events">Twitch</button>
+        <button class="dev_tab" data-tab="time">Time &amp; Jobs</button>
+        <button class="dev_tab" data-tab="group">Group &amp; Snap</button>
+        <button class="dev_tab" data-tab="redis">Redis</button>
+        <button class="dev_tab" data-tab="logs">Logs</button>
+      </div>
+      <div id="devBody" class="dev_body"></div>
+    </aside>
+  </div>
+
+  <!-- Simulated Twitch OAuth Consent Modal -->
   <dialog id="oauthModal" class="modal">
     <form method="dialog" class="modal_card" id="oauthForm">
-      <h3>Simulated Twitch OAuth Consent</h3>
-      <p class="muted">State: <code id="oauthStateCode"></code></p>
+      <h3>Connect Twitch Account</h3>
+      <p class="muted">Choose which Twitch account approves ImSub OAuth.</p>
       <label class="field">Twitch account
         <select id="oauthUserSelect"></select>
       </label>
-      <fieldset class="scopes">
-        <legend>Granted scopes (creator requires all 3)</legend>
-        <label><input type="checkbox" value="channel:read:subscriptions" checked> channel:read:subscriptions</label>
-        <label><input type="checkbox" value="moderation:read" checked> moderation:read</label>
-        <label><input type="checkbox" value="channel:moderate" checked> channel:moderate</label>
-      </fieldset>
-      <details class="launch_preview">
-        <summary>Preview real /auth/start launch page</summary>
-        <iframe id="oauthLaunchFrame" title="OAuth Launch Page"></iframe>
+      <details class="advanced_box">
+        <summary>Advanced OAuth options (scopes &amp; launch page)</summary>
+        <p class="muted" style="margin:6px 0">State: <code id="oauthStateCode"></code></p>
+        <fieldset class="scopes">
+          <legend>Granted scopes (creator requires all 3)</legend>
+          <label><input type="checkbox" value="channel:read:subscriptions" checked> channel:read:subscriptions</label>
+          <label><input type="checkbox" value="moderation:read" checked> moderation:read</label>
+          <label><input type="checkbox" value="channel:moderate" checked> channel:moderate</label>
+        </fieldset>
+        <iframe id="oauthLaunchFrame" class="launch_iframe" title="OAuth Launch Page"></iframe>
       </details>
       <div class="modal_actions">
-        <button type="button" id="oauthApproveBtn" class="btn primary">Approve</button>
         <button type="button" id="oauthDenyBtn" class="btn danger">Deny</button>
         <button type="submit" class="btn">Cancel</button>
+        <button type="button" id="oauthApproveBtn" class="btn primary">Authorize</button>
       </div>
     </form>
   </dialog>
 
+  <!-- Simulated Native Telegram RequestChat Picker Modal -->
   <dialog id="shareChatModal" class="modal">
-    <form method="dialog" class="modal_card">
-      <h3>Telegram Native Group Picker (KeyboardButtonRequestChat)</h3>
-      <label class="field">Pick group to share with bot
+    <form method="dialog" class="modal_card" id="shareChatForm">
+      <h3>Choose a Telegram Group</h3>
+      <p class="muted">Simulates Telegram's native group picker — adds ImSub and grants admin rights automatically.</p>
+      <label class="field">Telegram group
         <select id="shareChatSelect"></select>
       </label>
-      <label class="chk"><input type="checkbox" id="shareGrantTagsChk" checked> Grant CanManageTags</label>
+      <label class="chk">
+        <input type="checkbox" id="shareGrantTagsChk" checked>
+        Also grant Manage Member Tags right
+      </label>
       <div class="modal_actions">
-        <button type="button" id="shareConfirmBtn" class="btn primary">Share Group</button>
         <button type="submit" class="btn">Cancel</button>
+        <button type="button" id="shareConfirmBtn" class="btn primary">Share Group</button>
       </div>
     </form>
   </dialog>
