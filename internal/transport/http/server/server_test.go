@@ -256,7 +256,7 @@ func TestPublicRateLimitFloodDoesNotBlockWebhooks(t *testing.T) {
 	deps.Config.TelegramWebhookSecret = "secret"
 	handler := newHandler(deps, nil)
 
-	// Exhaust the shared 120/min global public limit across 5 distinct IPs
+	// Exhaust the shared 120/min global public limit across 4 distinct IPs
 	// (30 per IP cap -> 4 full IPs reach 120).
 	for ipIdx := range 4 {
 		ip := fmt.Sprintf("203.0.113.%d:12345", ipIdx+1)
@@ -294,5 +294,14 @@ func TestPublicRateLimitFloodDoesNotBlockWebhooks(t *testing.T) {
 				t.Fatalf("POST %s attempt %d while public limiter saturated = %d, want 204", path, i, rec.Code)
 			}
 		}
+	}
+}
+
+func TestNewHTTPServerCapsMaxHeaderBytes(t *testing.T) {
+	t.Parallel()
+
+	srv := newHTTPServer(":8080", http.NotFoundHandler())
+	if srv.MaxHeaderBytes != 64<<10 {
+		t.Errorf("newHTTPServer().MaxHeaderBytes = %d, want %d", srv.MaxHeaderBytes, 64<<10)
 	}
 }
