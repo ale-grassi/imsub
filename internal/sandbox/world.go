@@ -46,6 +46,8 @@ const (
 	redisTypeHash   = "hash"
 	redisTypeSet    = "set"
 	redisTypeZSet   = "zset"
+
+	chatTypePrivate = "private"
 )
 
 var (
@@ -135,6 +137,7 @@ type WorldState struct {
 	Now          time.Time           `json:"now"`
 	PublicURL    string              `json:"public_url"`
 	Scenario     string              `json:"scenario"`
+	Summary      WorldSummary        `json:"summary"`
 	Telegram     tgfake.Snapshot     `json:"telegram"`
 	Twitch       twitchfake.Snapshot `json:"twitch"`
 	RedisKeys    []RedisKeyView      `json:"redis_keys"`
@@ -958,12 +961,16 @@ func (w *World) State() WorldState {
 	}
 	slices.Sort(snapNames)
 
+	tgSnap := w.tg.Snapshot()
+	twSnap := w.twitch.Snapshot()
+
 	return WorldState{
 		Now:          now,
 		PublicURL:    w.cfg.PublicBaseURL,
 		Scenario:     w.scenarioName,
-		Telegram:     w.tg.Snapshot(),
-		Twitch:       w.twitch.Snapshot(),
+		Summary:      w.buildSummaryLocked(tgSnap, twSnap),
+		Telegram:     tgSnap,
+		Twitch:       twSnap,
 		RedisKeys:    w.inspectRedisLocked(),
 		Events:       w.eventTap.snapshot(),
 		Jobs:         app.DefaultScheduleSpecs(app.DefaultBackupInterval),
@@ -1076,11 +1083,11 @@ func (w *World) Transcript() string {
 	b.WriteString("--- CHATS ---\n")
 	for _, ch := range state.Telegram.Chats {
 		msgs := state.Telegram.Messages[ch.ID]
-		if len(msgs) == 0 && ch.Type == "private" {
+		if len(msgs) == 0 && ch.Type == chatTypePrivate {
 			continue
 		}
 		fmt.Fprintf(&b, "\n[CHAT %d (%s) %q]\n", ch.ID, ch.Type, ch.Title)
-		if ch.Type != "private" {
+		if ch.Type != chatTypePrivate {
 			var members []string
 			for _, m := range state.Telegram.Members[ch.ID] {
 				entry := fmt.Sprintf("%d:%s", m.UserID, m.Status)

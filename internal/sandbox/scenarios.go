@@ -175,6 +175,23 @@ func PresetScenarios() []Scenario {
 	}
 }
 
+// PlaygroundScenarioID is the interactive blank-slate sandbox mode.
+const PlaygroundScenarioID = "playground"
+
+// NewPlayground initializes a clean blank-slate World with seeded Telegram
+// users/groups and Bob already subscribed to Alice on Twitch, but zero Redis
+// state or messages so the user can walk through every flow interactively.
+func NewPlayground(ctx context.Context, opts Options) (*World, error) {
+	w, err := NewWorld(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	w.scenarioName = PlaygroundScenarioID
+	seedDefaultActors(w)
+	w.Twitch().SetSubscribed(AliceTwitchID, BobTwitchID, true)
+	return w, nil
+}
+
 // RunScenario creates a fresh World configured for scenarioID and executes its real flow.
 func RunScenario(ctx context.Context, scenarioID string, baseOpts Options) (*World, error) {
 	for _, sc := range PresetScenarios() {

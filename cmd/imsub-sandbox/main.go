@@ -50,7 +50,7 @@ func run(args []string) error {
 
 	addrFlag := fs.String("addr", "127.0.0.1:4310", "listen address (host:port)")
 	publicURLFlag := fs.String("public-url", "", "public base URL (defaults to http://<addr>)")
-	presetFlag := fs.String("preset", "baseline", "initial preset scenario ID")
+	presetFlag := fs.String("preset", sandbox.PlaygroundScenarioID, "initial preset scenario ID")
 
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parse flags: %w", err)
@@ -100,10 +100,26 @@ func run(args []string) error {
 	}
 }
 
-func newSandboxServer(ctx context.Context, publicURL, preset string) (*sandboxServer, error) {
-	w, err := sandbox.RunScenario(ctx, preset, sandbox.Options{PublicBaseURL: publicURL})
+func buildWorld(ctx context.Context, publicURL, preset string) (*sandbox.World, error) {
+	opts := sandbox.Options{PublicBaseURL: publicURL}
+	if preset == sandbox.PlaygroundScenarioID {
+		w, err := sandbox.NewPlayground(ctx, opts)
+		if err != nil {
+			return nil, fmt.Errorf("init playground: %w", err)
+		}
+		return w, nil
+	}
+	w, err := sandbox.RunScenario(ctx, preset, opts)
 	if err != nil {
 		return nil, fmt.Errorf("init preset %q: %w", preset, err)
+	}
+	return w, nil
+}
+
+func newSandboxServer(ctx context.Context, publicURL, preset string) (*sandboxServer, error) {
+	w, err := buildWorld(ctx, publicURL, preset)
+	if err != nil {
+		return nil, err
 	}
 
 	rawTmpl, err := webFS.ReadFile("web/index.html")
@@ -177,6 +193,7 @@ func (s *sandboxServer) routes() http.Handler {
 	mux.HandleFunc("POST /api/group/leave", s.handleLeaveGroup)
 	mux.HandleFunc("POST /api/group/bot-rights", s.handleBotRights)
 	mux.HandleFunc("POST /api/group/share", s.handleShareGroup)
+	mux.HandleFunc("POST /api/group/migrate", s.handleMigrateGroup)
 	mux.HandleFunc("POST /api/twitch/truth", s.handleTwitchTruth)
 	mux.HandleFunc("POST /api/twitch/tokens", s.handleTwitchTokens)
 	mux.HandleFunc("POST /api/eventsub", s.handleEventSub)
@@ -206,7 +223,14 @@ func (s *sandboxServer) handleState(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *sandboxServer) handlePresets(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, sandbox.PresetScenarios())
+	all := make([]sandbox.Scenario, 0, len(sandbox.PresetScenarios())+1)
+	all = append(all, sandbox.Scenario{
+		ID:          sandbox.PlaygroundScenarioID,
+		Title:       "Start Fresh (Interactive Playground)",
+		Description: "Clean slate: Alice, Bob, Dave, and VIP Lounge are ready, Bob subscribes to Alice on Twitch, and nothing is linked yet.",
+	})
+	all = append(all, sandbox.PresetScenarios()...)
+	writeJSON(w, http.StatusOK, all)
 }
 
 func (s *sandboxServer) handleSSE(w http.ResponseWriter, r *http.Request) {
@@ -251,7 +275,7 @@ func (s *sandboxServer) handleLoadPreset(w http.ResponseWriter, r *http.Request)
 		writeBadRequest(w, err)
 		return
 	}
-	next, err := sandbox.RunScenario(r.Context(), body.ID, sandbox.Options{PublicBaseURL: s.publicBaseURL})
+	next, err := buildWorld(r.Context(), s.publicBaseURL, body.ID)
 	if err != nil {
 		writeBadRequest(w, err)
 		return
@@ -421,6 +445,27 @@ func (s *sandboxServer) handleShareGroup(w http.ResponseWriter, r *http.Request)
 	}
 	world := s.currentWorld()
 	if err := world.ShareGroup(r.Context(), body.UserID, body.RequestID, body.SharedChatID, body.GrantManageTags); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, world.State())
+}
+
+func (s *sandboxServer) handleMigrateGroup(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		OldChatID   int64 `json:"old_chat_id"`
+		NewChatID   int64 `json:"new_chat_id"`
+		ActorUserID int64 `json:"actor_user_id"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeBadRequest(w, err)
+		return
+	}
+	if body.ActorUserID == 0 {
+		body.ActorUserID = sandbox.AliceTGID
+	}
+	world := s.currentWorld()
+	if err := world.MigrateGroup(r.Context(), body.OldChatID, body.NewChatID, body.ActorUserID); err != nil {
 		writeBadRequest(w, err)
 		return
 	}

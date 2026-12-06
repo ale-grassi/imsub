@@ -3,38 +3,57 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ImSub Sandbox</title>
+  <title>ImSub — Interactive Telegram Preview</title>
   <style>{{ messageCSS }}</style>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <div class="brand_dot"></div>
-      <strong>ImSub</strong>
-      <span class="brand_sub">Interactive Preview</span>
+    <div class="topbar_left">
+      <button id="sidebarToggleBtn" class="icon_top_btn mobile_only" aria-label="Toggle chats" title="Chats &amp; scenarios">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <div class="brand">
+        <span class="brand_logo" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M21.9 4.6c.3-1.2-.5-1.7-1.4-1.3L2.7 10.1c-1.2.5-1.2 1.2-.2 1.5l4.5 1.4 10.5-6.6c.5-.3.9-.1.6.2l-8.5 7.7-.3 4.6c.5 0 .7-.2 1-.5l2.3-2.2 4.8 3.5c.9.5 1.5.2 1.7-.8l2.8-14.3z"/></svg>
+        </span>
+        <strong>ImSub</strong>
+        <span class="brand_badge">Interactive Preview</span>
+      </div>
     </div>
+
     <div class="topbar_actions">
-      <span id="clockPill" class="clock_pill" title="Simulated clock"></span>
-      <button id="resetScenarioBtn" class="top_btn" title="Reload the current scenario from scratch">Reset</button>
-      <button id="devToggleBtn" class="top_btn" aria-expanded="false">Dev Tools</button>
+      <span id="clockPill" class="clock_pill" title="Simulated sandbox time"></span>
+      <div class="popover_anchor">
+        <button id="simulateToggleBtn" class="top_btn accent" aria-expanded="false" aria-haspopup="true">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>Simulate</span>
+          <span id="simulateGraceDot" class="pulse_dot hidden" title="Pending grace countdown"></span>
+        </button>
+        <div id="simulatePopover" class="sim_popover hidden" role="dialog" aria-label="Simulate external events"></div>
+      </div>
+      <button id="resetScenarioBtn" class="top_btn" title="Reload current scenario from scratch">Reset</button>
+      <button id="devToggleBtn" class="top_btn" aria-expanded="false" title="Inspect raw Twitch events, Redis keys, and API logs">Dev Tools</button>
     </div>
   </header>
 
-  <div id="toastBar" class="toast hidden"></div>
+  <div id="toastBar" class="toast hidden" role="status" aria-live="polite"></div>
 
   <div class="app_shell">
-    <!-- Left Sidebar: Scenarios + Telegram Chat List -->
-    <aside class="sidebar">
+    <!-- Left Sidebar: Scenario Guide + Live Telegram Chat List -->
+    <aside id="sidebar" class="sidebar">
       <div class="sidebar_section scenario_box">
-        <label class="section_label" for="presetSelect">Scenario</label>
+        <div class="scenario_head">
+          <label class="section_label" for="presetSelect">Scenario</label>
+          <button id="startFreshBtn" class="link_chip" title="Start from a blank slate">Start blank</button>
+        </div>
         <select id="presetSelect" class="scenario_select" aria-label="Choose a scenario"></select>
         <div id="storyCard" class="story_card"></div>
       </div>
 
       <div class="sidebar_scroll">
         <div class="sidebar_section">
-          <div class="section_label">Direct Messages with ImSub</div>
+          <div class="section_label">Direct Messages</div>
           <div id="dmChatList" class="chat_list"></div>
         </div>
 
@@ -42,15 +61,20 @@
           <div class="section_label">Telegram Groups</div>
           <div id="groupChatList" class="chat_list"></div>
         </div>
+
+        <details id="moreChatsBox" class="more_chats hidden">
+          <summary id="moreChatsSummary"></summary>
+          <div id="moreChatsList" class="chat_list"></div>
+        </details>
       </div>
     </aside>
 
-    <!-- Main Stage: Single Focused Telegram Chat View -->
+    <!-- Main Stage: Focused Telegram Chat -->
     <main class="chat_stage">
       <div class="chat_header">
         <div class="chat_header_left">
           <div id="chatHeaderAvatar" class="avatar lg"></div>
-          <div>
+          <div class="chat_header_meta">
             <div id="chatHeaderTitle" class="chat_title"></div>
             <div id="chatHeaderSub" class="chat_subtitle"></div>
           </div>
@@ -64,12 +88,15 @@
 
       <div id="replyKeyboardBar" class="reply_kb hidden"></div>
 
-      <div class="action_bar" id="quickActionsBar"></div>
+      <div class="command_bar" id="quickActionsBar"></div>
 
       <form id="chatComposer" class="composer">
         <select id="groupSenderSelect" class="sender_select hidden" aria-label="Send message as"></select>
-        <input id="chatInput" class="composer_input" placeholder="Type a command or message...">
-        <button type="submit" class="send_btn">Send</button>
+        <input id="chatInput" class="composer_input" autocomplete="off" placeholder="Type a command or message...">
+        <button type="submit" class="send_btn" aria-label="Send">
+          <span>Send</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
       </form>
     </main>
 
@@ -93,15 +120,18 @@
   <!-- Simulated Twitch OAuth Consent Modal -->
   <dialog id="oauthModal" class="modal">
     <form method="dialog" class="modal_card" id="oauthForm">
-      <h3>Connect Twitch Account</h3>
-      <p class="muted">Choose which Twitch account approves ImSub OAuth.</p>
+      <div class="modal_head">
+        <span class="twitch_badge">Twitch</span>
+        <h3 id="oauthModalTitle">Connect Twitch Account</h3>
+      </div>
+      <p id="oauthModalDesc" class="muted">Choose which Twitch account approves ImSub OAuth.</p>
       <label class="field">Twitch account
         <select id="oauthUserSelect"></select>
       </label>
-      <details class="advanced_box">
+      <details id="oauthAdvancedBox" class="advanced_box">
         <summary>Advanced OAuth options (scopes &amp; launch page)</summary>
         <p class="muted" style="margin:6px 0">State: <code id="oauthStateCode"></code></p>
-        <fieldset class="scopes">
+        <fieldset id="oauthScopesFieldset" class="scopes">
           <legend>Granted scopes (creator requires all 3)</legend>
           <label><input type="checkbox" value="channel:read:subscriptions" checked> channel:read:subscriptions</label>
           <label><input type="checkbox" value="moderation:read" checked> moderation:read</label>
@@ -120,8 +150,11 @@
   <!-- Simulated Native Telegram RequestChat Picker Modal -->
   <dialog id="shareChatModal" class="modal">
     <form method="dialog" class="modal_card" id="shareChatForm">
-      <h3>Choose a Telegram Group</h3>
-      <p class="muted">Simulates Telegram's native group picker — adds ImSub and grants admin rights automatically.</p>
+      <div class="modal_head">
+        <span class="tg_badge">Telegram</span>
+        <h3>Choose a Telegram Group</h3>
+      </div>
+      <p class="muted">Simulates Telegram's native group picker — adds ImSub and grants required admin permissions automatically.</p>
       <label class="field">Telegram group
         <select id="shareChatSelect"></select>
       </label>

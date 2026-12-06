@@ -95,6 +95,39 @@ func TestWorldSnapshotRestoreAndEventSubReplay(t *testing.T) {
 	}
 }
 
+func TestPlaygroundAndSummary(t *testing.T) {
+	w, err := NewPlayground(t.Context(), Options{})
+	if err != nil {
+		t.Fatalf("NewPlayground() error = %v", err)
+	}
+	defer w.Close()
+
+	st := w.State()
+	if st.Scenario != PlaygroundScenarioID {
+		t.Fatalf("Scenario = %q, want %q", st.Scenario, PlaygroundScenarioID)
+	}
+	if len(st.Summary.Creators) != 0 {
+		t.Fatalf("Creators = %d, want 0 in blank playground", len(st.Summary.Creators))
+	}
+	if len(st.Summary.Groups) != 3 {
+		t.Fatalf("Groups = %d, want 3 seeded groups", len(st.Summary.Groups))
+	}
+	for _, g := range st.Summary.Groups {
+		if g.Linked {
+			t.Fatalf("group %d should not be linked in blank playground", g.ChatID)
+		}
+	}
+
+	// Running /creator creates a pending creator OAuth entry in Summary.
+	if err := w.SendMessage(t.Context(), AliceTGID, AliceTGID, 0, "/creator"); err != nil {
+		t.Fatalf("SendMessage(/creator) error = %v", err)
+	}
+	st = w.State()
+	if len(st.Summary.PendingOAuth) != 1 || st.Summary.PendingOAuth[0].Mode != string(core.OAuthModeCreator) || st.Summary.PendingOAuth[0].TelegramUserID != AliceTGID {
+		t.Fatalf("PendingOAuth = %+v, want 1 creator OAuth for Alice", st.Summary.PendingOAuth)
+	}
+}
+
 func firstLineDiff(want, got string) string {
 	wLines := strings.Split(want, "\n")
 	gLines := strings.Split(got, "\n")
