@@ -117,7 +117,10 @@ func isEphemeralSendRejected(err error) bool {
 	if normalizeTelegramAPIErrorReason(err) != "bad_request" {
 		return false
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "ephemeral")
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "ephemeral") ||
+		strings.Contains(msg, "not enough rights") ||
+		strings.Contains(msg, "chat_admin_required")
 }
 
 // Send sends a Telegram message and returns its message ID, or 0 on failure or
@@ -164,9 +167,11 @@ func (c *Client) SendWithStatus(ctx context.Context, chatID int64, text string, 
 			params.WithReplyParameters((&telego.ReplyParameters{}).
 				WithEphemeralMessageID(opts.ReplyToEphemeralMessageID))
 		} else if opts.ReplyToMessageID > 0 {
-			params.WithReplyParameters((&telego.ReplyParameters{}).
-				WithMessageID(opts.ReplyToMessageID).
-				WithAllowSendingWithoutReply())
+			rp := (&telego.ReplyParameters{}).WithMessageID(opts.ReplyToMessageID)
+			if opts.EphemeralUserID <= 0 {
+				rp.WithAllowSendingWithoutReply()
+			}
+			params.WithReplyParameters(rp)
 		}
 		if opts.EphemeralUserID > 0 {
 			params.WithEphemeralMessageParameters((&telego.EphemeralMessageParameters{}).

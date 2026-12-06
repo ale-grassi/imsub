@@ -92,11 +92,12 @@ type BodySection struct {
 // ActionKind selects the inline button type used for an ActionItem.
 type ActionKind string
 
-// Action kinds map to callback, URL, and copy-text inline buttons.
+// Action kinds map to callback, URL, copy-text, and Web App inline buttons.
 const (
 	ActionKindCallback ActionKind = "callback"
 	ActionKindURL      ActionKind = "url"
 	ActionKindCopy     ActionKind = "copy"
+	ActionKindWebApp   ActionKind = "webapp"
 )
 
 // Button styles forwarded to Telegram inline-keyboard buttons via WithStyle.
@@ -335,6 +336,8 @@ func renderActionButton(item ActionItem) (telego.InlineKeyboardButton, bool) {
 			button = IconURLButton(label, target, item.IconEmojiID)
 		case ActionKindCopy:
 			button = CopyTextButton(label, target)
+		case ActionKindWebApp:
+			button = WebAppButton(label, target)
 		case ActionKindCallback:
 			fallthrough
 		default:

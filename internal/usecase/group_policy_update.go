@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"imsub/internal/platform/clock"
 	"time"
@@ -9,6 +10,9 @@ import (
 	"imsub/internal/core"
 	"imsub/internal/events"
 )
+
+// ErrInvalidGroupPolicy is returned when an unknown group policy value is supplied.
+var ErrInvalidGroupPolicy = errors.New("invalid group policy")
 
 // UpdateGroupPolicyOutcome identifies the group-policy update result.
 type UpdateGroupPolicyOutcome string
@@ -78,8 +82,13 @@ func (u *GroupPolicyUpdateUseCase) UpdateGroupPolicy(ctx context.Context, ownerT
 		}, nil
 	}
 
-	if policy == "" {
+	switch policy {
+	case "":
 		policy = core.GroupPolicyObserve
+	case core.GroupPolicyObserve, core.GroupPolicyObserveWarn, core.GroupPolicyGraceWeek, core.GroupPolicyKick:
+	default:
+		u.recordOutcome(ctx, "invalid_policy")
+		return UpdateGroupPolicyResult{}, fmt.Errorf("%w: %q", ErrInvalidGroupPolicy, policy)
 	}
 	if group.Policy == "" {
 		group.Policy = core.GroupPolicyObserve

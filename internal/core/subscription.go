@@ -180,7 +180,20 @@ func (s *SubscriptionService) prepareEndInternal(ctx context.Context, broadcaste
 			return PreparedEnd{Found: false}, nil
 		}
 	}
+	bucketChecker, hasBucketChecker := s.store.(interface {
+		HasSubscriptionEndGraceJobForBucket(ctx context.Context, creatorID, twitchUserID string, grace SubscriptionEndGrace) (bool, error)
+	})
+	scheduledBuckets := make([]GraceBucket, 0, len(res.GraceBuckets))
 	for _, bucket := range res.GraceBuckets {
+		if fromReconcile && hasBucketChecker {
+			exists, checkErr := bucketChecker.HasSubscriptionEndGraceJobForBucket(ctx, broadcasterID, twitchUserID, bucket.Grace)
+			if checkErr != nil {
+				return PreparedEnd{}, fmt.Errorf("check existing subscription-end grace bucket: %w", checkErr)
+			}
+			if exists {
+				continue
+			}
+		}
 		if _, err := s.store.UpsertSubscriptionEndGrace(ctx, PendingSubscriptionEndGrace{
 			CreatorID:      broadcasterID,
 			CreatorLogin:   res.BroadcasterLogin,
@@ -193,13 +206,14 @@ func (s *SubscriptionService) prepareEndInternal(ctx context.Context, broadcaste
 		}); err != nil {
 			return PreparedEnd{}, fmt.Errorf("upsert subscription-end grace: %w", err)
 		}
+		scheduledBuckets = append(scheduledBuckets, bucket)
 	}
 
 	return PreparedEnd{
 		Found:                 true,
 		TelegramUserID:        res.TelegramUserID,
 		ImmediateGroupChatIDs: res.ImmediateGroupChatIDs,
-		GraceBuckets:          res.GraceBuckets,
+		GraceBuckets:          scheduledBuckets,
 		Language:              lang,
 		BroadcasterLogin:      res.BroadcasterLogin,
 		ViewerLogin:           twitchLogin,

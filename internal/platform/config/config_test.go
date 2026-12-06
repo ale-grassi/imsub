@@ -129,6 +129,9 @@ func TestLoadDefaultsAndNormalization(t *testing.T) {
 	if cfg.TelegramWebhookPath != "/hooks/tg" {
 		t.Errorf("Load().TelegramWebhookPath = %q, want %q", cfg.TelegramWebhookPath, "/hooks/tg")
 	}
+	if cfg.WebAppPath != "/app/creator" {
+		t.Errorf("Load().WebAppPath = %q, want default %q", cfg.WebAppPath, "/app/creator")
+	}
 	if cfg.TelegramMTProtoAppID != 1001 {
 		t.Errorf("Load().TelegramMTProtoAppID = %d, want %d", cfg.TelegramMTProtoAppID, 1001)
 	}
@@ -158,6 +161,19 @@ func TestLoadDefaultsAndNormalization(t *testing.T) {
 	}
 	if cfg.FullBackupInterval != 168*time.Hour {
 		t.Errorf("Load().FullBackupInterval = %s, want %s", cfg.FullBackupInterval, 168*time.Hour)
+	}
+}
+
+func TestLoadNormalizesWebAppPath(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("IMSUB_WEBAPP_PATH", "app/settings/")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v, want nil", err)
+	}
+	if cfg.WebAppPath != "/app/settings" {
+		t.Errorf("Load().WebAppPath = %q, want %q", cfg.WebAppPath, "/app/settings")
 	}
 }
 

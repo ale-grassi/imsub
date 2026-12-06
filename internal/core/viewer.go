@@ -252,7 +252,6 @@ func (r *viewerEligibilityResolver) resolveActiveCreators(ctx context.Context, a
 			continue
 		}
 		if !eligible {
-			inGrace := false
 			blocked := false
 			if item.Creator.BlocklistSyncEnabled {
 				isBlocked, blockErr := r.store.IsCreatorBlocked(ctx, item.Creator.ID, twitchUserID)
@@ -262,21 +261,42 @@ func (r *viewerEligibilityResolver) resolveActiveCreators(ctx context.Context, a
 					blocked = isBlocked
 				}
 			}
-			if !blocked {
-				if graceChecker, ok := r.store.(interface {
-					HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
-				}); ok {
-					pending, graceErr := graceChecker.HasPendingSubscriptionEndGrace(ctx, item.Creator.ID, twitchUserID)
-					if graceErr != nil {
-						r.log.Warn("check pending subscription-end grace failed", "creator_id", item.Creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
-						inGrace = true
-					} else {
-						inGrace = pending
+			bucketGraceChecker, hasBucketGrace := r.store.(interface {
+				HasPendingSubscriptionEndGraceForBucket(ctx context.Context, creatorID, twitchUserID string, grace SubscriptionEndGrace) (bool, error)
+			})
+			creatorGraceChecker, hasCreatorGrace := r.store.(interface {
+				HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+			})
+			bucketCache := make(map[SubscriptionEndGrace]bool, len(item.Groups))
+			for _, group := range item.Groups {
+				inGrace := false
+				if !blocked {
+					eff := group.EffectiveSubscriptionEndGrace(item.Creator)
+					switch {
+					case hasBucketGrace:
+						if cached, ok := bucketCache[eff]; ok {
+							inGrace = cached
+						} else {
+							pending, graceErr := bucketGraceChecker.HasPendingSubscriptionEndGraceForBucket(ctx, item.Creator.ID, twitchUserID, eff)
+							if graceErr != nil {
+								r.log.Warn("check pending subscription-end grace bucket failed", "creator_id", item.Creator.ID, "telegram_user_id", telegramUserID, "grace", eff, "error", graceErr)
+								inGrace = true
+							} else {
+								inGrace = pending
+							}
+							bucketCache[eff] = inGrace
+						}
+					case hasCreatorGrace:
+						pending, graceErr := creatorGraceChecker.HasPendingSubscriptionEndGrace(ctx, item.Creator.ID, twitchUserID)
+						if graceErr != nil {
+							r.log.Warn("check pending subscription-end grace failed", "creator_id", item.Creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
+							inGrace = true
+						} else {
+							inGrace = pending
+						}
 					}
 				}
-			}
-			if !inGrace {
-				for _, group := range item.Groups {
+				if !inGrace {
 					out.untrackedGroups = append(out.untrackedGroups, group.ChatID)
 				}
 			}

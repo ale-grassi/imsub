@@ -464,14 +464,15 @@ func (s *Store) MigrateManagedGroup(ctx context.Context, oldChatID, newChatID in
 	migrated.UpdatedAt = now
 
 	fields := map[string]string{
-		"chat_id":                 strconv.FormatInt(migrated.ChatID, 10),
-		"creator_id":              migrated.CreatorID,
-		"group_name":              migrated.GroupName,
-		"language":                i18n.NormalizeLanguage(migrated.Language),
-		"policy":                  string(migrated.Policy),
-		"member_tag_sync_enabled": "0",
-		"registered_at":           migrated.RegisteredAt.UTC().Format(time.RFC3339),
-		"updated_at":              migrated.UpdatedAt.UTC().Format(time.RFC3339),
+		"chat_id":                         strconv.FormatInt(migrated.ChatID, 10),
+		"creator_id":                      migrated.CreatorID,
+		"group_name":                      migrated.GroupName,
+		"language":                        i18n.NormalizeLanguage(migrated.Language),
+		"policy":                          string(migrated.Policy),
+		"member_tag_sync_enabled":         "0",
+		"subscription_end_grace_override": string(parseSubscriptionEndGraceOverride(string(migrated.SubscriptionEndGraceOverride))),
+		"registered_at":                   migrated.RegisteredAt.UTC().Format(time.RFC3339),
+		"updated_at":                      migrated.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if migrated.MemberTagSyncEnabled {
 		fields["member_tag_sync_enabled"] = "1"

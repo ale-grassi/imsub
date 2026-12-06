@@ -186,7 +186,7 @@ func creatorStatusDetailItems(lang string, creator core.Creator, status core.Sta
 	return items
 }
 
-func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core.Creator, status core.Status, groups []core.ManagedGroup) sharedView {
+func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, creator core.Creator, status core.Status, groups []core.ManagedGroup) sharedView {
 	requirements := creatorStatusRequirements(lang, status, groups)
 	isActive := len(groups) > 0
 	managedGroupsBody := CreatorGroupLines(lang, groups)
@@ -228,6 +228,18 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 	}
 	menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage))
 
+	actions := []ui.ActionGroup{{Items: primaryRow}}
+	if target := strings.TrimSpace(webAppURL); target != "" {
+		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{{
+			Kind:      ui.ActionKindWebApp,
+			Label:     i18n.Translate(lang, "btn_open_settings_app"),
+			Target:    target,
+			Style:     ui.StyleSuccess,
+			Available: true,
+		}}})
+	}
+	actions = append(actions, ui.ActionGroup{Items: menuItems})
+
 	bodySections := []ui.BodySection{{
 		Title:    plainTranslatedText(lang, msgCreatorSectionManagedGroups),
 		TextHTML: ui.TrustedHTML(managedGroupsBody),
@@ -239,13 +251,10 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 				Title:    i18n.Translate(lang, msgCreatorRegisteredNoGroupTitle),
 				BodyHTML: ui.TrustedHTML(i18n.Translate(lang, msgCreatorRegisteredNoGroupBody)),
 			},
-			Requirements: ui.RequirementsSection{Title: plainTranslatedText(lang, "creator_dashboard_setup_status"), Items: requirements},
-			Details:      ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},
-			Body:         bodySections,
-			Actions: []ui.ActionGroup{
-				{Items: primaryRow},
-				{Items: menuItems},
-			},
+			Requirements:   ui.RequirementsSection{Title: plainTranslatedText(lang, "creator_dashboard_setup_status"), Items: requirements},
+			Details:        ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},
+			Body:           bodySections,
+			Actions:        actions,
 			DisablePreview: true,
 		}))
 	}
@@ -261,13 +270,10 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername string, creator core
 			Title:    i18n.Translate(lang, msgCreatorRegisteredTitle),
 			BodyHTML: ui.TrustedHTML(i18n.Translate(lang, msgCreatorRegisteredBody)),
 		},
-		Requirements: ui.RequirementsSection{Title: plainTranslatedText(lang, "creator_dashboard_setup_status"), Items: requirements},
-		Details:      ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},
-		Body:         bodySections,
-		Actions: []ui.ActionGroup{
-			{Items: primaryRow},
-			{Items: menuItems},
-		},
+		Requirements:   ui.RequirementsSection{Title: plainTranslatedText(lang, "creator_dashboard_setup_status"), Items: requirements},
+		Details:        ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},
+		Body:           bodySections,
+		Actions:        actions,
 		DisablePreview: true,
 	}))
 }

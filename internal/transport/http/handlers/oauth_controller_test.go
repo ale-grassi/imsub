@@ -208,17 +208,18 @@ func TestOAuthStartCreatorScope(t *testing.T) {
 		t.Fatalf("i18n.Ensure() error = %v", err)
 	}
 
+	const validState = "state-1-000000000000000000000000"
 	obs := &oauthFakeObserver{}
 	c := testController(&oauthFakeStore{
 		getOAuthStateFn: func(_ context.Context, state string) (core.OAuthStatePayload, error) {
-			if state != "state-1" {
-				t.Fatalf("OAuthState(state=%q) got unexpected state, want %q", state, "state-1")
+			if state != validState {
+				t.Fatalf("OAuthState(state=%q) got unexpected state, want %q", state, validState)
 			}
 			return core.OAuthStatePayload{Mode: core.OAuthModeCreator}, nil
 		},
 	}, obs, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-1", nil)
-	req.SetPathValue("state", "state-1")
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/"+validState, nil)
+	req.SetPathValue("state", validState)
 	rec := httptest.NewRecorder()
 
 	c.OAuthStart(rec, req)
@@ -362,14 +363,15 @@ func TestTelegramWebhookUnauthorized(t *testing.T) {
 func TestOAuthStartViewerNoScope(t *testing.T) {
 	t.Parallel()
 
+	const validState = "state-2-000000000000000000000000"
 	obs := &oauthFakeObserver{}
 	c := testController(&oauthFakeStore{
 		getOAuthStateFn: func(_ context.Context, _ string) (core.OAuthStatePayload, error) {
 			return core.OAuthStatePayload{Mode: core.OAuthModeViewer}, nil
 		},
 	}, obs, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-2", nil)
-	req.SetPathValue("state", "state-2")
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/"+validState, nil)
+	req.SetPathValue("state", validState)
 	rec := httptest.NewRecorder()
 
 	c.OAuthStart(rec, req)
@@ -400,8 +402,9 @@ func TestOAuthStartIncludesPKCEChallenge(t *testing.T) {
 			}, nil
 		},
 	}, nil, nil)
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-pkce", nil)
-	req.SetPathValue("state", "state-pkce")
+	const validState = "state-pkce-000000000000000000000"
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/"+validState, nil)
+	req.SetPathValue("state", validState)
 	rec := httptest.NewRecorder()
 
 	c.OAuthStart(rec, req)

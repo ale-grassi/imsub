@@ -9,6 +9,7 @@ import (
 	"imsub/internal/platform/clock"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"imsub/internal/core"
@@ -157,6 +158,80 @@ func (s *Store) HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, t
 	return false, nil
 }
 
+// HasPendingSubscriptionEndGraceForBucket reports whether creatorID/twitchUserID
+// has an unexpired delayed subscription-end removal job covering grace.
+// When grace is disabled ("off"/""), no delayed grace covers the group.
+func (s *Store) HasPendingSubscriptionEndGraceForBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) (bool, error) {
+	if !grace.Enabled() {
+		return false, nil
+	}
+	canonical := canonicalSubscriptionEndGraceID(creatorID, twitchUserID)
+	nowUnix := clock.Now().Unix()
+	if dueUnix, present, ok := s.reads.graceDueUnixForBucket(canonical, string(grace)); ok {
+		s.emitReadCache(ctx, "grace_due", "hit")
+		return present && dueUnix > nowUnix, nil
+	}
+	s.emitReadCache(ctx, "grace_due", "miss")
+	candidates := []string{canonical, canonical + ":" + string(grace)}
+	pipe := s.rdb.Pipeline()
+	cmds := make([]*redis.FloatCmd, len(candidates))
+	for i, id := range candidates {
+		cmds[i] = pipe.ZScore(ctx, keySubscriptionEndGraceDue(), id)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return false, fmt.Errorf("redis zscore subscription-end grace bucket: %w", err)
+	}
+	for _, cmd := range cmds {
+		score, err := cmd.Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("redis zscore subscription-end grace bucket: %w", err)
+		}
+		if int64(score) > nowUnix {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// HasSubscriptionEndGraceJobForBucket reports whether creatorID/twitchUserID
+// currently has a queued delayed subscription-end removal job (unexpired or due)
+// covering grace. When grace is disabled ("off"/""), returns false so immediate
+// groups are never suppressed by another group's grace bucket.
+func (s *Store) HasSubscriptionEndGraceJobForBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) (bool, error) {
+	if !grace.Enabled() {
+		return false, nil
+	}
+	canonical := canonicalSubscriptionEndGraceID(creatorID, twitchUserID)
+	if _, present, ok := s.reads.graceDueUnixForBucket(canonical, string(grace)); ok {
+		s.emitReadCache(ctx, "grace_due", "hit")
+		return present, nil
+	}
+	s.emitReadCache(ctx, "grace_due", "miss")
+	candidates := []string{canonical, canonical + ":" + string(grace)}
+	pipe := s.rdb.Pipeline()
+	cmds := make([]*redis.FloatCmd, len(candidates))
+	for i, id := range candidates {
+		cmds[i] = pipe.ZScore(ctx, keySubscriptionEndGraceDue(), id)
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return false, fmt.Errorf("redis zscore subscription-end grace bucket job: %w", err)
+	}
+	for _, cmd := range cmds {
+		_, err := cmd.Result()
+		if errors.Is(err, redis.Nil) {
+			continue
+		}
+		if err != nil {
+			return false, fmt.Errorf("redis zscore subscription-end grace bucket job: %w", err)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 // HasSubscriptionEndGraceJob reports whether creatorID/twitchUserID currently
 // has any queued delayed subscription-end removal job (whether unexpired or due).
 func (s *Store) HasSubscriptionEndGraceJob(ctx context.Context, creatorID, twitchUserID string) (bool, error) {
@@ -227,14 +302,16 @@ func (s *Store) DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitc
 	return nil
 }
 
-// DeleteSubscriptionEndGraceBucket deletes one pending delayed sub-end job
-// bucket, leaving any other grace buckets for the same creator/viewer pair
-// untouched. When grace is empty it deletes the legacy unbucketed canonical ID.
-func (s *Store) DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error {
+// DeleteSubscriptionEndGraceByID deletes one exact pending delayed sub-end job
+// ID from Redis and the due-set cache (preserving other buckets and handling
+// pre-#43 suffixed IDs whose JSON blob lacks a "grace" field).
+func (s *Store) DeleteSubscriptionEndGraceByID(ctx context.Context, jobID string) error {
+	if strings.TrimSpace(jobID) == "" {
+		return nil
+	}
 	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
 	defer unlock()
 
-	jobID := s.SubscriptionEndGraceJobID(creatorID, twitchUserID, grace)
 	if present, ok := s.reads.hasExactGraceDueID(jobID); ok {
 		s.emitReadCache(ctx, "grace_due", "hit")
 		if !present {
@@ -247,9 +324,66 @@ func (s *Store) DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID,
 	pipe.ZRem(writeCtx, keySubscriptionEndGraceDue(), jobID)
 	if _, err := pipe.Exec(writeCtx); err != nil {
 		s.reads.invalidateGraceDue()
-		return fmt.Errorf("redis exec delete subscription-end grace bucket: %w", err)
+		return fmt.Errorf("redis exec delete subscription-end grace by id: %w", err)
 	}
 	s.reads.removeGraceDue(jobID)
+	return nil
+}
+
+// DeleteSubscriptionEndGraceBucket deletes one pending delayed sub-end job
+// bucket, leaving any other grace buckets for the same creator/viewer pair
+// untouched. When grace is empty it deletes the legacy unbucketed canonical ID.
+func (s *Store) DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error {
+	return s.DeleteSubscriptionEndGraceByID(ctx, s.SubscriptionEndGraceJobID(creatorID, twitchUserID, grace))
+}
+
+// DeleteSubscriptionEndGraceForCreator deletes all pending delayed sub-end jobs
+// belonging to creatorID so deleting a creator does not leave orphaned viewer PII.
+func (s *Store) DeleteSubscriptionEndGraceForCreator(ctx context.Context, creatorID string) error {
+	if strings.TrimSpace(creatorID) == "" {
+		return nil
+	}
+	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
+	defer unlock()
+
+	prefix := creatorID + ":"
+	var idsToDelete []string
+	if matched, ok := s.reads.matchingGraceDuePrefix(prefix); ok {
+		s.emitReadCache(ctx, "grace_due", "hit")
+		if len(matched) == 0 {
+			return nil
+		}
+		idsToDelete = matched
+	} else {
+		allIDs, err := s.rdb.ZRange(ctx, keySubscriptionEndGraceDue(), 0, -1).Result()
+		if err != nil {
+			return fmt.Errorf("redis zrange subscription-end grace for creator: %w", err)
+		}
+		for _, id := range allIDs {
+			if strings.HasPrefix(id, prefix) {
+				idsToDelete = append(idsToDelete, id)
+			}
+		}
+		if len(idsToDelete) == 0 {
+			return nil
+		}
+	}
+
+	jobKeys := make([]string, len(idsToDelete))
+	members := make([]any, len(idsToDelete))
+	for i, id := range idsToDelete {
+		jobKeys[i] = keySubscriptionEndGraceJob(id)
+		members[i] = id
+	}
+	writeCtx := skipReadCacheInvalidation(ctx)
+	pipe := s.rdb.Pipeline()
+	pipe.Del(writeCtx, jobKeys...)
+	pipe.ZRem(writeCtx, keySubscriptionEndGraceDue(), members...)
+	if _, err := pipe.Exec(writeCtx); err != nil {
+		s.reads.invalidateGraceDue()
+		return fmt.Errorf("redis exec delete creator subscription-end grace: %w", err)
+	}
+	s.reads.removeGraceDue(idsToDelete...)
 	return nil
 }
 

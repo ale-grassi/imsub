@@ -163,7 +163,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Creator",
 			Title: "Creator dashboard with no linked groups",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", sampleCreator(), core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", sampleCreator(), core.Status{
 					Auth:         core.CreatorAuthHealthy,
 					LastSyncAt:   sampleTime(0),
 					AuthStatusAt: sampleTime(-24 * time.Hour),
@@ -178,7 +178,7 @@ func PreviewScenarios() []PreviewScenario {
 				creator := sampleCreator()
 				creator.BlocklistSyncEnabled = true
 				creator.SubscriptionEndGrace = core.SubscriptionEndGrace48h
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
 					EventSub:           core.EventSubActive,
 					Auth:               core.CreatorAuthHealthy,
 					LastSyncAt:         sampleTime(-2 * time.Hour),
@@ -195,7 +195,7 @@ func PreviewScenarios() []PreviewScenario {
 			Title: "Creator dashboard with multiple linked groups",
 			Render: func(lang string) PreviewView {
 				creator := sampleCreator()
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
 					EventSub:           core.EventSubActive,
 					Auth:               core.CreatorAuthHealthy,
 					LastSyncAt:         sampleTime(-1 * time.Hour),
@@ -214,7 +214,7 @@ func PreviewScenarios() []PreviewScenario {
 			Render: func(lang string) PreviewView {
 				creator := sampleCreator()
 				creator.AuthStatus = core.CreatorAuthReconnectRequired
-				return previewFromShared(buildCreatorStatusView(lang, "https://example.com/oauth/creator/reconnect", "imsub_bot", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "https://example.com/oauth/creator/reconnect", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
 					EventSub:     core.EventSubInactive,
 					Auth:         core.CreatorAuthReconnectRequired,
 					AuthStatusAt: sampleTime(-30 * time.Minute),
@@ -780,6 +780,9 @@ func previewButtons(markup *telego.InlineKeyboardMarkup) [][]PreviewButton {
 			case button.CopyText != nil:
 				kind = "copy"
 				target = button.CopyText.Text
+			case button.WebApp != nil:
+				kind = "webapp"
+				target = button.WebApp.URL
 			}
 			buttons = append(buttons, PreviewButton{
 				Label:             button.Text,

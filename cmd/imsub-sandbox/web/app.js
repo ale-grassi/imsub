@@ -1218,7 +1218,7 @@ function renderChatStage() {
 
 function renderInlineButton(m, chatID, b) {
   const iconSVG = b.icon_custom_emoji_id ? (BUTTON_ICONS[b.icon_custom_emoji_id] || "") : "";
-  const corner = b.kind === "url"
+  const corner = (b.kind === "url" || b.kind === "webapp")
     ? `<span class="tg_btn_corner">${ICON_URL_CORNER}</span>`
     : (b.kind === "copy" ? `<span class="tg_btn_corner">${ICON_COPY_CORNER}</span>` : "");
   return `
@@ -1422,6 +1422,11 @@ function renderBubbles(msgs, chatID, actorID, hiddenEphemeralCount, adminIDs) {
         const lastAck = (next.telegram.callback_answers || []).slice(-1)[0];
         const toast = (lastAck && lastAck.text) ? ((lastAck.show_alert ? "Alert: " : "") + lastAck.text) : "";
         applyStateUpdate(next, toast);
+        return;
+      }
+      if (kind === "webapp") {
+        window.open(target, "_blank", "noopener");
+        showToast("Opened Creator Settings Mini App (in Telegram this opens inside the app with signed initData)");
         return;
       }
       if (kind === "url") {

@@ -19,13 +19,14 @@ func TestMigrateManagedGroupMovesGroupAndAllIndices(t *testing.T) {
 	now := time.Date(2026, 3, 11, 10, 0, 0, 0, time.UTC)
 
 	if err := s.UpsertManagedGroup(ctx, core.ManagedGroup{
-		ChatID:               oldChatID,
-		CreatorID:            "creator-1",
-		GroupName:            "Basic VIP",
-		Language:             "it",
-		Policy:               core.GroupPolicyGraceWeek,
-		MemberTagSyncEnabled: true,
-		RegisteredAt:         now,
+		ChatID:                       oldChatID,
+		CreatorID:                    "creator-1",
+		GroupName:                    "Basic VIP",
+		Language:                     "it",
+		Policy:                       core.GroupPolicyGraceWeek,
+		MemberTagSyncEnabled:         true,
+		SubscriptionEndGraceOverride: core.SubscriptionEndGrace48h,
+		RegisteredAt:                 now,
 	}); err != nil {
 		t.Fatalf("UpsertManagedGroup() error = %v", err)
 	}
@@ -56,7 +57,7 @@ func TestMigrateManagedGroupMovesGroupAndAllIndices(t *testing.T) {
 	if !ok {
 		t.Fatal("MigrateManagedGroup() ok = false, want true")
 	}
-	if migrated.ChatID != newChatID || migrated.CreatorID != "creator-1" || migrated.Policy != core.GroupPolicyGraceWeek || migrated.Language != "it" || !migrated.MemberTagSyncEnabled {
+	if migrated.ChatID != newChatID || migrated.CreatorID != "creator-1" || migrated.Policy != core.GroupPolicyGraceWeek || migrated.Language != "it" || !migrated.MemberTagSyncEnabled || migrated.SubscriptionEndGraceOverride != core.SubscriptionEndGrace48h {
 		t.Fatalf("migrated group = %+v, unexpected fields", migrated)
 	}
 
@@ -64,8 +65,8 @@ func TestMigrateManagedGroupMovesGroupAndAllIndices(t *testing.T) {
 		t.Fatalf("old chat still managed: found=%v err=%v", found, err)
 	}
 	got, found, err := s.ManagedGroupByChatID(ctx, newChatID)
-	if err != nil || !found || got.ChatID != newChatID {
-		t.Fatalf("new chat lookup = (%+v, %v, %v), want found", got, found, err)
+	if err != nil || !found || got.ChatID != newChatID || got.SubscriptionEndGraceOverride != core.SubscriptionEndGrace48h {
+		t.Fatalf("new chat lookup = (%+v, %v, %v), want found with 48h grace override", got, found, err)
 	}
 
 	tracked, err := s.IsTrackedGroupMember(ctx, newChatID, 200)

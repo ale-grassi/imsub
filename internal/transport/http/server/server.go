@@ -32,6 +32,19 @@ type Handlers struct {
 	TwitchCallback  http.HandlerFunc
 	EventSubWebhook http.HandlerFunc
 	TelegramWebhook http.HandlerFunc
+
+	WebAppPage            http.HandlerFunc
+	WebAppPageRedirect    http.HandlerFunc
+	WebAppAsset           http.HandlerFunc
+	WebAppStatus          http.HandlerFunc
+	WebAppOAuthStart      http.HandlerFunc
+	WebAppGroupPolicy     http.HandlerFunc
+	WebAppGroupLanguage   http.HandlerFunc
+	WebAppGroupMemberTags http.HandlerFunc
+	WebAppGroupGrace      http.HandlerFunc
+	WebAppGroupUnregister http.HandlerFunc
+	WebAppGrace           http.HandlerFunc
+	WebAppBlocklist       http.HandlerFunc
 }
 
 // Dependencies configures HTTP server construction and lifecycle.
@@ -100,7 +113,51 @@ func newMux(deps Dependencies) *http.ServeMux {
 		mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
 	}
 
+	webAppLimiter := httphandlers.NewFixedWindowRateLimiter(600, 120, time.Minute)
+	registerWebAppRoutes(mux, deps, webAppLimiter)
+
 	return mux
+}
+
+func registerWebAppRoutes(mux *http.ServeMux, deps Dependencies, limiter *httphandlers.FixedWindowRateLimiter) {
+	base := deps.Config.WebAppPath
+	if base == "" || deps.Handlers.WebAppPage == nil {
+		return
+	}
+	if deps.Handlers.WebAppPageRedirect != nil {
+		mux.Handle("GET "+base, withForegroundOperation("http_webapp_page_redirect", deps.Handlers.WebAppPageRedirect))
+	}
+	mux.Handle("GET "+base+"/{$}", withForegroundOperation("http_webapp_page", deps.Handlers.WebAppPage))
+	if deps.Handlers.WebAppAsset != nil {
+		mux.Handle("GET "+base+"/assets/{file...}", withForegroundOperation("http_webapp_asset", deps.Handlers.WebAppAsset))
+	}
+	if deps.Handlers.WebAppStatus != nil {
+		mux.Handle("GET "+base+"/api/status", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_status", deps.Handlers.WebAppStatus)))
+	}
+	if deps.Handlers.WebAppOAuthStart != nil {
+		mux.Handle("POST "+base+"/api/oauth/start", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_oauth_start", deps.Handlers.WebAppOAuthStart)))
+	}
+	if deps.Handlers.WebAppGroupPolicy != nil {
+		mux.Handle("PUT "+base+"/api/groups/{chatID}/policy", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_policy", deps.Handlers.WebAppGroupPolicy)))
+	}
+	if deps.Handlers.WebAppGroupLanguage != nil {
+		mux.Handle("PUT "+base+"/api/groups/{chatID}/language", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_language", deps.Handlers.WebAppGroupLanguage)))
+	}
+	if deps.Handlers.WebAppGroupMemberTags != nil {
+		mux.Handle("PUT "+base+"/api/groups/{chatID}/member-tags", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_member_tags", deps.Handlers.WebAppGroupMemberTags)))
+	}
+	if deps.Handlers.WebAppGroupGrace != nil {
+		mux.Handle("PUT "+base+"/api/groups/{chatID}/grace", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_grace", deps.Handlers.WebAppGroupGrace)))
+	}
+	if deps.Handlers.WebAppGroupUnregister != nil {
+		mux.Handle("DELETE "+base+"/api/groups/{chatID}", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_unregister", deps.Handlers.WebAppGroupUnregister)))
+	}
+	if deps.Handlers.WebAppGrace != nil {
+		mux.Handle("PUT "+base+"/api/grace", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_grace", deps.Handlers.WebAppGrace)))
+	}
+	if deps.Handlers.WebAppBlocklist != nil {
+		mux.Handle("PUT "+base+"/api/blocklist", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_blocklist", deps.Handlers.WebAppBlocklist)))
+	}
 }
 
 func useDedicatedMetricsServer(cfg config.Config, metrics *observability.Metrics) bool {
@@ -115,7 +172,7 @@ func newMetricsHandler(deps Dependencies) http.Handler {
 	if deps.Metrics != nil {
 		mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
 	}
-	return httphandlers.RequestIDMiddleware(httphandlers.SecurityHeaders(mux))
+	return httphandlers.RequestIDMiddleware(httphandlers.SecurityHeaders("", mux))
 }
 
 func withForegroundOperation(operation string, next http.Handler) http.Handler {
@@ -129,7 +186,7 @@ func withForegroundOperation(operation string, next http.Handler) http.Handler {
 func NewHandler(deps Dependencies) http.Handler {
 	logger := loggerOrDefault(deps.Logger)
 
-	handler := httphandlers.SecurityHeaders(newMux(deps))
+	handler := httphandlers.SecurityHeaders(deps.Config.WebAppPath, newMux(deps))
 	if deps.Metrics != nil {
 		quietRoutes := []string{"GET /healthz", "GET /readyz", "GET " + deps.Config.MetricsPath}
 		handler = deps.Metrics.Middleware(logger, quietRoutes, handler)

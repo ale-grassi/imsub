@@ -173,6 +173,7 @@ func TestRenderScreenActionButtonKinds(t *testing.T) {
 		Actions: []ActionGroup{
 			{Items: []ActionItem{{Kind: ActionKindURL, Label: "Open", Target: "https://example.com", IconEmojiID: "123", Style: "primary", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCopy, Label: "Copy", Target: "https://t.me/bot", Available: true}}},
+			{Items: []ActionItem{{Kind: ActionKindWebApp, Label: "Open App", Target: "https://example.com/app", Style: "primary", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCallback, Label: "Do", Target: "cb:do", IconEmojiID: "456", Style: "danger", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCallback, Label: "", Target: "cb:nolabel", Available: true}}},
 			{Items: []ActionItem{{Kind: ActionKindCallback, Label: "No target", Target: "  ", Available: true}}},
@@ -180,8 +181,8 @@ func TestRenderScreenActionButtonKinds(t *testing.T) {
 	})
 
 	markup := rendered.Opts.Markup
-	if markup == nil || len(markup.InlineKeyboard) != 3 {
-		t.Fatalf("RenderScreen() markup = %+v, want 3 rows (label-less and target-less buttons dropped)", markup)
+	if markup == nil || len(markup.InlineKeyboard) != 4 {
+		t.Fatalf("RenderScreen() markup = %+v, want 4 rows (label-less and target-less buttons dropped)", markup)
 	}
 	urlButton := markup.InlineKeyboard[0][0]
 	if urlButton.URL != "https://example.com" || urlButton.IconCustomEmojiID != "123" || urlButton.Style != "primary" {
@@ -191,7 +192,11 @@ func TestRenderScreenActionButtonKinds(t *testing.T) {
 	if copyButton.CopyText == nil || copyButton.CopyText.Text != "https://t.me/bot" {
 		t.Errorf("RenderScreen() copy button = %+v, want copy text %q", copyButton, "https://t.me/bot")
 	}
-	cbButton := markup.InlineKeyboard[2][0]
+	webAppButton := markup.InlineKeyboard[2][0]
+	if webAppButton.WebApp == nil || webAppButton.WebApp.URL != "https://example.com/app" || webAppButton.Style != "primary" {
+		t.Errorf("RenderScreen() webapp button = %+v, want WebApp URL, primary style", webAppButton)
+	}
+	cbButton := markup.InlineKeyboard[3][0]
 	if cbButton.CallbackData != "cb:do" || cbButton.IconCustomEmojiID != "456" || cbButton.Style != "danger" {
 		t.Errorf("RenderScreen() callback button = %+v, want cb:do, icon 456, danger style", cbButton)
 	}

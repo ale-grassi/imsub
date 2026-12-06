@@ -146,7 +146,7 @@ func assertRenderedPreview(t *testing.T, scenarioID, lang string, view PreviewVi
 				if len(button.Target) > telegramCallbackDataLimit {
 					t.Errorf("scenario %q lang %q button %q callback data %q is %d bytes, exceeds Telegram limit %d", scenarioID, lang, button.Label, button.Target, len(button.Target), telegramCallbackDataLimit)
 				}
-			case "url", "copy":
+			case "url", "copy", "webapp":
 				if !strings.Contains(button.Target, "://") {
 					t.Errorf("scenario %q lang %q button %q %s target = %q, want absolute URL", scenarioID, lang, button.Label, button.Kind, button.Target)
 				}

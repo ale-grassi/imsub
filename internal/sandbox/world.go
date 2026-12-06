@@ -259,6 +259,7 @@ func NewWorld(ctx context.Context, opts Options) (*World, error) {
 		PublicBaseURL:        opts.PublicBaseURL,
 		TwitchWebhookPath:    "/webhooks/twitch",
 		TelegramWebhookPath:  "/webhooks/telegram",
+		WebAppPath:           "/app/creator",
 		ListenAddr:           ":0",
 		RedisURL:             "redis://" + mr.Addr(),
 		MetricsEnabled:       true,

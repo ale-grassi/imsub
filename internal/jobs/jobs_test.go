@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ type fakeSubscriptionGraceStore struct {
 	upsertFn              func(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error)
 	deleteFn              func(ctx context.Context, creatorID, twitchUserID string) error
 	deleteBucketFn        func(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error
+	deleteByIDFn          func(ctx context.Context, jobID string) error
 	isSubscriberFn        func(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	creatorFn             func(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	listManagedGroupsByFn func(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
@@ -232,6 +234,29 @@ func (f *fakeSubscriptionGraceStore) DeleteSubscriptionEndGraceBucket(ctx contex
 	}
 	if f.deleteFn != nil {
 		return f.deleteFn(ctx, creatorID, twitchUserID)
+	}
+	return nil
+}
+
+func (f *fakeSubscriptionGraceStore) DeleteSubscriptionEndGraceByID(ctx context.Context, jobID string) error {
+	if f.deleteByIDFn != nil {
+		return f.deleteByIDFn(ctx, jobID)
+	}
+	if f.deleteBucketFn != nil {
+		parts := strings.Split(jobID, ":")
+		if len(parts) >= 2 {
+			var grace core.SubscriptionEndGrace
+			if len(parts) >= 3 {
+				grace = core.SubscriptionEndGrace(parts[2])
+			}
+			return f.deleteBucketFn(ctx, parts[0], parts[1], grace)
+		}
+	}
+	if f.deleteFn != nil {
+		parts := strings.Split(jobID, ":")
+		if len(parts) >= 2 {
+			return f.deleteFn(ctx, parts[0], parts[1])
+		}
 	}
 	return nil
 }
@@ -1643,5 +1668,50 @@ func TestMemberTagSyncTaskReportsDiagnosticCounts(t *testing.T) {
 		if report[kind] != n {
 			t.Fatalf("report[%q] = %d, want %d in %+v", kind, report[kind], n, report)
 		}
+	}
+}
+
+func TestSubscriptionGraceTaskDeletesLegacySuffixedJobByExactID(t *testing.T) {
+	t.Parallel()
+
+	var deletedID string
+	store := &fakeSubscriptionGraceStore{
+		listDueFn: func(context.Context, time.Time, int64) ([]core.PendingSubscriptionEndGrace, error) {
+			return []core.PendingSubscriptionEndGrace{{
+				ID:             "c1:u1:72h",
+				CreatorID:      "c1",
+				CreatorLogin:   "alice",
+				TwitchUserID:   "u1",
+				TelegramUserID: 200,
+				ViewerLogin:    "bob",
+				Language:       "en",
+				// Empty Grace simulates pre-#43 JSON blobs stored under "<creator>:<user>:72h".
+				Grace: "",
+				DueAt: time.Now().Add(-time.Minute),
+			}}, nil
+		},
+		creatorFn: func(context.Context, string) (core.Creator, bool, error) {
+			return core.Creator{ID: "c1", SubscriptionEndGrace: core.SubscriptionEndGrace72h}, true, nil
+		},
+		listManagedGroupsByFn: func(context.Context, string) ([]core.ManagedGroup, error) {
+			return []core.ManagedGroup{{ChatID: -1001, CreatorID: "c1"}}, nil
+		},
+		deleteByIDFn: func(_ context.Context, jobID string) error {
+			deletedID = jobID
+			return nil
+		},
+	}
+	kicker := &fakeGroupKicker{}
+
+	task := NewSubscriptionGraceTask(store, kicker, nil, nil, slog.New(slog.DiscardHandler))
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	kicks := kicker.snapshot()
+	if len(kicks) != 1 || kicks[0] != [2]int64{-1001, 200} {
+		t.Fatalf("kicks = %v, want [{-1001 200}]", kicks)
+	}
+	if deletedID != "c1:u1:72h" {
+		t.Fatalf("deleted job ID = %q, want exact legacy ID %q", deletedID, "c1:u1:72h")
 	}
 }

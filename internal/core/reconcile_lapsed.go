@@ -48,7 +48,7 @@ func EnforceLapsedMembers(
 		return nil
 	}
 
-	seen := make(map[int64]struct{})
+	trackedByUser := make(map[int64][]ManagedGroup)
 	var memberIDs []int64
 	for _, group := range groups {
 		tracked, err := store.ListTrackedGroupMembers(ctx, group.ChatID)
@@ -56,17 +56,20 @@ func EnforceLapsedMembers(
 			return fmt.Errorf("list tracked members for group %d: %w", group.ChatID, err)
 		}
 		for _, tgID := range tracked {
-			if _, dup := seen[tgID]; dup {
-				continue
+			if _, seen := trackedByUser[tgID]; !seen {
+				memberIDs = append(memberIDs, tgID)
 			}
-			seen[tgID] = struct{}{}
-			memberIDs = append(memberIDs, tgID)
+			trackedByUser[tgID] = append(trackedByUser[tgID], group)
 		}
 	}
 	if len(memberIDs) == 0 {
 		return nil
 	}
 	slices.Sort(memberIDs)
+
+	bucketGraceChecker, hasBucketChecker := store.(interface {
+		HasSubscriptionEndGraceJobForBucket(ctx context.Context, creatorID, twitchUserID string, grace SubscriptionEndGrace) (bool, error)
+	})
 
 	var memberErrs []error
 	for _, tgID := range memberIDs {
@@ -92,12 +95,12 @@ func EnforceLapsedMembers(
 		if isSub {
 			continue
 		}
-		hasGrace, err := store.HasSubscriptionEndGraceJob(ctx, creator.ID, identity.TwitchUserID)
-		if err != nil {
-			memberErrs = append(memberErrs, fmt.Errorf("check pending grace for %s: %w", identity.TwitchUserID, err))
+		allCovered, graceErr := allTrackedGroupsCoveredByGrace(ctx, store, bucketGraceChecker, hasBucketChecker, creator, identity.TwitchUserID, trackedByUser[tgID])
+		if graceErr != nil {
+			memberErrs = append(memberErrs, fmt.Errorf("check pending grace for %s: %w", identity.TwitchUserID, graceErr))
 			continue
 		}
-		if hasGrace {
+		if allCovered {
 			continue
 		}
 		logger.Info("reconcile detected lapsed subscriber",
@@ -116,4 +119,42 @@ func EnforceLapsedMembers(
 		}
 	}
 	return errors.Join(memberErrs...)
+}
+
+func allTrackedGroupsCoveredByGrace(
+	ctx context.Context,
+	store lapsedMemberStore,
+	bucketChecker interface {
+		HasSubscriptionEndGraceJobForBucket(ctx context.Context, creatorID, twitchUserID string, grace SubscriptionEndGrace) (bool, error)
+	},
+	hasBucketChecker bool,
+	creator Creator,
+	twitchUserID string,
+	groups []ManagedGroup,
+) (bool, error) {
+	if !hasBucketChecker {
+		return store.HasSubscriptionEndGraceJob(ctx, creator.ID, twitchUserID)
+	}
+	checked := make(map[SubscriptionEndGrace]bool, len(groups))
+	for _, group := range groups {
+		eff := group.EffectiveSubscriptionEndGrace(creator)
+		if !eff.Enabled() {
+			return false, nil
+		}
+		if covered, done := checked[eff]; done {
+			if !covered {
+				return false, nil
+			}
+			continue
+		}
+		hasJob, err := bucketChecker.HasSubscriptionEndGraceJobForBucket(ctx, creator.ID, twitchUserID, eff)
+		if err != nil {
+			return false, fmt.Errorf("check grace bucket %s: %w", eff, err)
+		}
+		checked[eff] = hasJob
+		if !hasJob {
+			return false, nil
+		}
+	}
+	return len(groups) > 0, nil
 }

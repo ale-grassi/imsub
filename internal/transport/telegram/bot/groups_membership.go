@@ -72,9 +72,7 @@ func (c *Bot) onMyChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMe
 			return nil
 		}
 		if managed {
-			if group.RegistrationThreadID > 0 {
-				lang = c.groupChatLanguage(ctx, group.ChatID, lang)
-			}
+			lang = c.groupChatLanguage(ctx, group.ChatID, lang)
 			if oldCaps.healthy() && !newCaps.healthy() {
 				c.runBackground(context.WithoutCancel(ctx), func(bg context.Context) {
 					c.notifyManagedGroupPermissionsCompromised(bg, group, lang, newCaps)
@@ -236,7 +234,7 @@ func isActiveChatMember(member telego.ChatMember) bool {
 }
 
 func (c *Bot) onGroupMessage(ctx *tghandler.Context, msg telego.Message) error {
-	if msg.From == nil || msg.From.IsBot || strings.HasPrefix(msg.Text, "/") {
+	if msg.From == nil || msg.From.IsBot || msg.SenderChat != nil || strings.HasPrefix(msg.Text, "/") {
 		return nil
 	}
 	group, ok, err := c.store.ManagedGroupByChatID(ctx, msg.Chat.ID)
@@ -466,13 +464,22 @@ func (c *Bot) handleObservedUntrackedIdentity(ctx context.Context, group core.Ma
 		return observeOutcomeFailed, true
 	}
 	if !subscribed {
-		graceChecker, ok := c.store.(interface {
-			HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
-		})
-		if !ok {
-			return observeOutcomeFailed, false
+		eff := group.EffectiveSubscriptionEndGrace(creator)
+		var (
+			inGrace  bool
+			graceErr error
+		)
+		if bucketChecker, ok := c.store.(interface {
+			HasPendingSubscriptionEndGraceForBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) (bool, error)
+		}); ok {
+			inGrace, graceErr = bucketChecker.HasPendingSubscriptionEndGraceForBucket(ctx, creator.ID, identity.TwitchUserID, eff)
+		} else if eff.Enabled() {
+			if graceChecker, ok := c.store.(interface {
+				HasPendingSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) (bool, error)
+			}); ok {
+				inGrace, graceErr = graceChecker.HasPendingSubscriptionEndGrace(ctx, creator.ID, identity.TwitchUserID)
+			}
 		}
-		inGrace, graceErr := graceChecker.HasPendingSubscriptionEndGrace(ctx, creator.ID, identity.TwitchUserID)
 		if graceErr != nil {
 			c.log().Warn("check pending grace for observed group member failed", "chat_id", group.ChatID, "creator_id", creator.ID, "telegram_user_id", telegramUserID, "error", graceErr)
 			return observeOutcomeFailed, true

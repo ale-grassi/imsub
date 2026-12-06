@@ -31,7 +31,7 @@ func (c *Controller) OAuthStart(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}()
-	if strings.TrimSpace(state) == "" {
+	if !isValidOAuthState(state) {
 		resultLabel = oauthStartResultMissingState
 		pages.RenderOAuthError(w, oauthInvalidLinkPage("en", oauthPageRoleUnknown))
 		return

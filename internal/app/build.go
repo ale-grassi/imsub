@@ -18,6 +18,8 @@ import (
 	"imsub/internal/platform/ratelimit"
 	"imsub/internal/transport/http/handlers"
 	"imsub/internal/transport/http/server"
+	"imsub/internal/transport/http/webapp"
+	webapppages "imsub/internal/transport/http/webapp/pages"
 	telegrambot "imsub/internal/transport/telegram/bot"
 	telegramclient "imsub/internal/transport/telegram/client"
 	telegramgroups "imsub/internal/transport/telegram/groups"
@@ -288,6 +290,24 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		UserAuthRevoke:     eventSubSvc.HandleUserAuthorizationRevoke,
 	})
 
+	webAppController := webapp.New(webapp.Dependencies{
+		Config:              cfg,
+		Logger:              logger,
+		Events:              eventSink,
+		OAuthStateStore:     s,
+		CreatorStatus:       creatorStatusUC,
+		GroupPolicy:         groupPolicyUpdateUC,
+		GroupLanguage:       groupLanguageUpdateUC,
+		GroupMemberTags:     groupMemberTagUpdateUC,
+		GroupGrace:          groupGraceUpdateUC,
+		GroupUnregister:     groupUnregistrationUC,
+		Grace:               creatorGraceUpdateUC,
+		Blocklist:           creatorBlocklistUpdateUC,
+		CanManageTags:       flowController.CanManageGroupTags,
+		OnMemberTagsChanged: flowController.DispatchMemberTagChange,
+	})
+	webAppPage, webAppPageRedirect, webAppAsset := webapppages.New(cfg.WebAppPath)
+
 	readyFlag := ports.Readiness
 	if readyFlag == nil {
 		flag := readiness.New()
@@ -302,10 +322,22 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		Metrics:   metrics,
 		Readiness: readyFlag,
 		Handlers: server.Handlers{
-			OAuthStart:      httpController.OAuthStart,
-			TwitchCallback:  httpController.TwitchCallback,
-			EventSubWebhook: httpController.EventSubWebhook,
-			TelegramWebhook: httpController.TelegramWebhook,
+			OAuthStart:            httpController.OAuthStart,
+			TwitchCallback:        httpController.TwitchCallback,
+			EventSubWebhook:       httpController.EventSubWebhook,
+			TelegramWebhook:       httpController.TelegramWebhook,
+			WebAppPage:            webAppPage,
+			WebAppPageRedirect:    webAppPageRedirect,
+			WebAppAsset:           webAppAsset,
+			WebAppStatus:          webAppController.Status,
+			WebAppOAuthStart:      webAppController.OAuthStart,
+			WebAppGroupPolicy:     webAppController.GroupPolicy,
+			WebAppGroupLanguage:   webAppController.GroupLanguage,
+			WebAppGroupMemberTags: webAppController.GroupMemberTags,
+			WebAppGroupGrace:      webAppController.GroupGrace,
+			WebAppGroupUnregister: webAppController.GroupUnregister,
+			WebAppGrace:           webAppController.Grace,
+			WebAppBlocklist:       webAppController.Blocklist,
 		},
 	}
 

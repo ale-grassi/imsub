@@ -463,6 +463,25 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 				return nil
 			},
 		},
+		{
+			phase: "telegram_set_menu_button",
+			run: func(stepCtx context.Context) error {
+				if err := tgLimiter.Wait(stepCtx, 0); err != nil {
+					return fmt.Errorf("limiter wait for menu button: %w", err)
+				}
+				// Keep the global default chat menu button on Commands so viewers
+				// aren't routed to the creator-only Settings Mini App; registered
+				// creators receive a per-chat WebApp menu button via Bot.
+				if err := bot.SetChatMenuButton(stepCtx, &telego.SetChatMenuButtonParams{
+					MenuButton: &telego.MenuButtonCommands{
+						Type: telego.ButtonTypeCommands,
+					},
+				}); err != nil {
+					return fmt.Errorf("set global chat menu button: %w", err)
+				}
+				return nil
+			},
+		},
 	}
 
 	errs := make([]error, len(steps))

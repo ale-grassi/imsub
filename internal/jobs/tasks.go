@@ -58,6 +58,7 @@ type subscriptionGraceStore interface {
 	UpsertSubscriptionEndGrace(ctx context.Context, job core.PendingSubscriptionEndGrace) (core.PendingSubscriptionEndGrace, error)
 	DeleteSubscriptionEndGrace(ctx context.Context, creatorID, twitchUserID string) error
 	DeleteSubscriptionEndGraceBucket(ctx context.Context, creatorID, twitchUserID string, grace core.SubscriptionEndGrace) error
+	DeleteSubscriptionEndGraceByID(ctx context.Context, jobID string) error
 	IsCreatorSubscriber(ctx context.Context, creatorID, twitchUserID string) (bool, error)
 	Creator(ctx context.Context, creatorID string) (core.Creator, bool, error)
 	ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
@@ -298,7 +299,7 @@ func NewSubscriptionGraceTask(store subscriptionGraceStore, kicker groupKicker, 
 		notifier: notifier,
 		god:      god,
 		logger:   logger,
-		lockTTL:  10 * time.Minute,
+		lockTTL:  4 * time.Minute,
 		maxJobs:  100,
 		now:      clock.Now,
 		counts:   newRunCounts(),
@@ -876,7 +877,7 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		if job.Attempts >= subscriptionGraceMaxAttempts {
 			t.logger.Warn("subscription grace job exhausted retries; deleting", "job_id", job.ID, "creator_id", job.CreatorID, "telegram_user_id", job.TelegramUserID, "attempts", job.Attempts)
 			t.counts.inc("exhausted")
-			if delErr := t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace); delErr != nil {
+			if delErr := t.deleteJob(ctx, job); delErr != nil {
 				kickErrs = append(kickErrs, fmt.Errorf("delete exhausted subscription-end grace job: %w", delErr))
 			}
 			return errors.Join(kickErrs...)
@@ -887,7 +888,7 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 		}
 		return errors.Join(kickErrs...)
 	}
-	if err := t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace); err != nil {
+	if err := t.deleteJob(ctx, job); err != nil {
 		return fmt.Errorf("delete subscription-end grace job: %w", err)
 	}
 	if t.notifier != nil && job.TelegramUserID != 0 && matched > 0 {
@@ -902,10 +903,18 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 			BroadcasterLogin: job.CreatorLogin,
 		}); err != nil {
 			t.logger.Warn("subscription grace expired notification failed", "creator_id", job.CreatorID, "telegram_user_id", job.TelegramUserID, "error", err)
+		} else {
+			t.counts.inc("notified")
 		}
-		t.counts.inc("notified")
 	}
 	return nil
+}
+
+func (t subscriptionGraceTask) deleteJob(ctx context.Context, job core.PendingSubscriptionEndGrace) error {
+	if job.ID != "" {
+		return t.store.DeleteSubscriptionEndGraceByID(ctx, job.ID)
+	}
+	return t.store.DeleteSubscriptionEndGraceBucket(ctx, job.CreatorID, job.TwitchUserID, job.Grace)
 }
 
 func (t subscriptionGraceTask) Classify(err error) string {

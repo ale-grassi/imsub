@@ -204,6 +204,9 @@ func (c *Bot) executeResetScope(ctx context.Context, telegramUserID int64, editM
 			res.Receipt = receipt
 		}
 	}
+	if scope == usecase.ResetScopeCreator || scope == usecase.ResetScopeBoth {
+		c.syncCreatorMenuButton(ctx, telegramUserID, false)
+	}
 	view := buildResetExecutionView(lang, res)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return ""

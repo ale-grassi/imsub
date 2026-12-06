@@ -152,3 +152,62 @@ func TestReconcilerPostSyncHookRunsOnlyAfterSuccessfulDump(t *testing.T) {
 		t.Fatalf("post-sync hooked = %v, want [ok-creator] only", hooked)
 	}
 }
+
+type bucketLapsedFakeStore struct {
+	lapsedFakeStore
+	bucketGrace map[string]bool // key: twitchUserID + ":" + string(grace)
+}
+
+func (f *bucketLapsedFakeStore) HasSubscriptionEndGraceJobForBucket(_ context.Context, _, twitchUserID string, grace SubscriptionEndGrace) (bool, error) {
+	if !grace.Enabled() {
+		return false, nil
+	}
+	return f.bucketGrace[twitchUserID+":"+string(grace)], nil
+}
+
+func TestEnforceLapsedMembersEnforcesOffGroupEvenWhenOtherGroupHasGraceBucket(t *testing.T) {
+	t.Parallel()
+
+	store := &bucketLapsedFakeStore{
+		lapsedFakeStore: lapsedFakeStore{
+			groups: []ManagedGroup{
+				{ChatID: -1001, CreatorID: "c1", SubscriptionEndGraceOverride: SubscriptionEndGraceOff},
+				{ChatID: -1002, CreatorID: "c1", SubscriptionEndGraceOverride: SubscriptionEndGrace72h},
+			},
+			tracked: map[int64][]int64{
+				-1001: {201},
+				-1002: {201, 202},
+			},
+			identities: map[int64]UserIdentity{
+				201: {TelegramUserID: 201, TwitchUserID: "tw-mixed", TwitchLogin: "mixed"},
+				202: {TelegramUserID: 202, TwitchUserID: "tw-covered", TwitchLogin: "covered"},
+			},
+		},
+		bucketGrace: map[string]bool{
+			"tw-mixed:72h":   true,
+			"tw-covered:72h": true,
+		},
+	}
+
+	var enforced []string
+	err := EnforceLapsedMembers(
+		t.Context(),
+		store,
+		nil,
+		func(_ context.Context, _, _, twitchUserID, _ string) error {
+			enforced = append(enforced, twitchUserID)
+			return nil
+		},
+		slog.New(slog.DiscardHandler),
+		Creator{ID: "c1", TwitchLogin: "alice", OwnerTelegramID: 100, SubscriptionEndGrace: SubscriptionEndGrace72h},
+	)
+	if err != nil {
+		t.Fatalf("EnforceLapsedMembers() error = %v", err)
+	}
+	// tw-mixed is still tracked in -1001 (off), so reconcile must enforce even
+	// though their 72h bucket for -1002 exists; tw-covered is only in -1002
+	// which is covered by 72h and must be skipped.
+	if !slices.Equal(enforced, []string{"tw-mixed"}) {
+		t.Fatalf("enforced = %v, want [tw-mixed]", enforced)
+	}
+}

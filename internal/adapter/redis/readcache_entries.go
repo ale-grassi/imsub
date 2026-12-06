@@ -169,6 +169,59 @@ func (c *readCache) matchingGraceDueIDs(canonical string) (ids []string, ok bool
 	return ids, true
 }
 
+// graceDueUnixForBucket returns the latest due timestamp among cached due-set
+// entries that cover the given grace bucket: always checks the legacy unbucketed
+// canonical ID, plus canonical+":"+grace when grace is non-empty.
+func (c *readCache) graceDueUnixForBucket(canonical, grace string) (dueUnix int64, present, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clockNow := c.clock()
+	if c.graceDueOversizedLocked(clockNow) || !c.graceDueSet {
+		return 0, false, false
+	}
+	if clockNow.Sub(c.graceDueAt) >= auxCacheTTL {
+		c.graceDue = nil
+		c.graceDueSet = false
+		return 0, false, false
+	}
+	if due, found := c.graceDue[canonical]; found {
+		dueUnix = due
+		present = true
+	}
+	if grace != "" {
+		if due, found := c.graceDue[canonical+":"+grace]; found {
+			if !present || due > dueUnix {
+				dueUnix = due
+				present = true
+			}
+		}
+	}
+	return dueUnix, present, true
+}
+
+// matchingGraceDuePrefix returns all cached due-set member IDs matching prefix
+// (e.g. "<creatorID>:").
+func (c *readCache) matchingGraceDuePrefix(prefix string) (ids []string, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	clockNow := c.clock()
+	if c.graceDueOversizedLocked(clockNow) || !c.graceDueSet {
+		return nil, false
+	}
+	if clockNow.Sub(c.graceDueAt) >= auxCacheTTL {
+		c.graceDue = nil
+		c.graceDueSet = false
+		return nil, false
+	}
+	for id := range c.graceDue {
+		if strings.HasPrefix(id, prefix) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids, true
+}
+
 // hasExactGraceDueID reports whether the warm due-set cache contains jobID.
 func (c *readCache) hasExactGraceDueID(jobID string) (present, ok bool) {
 	c.mu.Lock()

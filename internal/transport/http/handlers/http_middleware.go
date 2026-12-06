@@ -5,6 +5,7 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,15 +32,56 @@ func RequestIDMiddleware(next http.Handler) http.Handler {
 // --- Security headers ---
 
 // SecurityHeaders wraps a handler to set standard security response headers.
-func SecurityHeaders(next http.Handler) http.Handler {
+// Requests under webAppPathPrefix (if non-empty) get a relaxed policy that
+// permits Telegram's Mini App embedding (iframe/webview) and script loading;
+// API routes under webAppPathPrefix+"/api/" and every other request keep
+// maximally strict policies.
+func SecurityHeaders(webAppPathPrefix string, next http.Handler) http.Handler {
+	prefix := strings.TrimRight(webAppPathPrefix, "/")
+	apiPrefix := prefix + "/api/"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		path := r.URL.Path
+		switch {
+		case prefix != "" && strings.HasPrefix(path, apiPrefix):
+			applyWebAppAPISecurityHeaders(h)
+		case prefix != "" && (path == prefix || strings.HasPrefix(path, prefix+"/")):
+			applyWebAppSecurityHeaders(h)
+		default:
+			applyDefaultSecurityHeaders(h)
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func applyDefaultSecurityHeaders(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+}
+
+func applyWebAppAPISecurityHeaders(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+}
+
+func applyWebAppSecurityHeaders(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", strings.Join([]string{
+		"default-src 'self'",
+		"script-src 'self' https://telegram.org",
+		"style-src 'self' 'unsafe-inline'",
+		"connect-src 'self'",
+		"img-src 'self' data:",
+		"frame-ancestors https://web.telegram.org https://*.web.telegram.org https://webk.telegram.org https://webz.telegram.org",
+		"base-uri 'none'",
+		"form-action 'none'",
+	}, "; "))
 }
 
 // --- Rate limiter ---
@@ -99,6 +141,23 @@ func RateLimit(l *FixedWindowRateLimiter, next http.Handler) http.Handler {
 		if !l.Allow(ip) {
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "Too many requests. Wait about a minute, then try again.", http.StatusTooManyRequests)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RateLimitJSON wraps a JSON API handler with the rate limiter, returning a
+// JSON 429 error response when exceeded.
+func RateLimitJSON(l *FixedWindowRateLimiter, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := httputil.ClientIP(r)
+		if !l.Allow(ip) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate_limited"}` + "\n"))
 			return
 		}
 		next.ServeHTTP(w, r)

@@ -724,7 +724,7 @@ func (c *Client) Call(_ context.Context, rawURL string, data *telegoapi.RequestD
 		return c.handleSetChatMemberTagLocked(data)
 	case "setMyCommands":
 		return c.handleSetMyCommandsLocked(data)
-	case "deleteMyCommands", "setMyShortDescription", "setMyDescription", "setMySettings", "setWebhook":
+	case "deleteMyCommands", "setMyShortDescription", "setMyDescription", "setMySettings", "setChatMenuButton", "setWebhook":
 		c.logCallLocked(method, "", true, "", false)
 		return okResponse(true), nil
 	default:
@@ -1372,9 +1372,12 @@ func parseReplyMarkup(raw json.RawMessage) ([][]InlineButton, []RequestChatSpec,
 			Style             string    `json:"style"`
 			IconCustomEmojiID string    `json:"icon_custom_emoji_id"`
 			Disabled          *struct{} `json:"disabled"`
-			CopyText          *struct {
+			CopyText *struct {
 				Text string `json:"text"`
 			} `json:"copy_text"`
+			WebApp *struct {
+				URL string `json:"url"`
+			} `json:"web_app"`
 		} `json:"inline_keyboard"`
 		Keyboard [][]struct {
 			Text        string `json:"text"`
@@ -1404,6 +1407,9 @@ func parseReplyMarkup(raw json.RawMessage) ([][]InlineButton, []RequestChatSpec,
 			case b.CopyText != nil:
 				kind = "copy"
 				target = b.CopyText.Text
+			case b.WebApp != nil:
+				kind = "webapp"
+				target = b.WebApp.URL
 			}
 			btnRow = append(btnRow, InlineButton{
 				Text:              b.Text,

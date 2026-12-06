@@ -413,6 +413,9 @@ func (s *Store) DeleteCreatorData(ctx context.Context, ownerTelegramID int64) (d
 			return 0, nil, err
 		}
 	}
+	if err := s.DeleteSubscriptionEndGraceForCreator(ctx, c.ID); err != nil {
+		return 0, nil, err
+	}
 
 	name := c.TwitchDisplayName
 	if strings.TrimSpace(name) == "" {

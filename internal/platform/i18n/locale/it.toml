@@ -40,6 +40,9 @@ other = "A fine abbonamento"
 [btn_blocklist_sync]
 other = "Rimuovi bannati"
 
+[btn_open_settings_app]
+other = "⚙️ Apri app impostazioni"
+
 [btn_grace_period_off]
 other = "Rimuovi subito"
 

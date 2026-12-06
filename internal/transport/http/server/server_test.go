@@ -23,22 +23,35 @@ func (f *fakeHealthStore) Ping(_ context.Context) error {
 	return f.pingErr
 }
 
+func noContentHandler(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }
+
 func testDeps(store healthStore) Dependencies {
 	return Dependencies{
 		Config: config.Config{
 			TwitchWebhookPath:   "/webhooks/twitch",
 			TelegramWebhookPath: "/webhooks/telegram",
+			WebAppPath:          "/app/creator",
 			MetricsPath:         "/metrics",
 			MetricsEnabled:      false,
 		},
 		Store: store,
 		Handlers: Handlers{
-			OAuthStart: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
-			TwitchCallback: func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
-			},
-			EventSubWebhook: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
-			TelegramWebhook: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) },
+			OAuthStart:            noContentHandler,
+			TwitchCallback:        noContentHandler,
+			EventSubWebhook:       noContentHandler,
+			TelegramWebhook:       noContentHandler,
+			WebAppPage:            noContentHandler,
+			WebAppPageRedirect:    noContentHandler,
+			WebAppAsset:           noContentHandler,
+			WebAppStatus:          noContentHandler,
+			WebAppOAuthStart:      noContentHandler,
+			WebAppGroupPolicy:     noContentHandler,
+			WebAppGroupLanguage:   noContentHandler,
+			WebAppGroupMemberTags: noContentHandler,
+			WebAppGroupGrace:      noContentHandler,
+			WebAppGroupUnregister: noContentHandler,
+			WebAppGrace:           noContentHandler,
+			WebAppBlocklist:       noContentHandler,
 		},
 	}
 }
@@ -303,5 +316,106 @@ func TestNewHTTPServerCapsMaxHeaderBytes(t *testing.T) {
 	srv := newHTTPServer(":8080", http.NotFoundHandler())
 	if srv.MaxHeaderBytes != 64<<10 {
 		t.Errorf("newHTTPServer().MaxHeaderBytes = %d, want %d", srv.MaxHeaderBytes, 64<<10)
+	}
+}
+
+func TestNewHandlerWebAppRoutesReachable(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(&fakeHealthStore{})
+	handler := NewHandler(deps)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/app/creator"},
+		{http.MethodGet, "/app/creator/"},
+		{http.MethodGet, "/app/creator/assets/app.js"},
+		{http.MethodGet, "/app/creator/api/status"},
+		{http.MethodPost, "/app/creator/api/oauth/start"},
+		{http.MethodPut, "/app/creator/api/groups/-100/policy"},
+		{http.MethodPut, "/app/creator/api/groups/-100/language"},
+		{http.MethodPut, "/app/creator/api/groups/-100/member-tags"},
+		{http.MethodPut, "/app/creator/api/groups/-100/grace"},
+		{http.MethodDelete, "/app/creator/api/groups/-100"},
+		{http.MethodPut, "/app/creator/api/grace"},
+		{http.MethodPut, "/app/creator/api/blocklist"},
+	} {
+		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("NewHandler(...).ServeHTTP(%s %s).StatusCode = %d, want %d", tc.method, tc.path, rec.Code, http.StatusNoContent)
+		}
+	}
+}
+
+func TestNewHandlerWebAppRoutesNotMountedWithoutPath(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(&fakeHealthStore{})
+	deps.Config.WebAppPath = ""
+	handler := NewHandler(deps)
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code == http.StatusNoContent {
+		t.Errorf("NewHandler(...).ServeHTTP(GET /app/creator/).StatusCode = %d, want anything but %d (webapp route must not be mounted)", rec.Code, http.StatusNoContent)
+	}
+}
+
+func TestNewHandlerWebAppUnknownSubpathDoesNotServeIndex(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(&fakeHealthStore{})
+	handler := NewHandler(deps)
+
+	for _, path := range []string{"/app/creator/unknown", "/app/creator/api/does-not-exist"} {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNoContent {
+			t.Errorf("GET %s unexpectedly hit WebAppPage handler (status 204)", path)
+		}
+	}
+}
+
+func TestWebAppRateLimitFloodDoesNotBlockReadyz(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(&fakeHealthStore{})
+	handler := NewHandler(deps)
+
+	// Exhaust WebApp per-IP cap (120/min) on a single IP and verify JSON 429.
+	for range 120 {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/api/status", nil)
+		req.RemoteAddr = "198.51.100.50:1234"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("webapp request before limit status = %d, want 204", rec.Code)
+		}
+	}
+	overReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/api/status", nil)
+	overReq.RemoteAddr = "198.51.100.50:1234"
+	overRec := httptest.NewRecorder()
+	handler.ServeHTTP(overRec, overReq)
+	if overRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("webapp over-limit status = %d, want 429", overRec.Code)
+	}
+	if !strings.Contains(overRec.Body.String(), `"rate_limited"`) {
+		t.Fatalf("webapp 429 body = %q, want JSON rate_limited", overRec.Body.String())
+	}
+
+	// /readyz uses the separate sensitiveLimiter and must stay healthy.
+	readyReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", nil)
+	readyReq.RemoteAddr = "198.51.100.50:1234"
+	readyRec := httptest.NewRecorder()
+	handler.ServeHTTP(readyRec, readyReq)
+	if readyRec.Code != http.StatusOK {
+		t.Fatalf("GET /readyz status after webapp flood = %d, want 200", readyRec.Code)
 	}
 }

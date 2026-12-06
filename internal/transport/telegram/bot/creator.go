@@ -270,7 +270,8 @@ func (c *Bot) replyCreatorStatus(ctx context.Context, telegramUserID int64, edit
 			return
 		}
 	}
-	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), res.Creator, res.Status, res.Groups)
+	c.syncCreatorMenuButton(ctx, telegramUserID, true)
+	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), c.webAppURL(), res.Creator, res.Status, res.Groups)
 
 	if editMsgID != 0 {
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
@@ -316,6 +317,7 @@ func (c *Bot) HandleCreatorOAuthCallback(ctx context.Context, code string, paylo
 	if payload.PromptMessageID != 0 {
 		c.deleteMessage(ctx, payload.TelegramUserID, payload.PromptMessageID)
 	}
+	c.syncCreatorMenuButton(ctx, payload.TelegramUserID, true)
 	c.replyCreatorStatus(ctx, payload.TelegramUserID, 0, lang)
 	return res.ResultLabel, res.BroadcasterDisplayName, nil
 }
@@ -566,7 +568,7 @@ func (c *Bot) replyCreatorStatusWithNotice(ctx context.Context, telegramUserID i
 			return view.text
 		}
 	}
-	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), res.Creator, res.Status, res.Groups)
+	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), c.webAppURL(), res.Creator, res.Status, res.Groups)
 	if strings.TrimSpace(notice) != "" {
 		view.text = notice + "\n\n" + view.text
 	}

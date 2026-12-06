@@ -173,11 +173,17 @@ func (s *sandboxServer) routes() http.Handler {
 	mux.HandleFunc("GET /static/style.css", serveEmbedded("web/style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET /static/app.js", serveEmbedded("web/app.js", "application/javascript; charset=utf-8"))
 
-	// Mount real /auth/start/{state} and /auth/callback for iframe inspection or browser redirects.
+	// Mount real /auth/start/{state}, /auth/callback, and /app/creator for browser inspection.
 	mux.HandleFunc("GET /auth/start/{state}", func(w http.ResponseWriter, r *http.Request) {
 		s.currentWorld().HTTPHandler().ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /auth/callback", func(w http.ResponseWriter, r *http.Request) {
+		s.currentWorld().HTTPHandler().ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/app/creator", func(w http.ResponseWriter, r *http.Request) {
+		s.currentWorld().HTTPHandler().ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/app/creator/", func(w http.ResponseWriter, r *http.Request) {
 		s.currentWorld().HTTPHandler().ServeHTTP(w, r)
 	})
 

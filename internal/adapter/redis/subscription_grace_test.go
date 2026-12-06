@@ -160,3 +160,82 @@ func TestListPendingMemberCleanupJobsSkipsMissingBlobs(t *testing.T) {
 		t.Fatalf("jobs = %+v, want only job %s", jobs, created.ID)
 	}
 }
+
+func TestHasPendingSubscriptionEndGraceForBucketIsolatesOffAndOtherBuckets(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	due := time.Now().Add(72 * time.Hour).UTC().Truncate(time.Second)
+	if _, err := s.UpsertSubscriptionEndGrace(ctx, core.PendingSubscriptionEndGrace{
+		CreatorID:      "c1",
+		TwitchUserID:   "u1",
+		TelegramUserID: 10,
+		Grace:          core.SubscriptionEndGrace72h,
+		DueAt:          due,
+	}); err != nil {
+		t.Fatalf("UpsertSubscriptionEndGrace(72h) failed: %v", err)
+	}
+
+	// Warm the grace_due cache and verify both cold and warm behavior.
+	for _, pass := range []string{"cold", "warm"} {
+		if pass == "warm" {
+			if _, err := s.ListDueSubscriptionEndGrace(ctx, time.Now().Add(-time.Hour), 10); err != nil {
+				t.Fatalf("warm ListDueSubscriptionEndGrace failed: %v", err)
+			}
+		}
+		if got, err := s.HasPendingSubscriptionEndGraceForBucket(ctx, "c1", "u1", core.SubscriptionEndGraceOff); err != nil || got {
+			t.Fatalf("[%s] HasPendingSubscriptionEndGraceForBucket(off) = (%v, %v), want (false, nil)", pass, got, err)
+		}
+		if got, err := s.HasPendingSubscriptionEndGraceForBucket(ctx, "c1", "u1", core.SubscriptionEndGrace24h); err != nil || got {
+			t.Fatalf("[%s] HasPendingSubscriptionEndGraceForBucket(24h) = (%v, %v), want (false, nil)", pass, got, err)
+		}
+		if got, err := s.HasPendingSubscriptionEndGraceForBucket(ctx, "c1", "u1", core.SubscriptionEndGrace72h); err != nil || !got {
+			t.Fatalf("[%s] HasPendingSubscriptionEndGraceForBucket(72h) = (%v, %v), want (true, nil)", pass, got, err)
+		}
+		if got, err := s.HasSubscriptionEndGraceJobForBucket(ctx, "c1", "u1", core.SubscriptionEndGraceOff); err != nil || got {
+			t.Fatalf("[%s] HasSubscriptionEndGraceJobForBucket(off) = (%v, %v), want (false, nil)", pass, got, err)
+		}
+		if got, err := s.HasSubscriptionEndGraceJobForBucket(ctx, "c1", "u1", core.SubscriptionEndGrace72h); err != nil || !got {
+			t.Fatalf("[%s] HasSubscriptionEndGraceJobForBucket(72h) = (%v, %v), want (true, nil)", pass, got, err)
+		}
+	}
+
+	if err := s.DeleteSubscriptionEndGraceByID(ctx, "c1:u1:72h"); err != nil {
+		t.Fatalf("DeleteSubscriptionEndGraceByID failed: %v", err)
+	}
+	if got, err := s.HasSubscriptionEndGraceJobForBucket(ctx, "c1", "u1", core.SubscriptionEndGrace72h); err != nil || got {
+		t.Fatalf("after DeleteSubscriptionEndGraceByID, HasSubscriptionEndGraceJobForBucket(72h) = (%v, %v), want (false, nil)", got, err)
+	}
+}
+
+func TestDeleteSubscriptionEndGraceForCreatorSweepsOnlyTargetCreator(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	due := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
+	for _, tc := range []struct{ creator, user string }{{"c1", "u1"}, {"c1", "u2"}, {"c2", "u1"}} {
+		if _, err := s.UpsertSubscriptionEndGrace(ctx, core.PendingSubscriptionEndGrace{
+			CreatorID:      tc.creator,
+			TwitchUserID:   tc.user,
+			TelegramUserID: 10,
+			Grace:          core.SubscriptionEndGrace24h,
+			DueAt:          due,
+		}); err != nil {
+			t.Fatalf("UpsertSubscriptionEndGrace(%s,%s) failed: %v", tc.creator, tc.user, err)
+		}
+	}
+
+	if err := s.DeleteSubscriptionEndGraceForCreator(ctx, "c1"); err != nil {
+		t.Fatalf("DeleteSubscriptionEndGraceForCreator(c1) failed: %v", err)
+	}
+	if got, err := s.HasPendingSubscriptionEndGrace(ctx, "c1", "u1"); err != nil || got {
+		t.Fatalf("c1/u1 still pending after creator sweep: (%v, %v)", got, err)
+	}
+	if got, err := s.HasPendingSubscriptionEndGrace(ctx, "c2", "u1"); err != nil || !got {
+		t.Fatalf("c2/u1 unexpectedly removed by c1 sweep: (%v, %v)", got, err)
+	}
+}

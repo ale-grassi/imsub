@@ -473,25 +473,42 @@ func (c *Bot) executeCreatorGroupMemberTagsUpdate(ctx context.Context, telegramU
 		if res.Group.MemberTagSyncEnabled {
 			noticeKey = msgCreatorGroupMemberTagsEnableNotice
 		}
-		if c.memberTagSync != nil {
-			c.runBackground(context.WithoutCancel(ctx), func(bgctx context.Context) {
-				syncCtx, cancel := context.WithTimeout(bgctx, 30*time.Second)
-				defer cancel()
-				if res.Group.MemberTagSyncEnabled {
-					if _, syncErr := c.memberTagSync.SyncGroup(syncCtx, res.Group.ChatID, true); syncErr != nil {
-						c.log().Warn("member tag enable sync failed", "chat_id", res.Group.ChatID, "error", syncErr)
-					}
-					return
-				}
-				if _, syncErr := c.memberTagSync.CleanupGroup(syncCtx, res.Group.ChatID); syncErr != nil {
-					c.log().Warn("member tag disable cleanup failed", "chat_id", res.Group.ChatID, "error", syncErr)
-				}
-			})
-		}
+		c.DispatchMemberTagChange(ctx, res.Group.ChatID, res.Group.MemberTagSyncEnabled)
 		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, i18n.Translate(lang, noticeKey))
 	default:
 		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
 	}
+}
+
+// CanManageGroupTags checks whether the bot currently holds can_manage_tags in
+// chatID, reused by the Creator Settings Mini App API.
+func (c *Bot) CanManageGroupTags(ctx context.Context, chatID int64) (bool, error) {
+	caps, err := c.loadBotGroupCapabilities(ctx, chatID)
+	if err != nil {
+		return false, err
+	}
+	return caps.canManageTags, nil
+}
+
+// DispatchMemberTagChange triggers an immediate background SyncGroup (on
+// enable) or CleanupGroup (on disable), tracked by Bot's graceful shutdown WG.
+func (c *Bot) DispatchMemberTagChange(ctx context.Context, chatID int64, enabled bool) {
+	if c == nil || c.memberTagSync == nil {
+		return
+	}
+	c.runBackground(context.WithoutCancel(ctx), func(bgctx context.Context) {
+		syncCtx, cancel := context.WithTimeout(bgctx, 30*time.Second)
+		defer cancel()
+		if enabled {
+			if _, syncErr := c.memberTagSync.SyncGroup(syncCtx, chatID, true); syncErr != nil {
+				c.log().Warn("member tag enable sync failed", "chat_id", chatID, "error", syncErr)
+			}
+			return
+		}
+		if _, syncErr := c.memberTagSync.CleanupGroup(syncCtx, chatID); syncErr != nil {
+			c.log().Warn("member tag disable cleanup failed", "chat_id", chatID, "error", syncErr)
+		}
+	})
 }
 
 func (c *Bot) loadCreatorGroupForMemberTags(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64) (core.ManagedGroup, bool) {

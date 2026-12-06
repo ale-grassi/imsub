@@ -95,6 +95,55 @@ func (c *Bot) oauthStartURL(state string) string {
 	return c.cfg.PublicBaseURL + "/auth/start/" + url.PathEscape(state)
 }
 
+// webAppURL returns the public URL for the creator settings Mini App,
+// or empty when either PublicBaseURL or WebAppPath is unconfigured.
+func (c *Bot) webAppURL() string {
+	return c.cfg.WebAppURL()
+}
+
+// syncCreatorMenuButton sets the private-chat menu button to the Creator
+// Settings Mini App for registered creators, or restores the default Commands
+// menu button when a creator unlinks via /reset. Global viewers keep the
+// standard Commands menu button.
+func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, enabled bool) {
+	if c == nil || c.tg == nil || telegramUserID <= 0 {
+		return
+	}
+	webAppURL := c.webAppURL()
+	if enabled && webAppURL == "" {
+		return
+	}
+	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
+		menuCtx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
+		defer cancel()
+		if c.tgLimiter != nil {
+			if err := c.tgLimiter.Wait(menuCtx, telegramUserID); err != nil {
+				return
+			}
+		}
+		var button telego.MenuButton
+		if enabled {
+			button = &telego.MenuButtonWebApp{
+				Type: telego.ButtonTypeWebApp,
+				Text: "Settings",
+				WebApp: telego.WebAppInfo{
+					URL: webAppURL,
+				},
+			}
+		} else {
+			button = &telego.MenuButtonCommands{
+				Type: telego.ButtonTypeCommands,
+			}
+		}
+		if err := c.tg.SetChatMenuButton(menuCtx, &telego.SetChatMenuButtonParams{
+			ChatID:     telegramUserID,
+			MenuButton: button,
+		}); err != nil {
+			c.log().Debug("set creator chat menu button failed", "telegram_user_id", telegramUserID, "enabled", enabled, "error", err)
+		}
+	})
+}
+
 // sendMsg sends a Telegram message and returns its editable message ID, or 0
 // on failure or when sending a Bot API 10.2 ephemeral message.
 func (c *Bot) sendMsg(ctx context.Context, chatID int64, text string, opts *client.MessageOptions) int {
@@ -829,8 +878,16 @@ func (c *Bot) runSubscriptionEnd(ctx context.Context, broadcasterID, broadcaster
 			if fromReconcile {
 				return errors.Join(kickErrs...)
 			}
-			return nil
+			// If no grace buckets were scheduled either, avoid sending a
+			// misleading immediate-revocation DM when every kick failed.
+			if len(prepared.GraceBuckets) == 0 {
+				return nil
+			}
 		}
+	}
+
+	if len(prepared.ImmediateGroupChatIDs) == 0 && len(prepared.GraceBuckets) == 0 {
+		return nil
 	}
 
 	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
@@ -845,7 +902,7 @@ func (c *Bot) sendSubscriptionEndDM(ctx context.Context, prepared core.PreparedE
 	if len(prepared.GraceBuckets) > 0 {
 		graceUntil := prepared.GraceBuckets[0].DueAt
 		for _, bucket := range prepared.GraceBuckets[1:] {
-			if bucket.DueAt.After(graceUntil) {
+			if bucket.DueAt.Before(graceUntil) {
 				graceUntil = bucket.DueAt
 			}
 		}

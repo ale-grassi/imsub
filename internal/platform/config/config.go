@@ -29,6 +29,7 @@ type Config struct {
 	TelegramBotToken       string
 	TelegramWebhookSecret  string
 	TelegramWebhookPath    string
+	WebAppPath             string
 	TelegramMTProtoAppID   int
 	TelegramMTProtoHash    string
 	TelegramMTProtoSession string
@@ -77,6 +78,7 @@ func Load() (Config, error) {
 		TelegramBotToken:       os.Getenv("IMSUB_TELEGRAM_BOT_TOKEN"),
 		TelegramWebhookSecret:  os.Getenv("IMSUB_TELEGRAM_WEBHOOK_SECRET"),
 		TelegramWebhookPath:    os.Getenv("IMSUB_TELEGRAM_WEBHOOK_PATH"),
+		WebAppPath:             os.Getenv("IMSUB_WEBAPP_PATH"),
 		TelegramMTProtoHash:    strings.TrimSpace(os.Getenv("IMSUB_TELEGRAM_MTPROTO_API_HASH")),
 		TelegramMTProtoSession: strings.TrimSpace(os.Getenv("IMSUB_TELEGRAM_MTPROTO_SESSION")),
 		TwitchClientID:         os.Getenv("IMSUB_TWITCH_CLIENT_ID"),
@@ -192,6 +194,16 @@ func Load() (Config, error) {
 	if !strings.HasPrefix(cfg.TelegramWebhookPath, "/") {
 		cfg.TelegramWebhookPath = "/" + cfg.TelegramWebhookPath
 	}
+	if cfg.WebAppPath == "" {
+		cfg.WebAppPath = "/app/creator"
+	}
+	if !strings.HasPrefix(cfg.WebAppPath, "/") {
+		cfg.WebAppPath = "/" + cfg.WebAppPath
+	}
+	cfg.WebAppPath = strings.TrimRight(cfg.WebAppPath, "/")
+	if cfg.WebAppPath == "" {
+		cfg.WebAppPath = "/app/creator"
+	}
 	if cfg.MetricsPath == "" {
 		cfg.MetricsPath = "/metrics"
 	}
@@ -271,6 +283,21 @@ func Load() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// WebAppURL returns the normalized public URL for the creator settings Mini
+// App (with trailing slash), or empty when either PublicBaseURL or WebAppPath
+// is unconfigured.
+func (c Config) WebAppURL() string {
+	base := strings.TrimRight(strings.TrimSpace(c.PublicBaseURL), "/")
+	path := strings.TrimRight(strings.TrimSpace(c.WebAppPath), "/")
+	if base == "" || path == "" {
+		return ""
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return base + path + "/"
 }
 
 // BackupEnabled reports whether S3-backed periodic backups are configured.
