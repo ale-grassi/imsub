@@ -166,7 +166,7 @@ func (s *sandboxServer) currentWorld() *sandbox.World {
 
 func (s *sandboxServer) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(s.indexHTML)
 	})
