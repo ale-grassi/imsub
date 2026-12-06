@@ -118,11 +118,24 @@ func assertRenderedPreview(t *testing.T, scenarioID, lang string, view PreviewVi
 	if strings.Contains(view.Text, "\n\n\n") {
 		t.Errorf("scenario %q lang %q text = %q, contains run-on blank lines", scenarioID, lang, view.Text)
 	}
-	for _, tag := range []string{"b", "i", "code", "a", "u", "s", "pre"} {
+	for _, tag := range []string{"b", "i", "code", "a", "u", "s", "pre", "blockquote"} {
 		open := strings.Count(view.Text, "<"+tag+">") + strings.Count(view.Text, "<"+tag+" ")
 		closed := strings.Count(view.Text, "</"+tag+">")
 		if open != closed {
 			t.Errorf("scenario %q lang %q text = %q, unbalanced <%s> tags (%d open, %d closed)", scenarioID, lang, view.Text, tag, open, closed)
+		}
+	}
+	if view.RichMessage != nil && view.RichMessage.HTML != "" {
+		richHTML := view.RichMessage.HTML
+		if strings.Contains(richHTML, "%!") {
+			t.Errorf("scenario %q lang %q rich html = %q, contains fmt error marker", scenarioID, lang, richHTML)
+		}
+		for _, tag := range []string{"p", "table", "tr", "th", "td", "caption", "blockquote", "b", "i", "code", "a"} {
+			open := strings.Count(richHTML, "<"+tag+">") + strings.Count(richHTML, "<"+tag+" ")
+			closed := strings.Count(richHTML, "</"+tag+">")
+			if open != closed {
+				t.Errorf("scenario %q lang %q rich html = %q, unbalanced <%s> tags (%d open, %d closed)", scenarioID, lang, richHTML, tag, open, closed)
+			}
 		}
 	}
 

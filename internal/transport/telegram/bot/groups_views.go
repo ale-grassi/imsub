@@ -22,18 +22,26 @@ func buildGroupReplyView(lang, key string, replyToMessageID int) sharedView {
 
 func buildGroupRegistrationPolicyPromptView(lang string, replyToMessageID int, chatID int64, threadID int, estimatedMembers int) sharedView {
 	text := i18n.Translate(lang, msgGroupPolicyPrompt)
+	var quotes []telegramui.ExpandableQuote
 	if estimatedMembers > 0 {
 		text = joinNonEmptySections(
 			textSection{text: text},
-			textSection{text: fmt.Sprintf(i18n.Translate(lang, msgGroupPolicyExistingMembers), estimatedMembers)},
+			textSection{text: fmt.Sprintf(i18n.Translate(lang, msgGroupPolicyExistingTitle), estimatedMembers)},
 		)
+		quotes = []telegramui.ExpandableQuote{{Text: i18n.Translate(lang, msgGroupPolicyExistingDetail)}}
 	}
 
-	view := sharedScreenViewFromHTML(telegramui.TrustedHTML(text), []telegramui.ActionGroup{
-		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyObserve), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyObserve), iconPolicyAllow, ""),
-		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyGrace), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyGraceWeek), iconPolicyGrace, telegramui.StyleDanger),
-		groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyKick), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyKick), iconPolicyShield, telegramui.StyleDanger),
-	}, nil, false)
+	emoji, title, body := splitScreenText(text)
+	view := sharedViewFromRendered(telegramui.RenderScreen(telegramui.Screen{
+		Rich:   true,
+		Header: telegramui.HeaderSection{Emoji: emoji, Title: title, BodyHTML: telegramui.TrustedHTML(body)},
+		Quotes: quotes,
+		Actions: []telegramui.ActionGroup{
+			groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyObserve), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyObserve), iconPolicyAllow, ""),
+			groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyGrace), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyGraceWeek), iconPolicyGrace, telegramui.StyleDanger),
+			groupPolicyActionGroup(i18n.Translate(lang, btnGroupPolicyKick), groupRegisterPolicyCallback(chatID, threadID, core.GroupPolicyKick), iconPolicyShield, telegramui.StyleDanger),
+		},
+	}))
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }

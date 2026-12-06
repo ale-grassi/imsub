@@ -30,6 +30,10 @@ type MessageOptions struct {
 	DisableHTML        bool
 	DisableCustomEmoji bool
 	Markup             *telego.InlineKeyboardMarkup
+	// RichMessage sends or edits a Bot API 10.3+ rich message instead of a
+	// standard text message while preserving ReplyMarkup, EphemeralUserID, and
+	// EphemeralStrict behavior.
+	RichMessage *telego.InputRichMessage
 	// ReplyMarkup sends any Telegram ReplyMarkup (e.g. ReplyKeyboardMarkup or
 	// ReplyKeyboardRemove). When set on Send, it takes precedence over Markup.
 	ReplyMarkup               telego.ReplyMarkup
@@ -142,6 +146,9 @@ func (c *Client) SendWithStatus(ctx context.Context, chatID int64, text string, 
 		c.logger.Debug("Strict ephemeral send skipped; missing receiver user ID", "chat_id", chatID)
 		return 0, false
 	}
+	if opts != nil && opts.RichMessage != nil {
+		return c.sendRichWithStatus(ctx, chatID, opts)
+	}
 	text = transformOutgoingText(text, opts)
 	params := tu.Message(tu.ID(chatID), text)
 	params.WithParseMode(telego.ModeHTML)
@@ -216,6 +223,75 @@ func (c *Client) SendWithStatus(ctx context.Context, chatID int64, text string, 
 	return msg.MessageID, true
 }
 
+func (c *Client) sendRichWithStatus(ctx context.Context, chatID int64, opts *MessageOptions) (int, bool) {
+	rich := *opts.RichMessage
+	if rich.HTML != "" {
+		rich.HTML = transformOutgoingRichHTML(rich.HTML, opts)
+	}
+	params := &telego.SendRichMessageParams{
+		ChatID:      tu.ID(chatID),
+		RichMessage: rich,
+	}
+	if opts.ReplyMarkup != nil {
+		params.ReplyMarkup = opts.ReplyMarkup
+	} else if opts.Markup != nil {
+		params.ReplyMarkup = opts.Markup
+	}
+	if opts.MessageThreadID > 0 {
+		params.MessageThreadID = opts.MessageThreadID
+	}
+	if opts.ReplyToEphemeralMessageID > 0 && opts.EphemeralUserID > 0 {
+		params.ReplyParameters = (&telego.ReplyParameters{}).
+			WithEphemeralMessageID(opts.ReplyToEphemeralMessageID)
+	} else if opts.ReplyToMessageID > 0 {
+		rp := (&telego.ReplyParameters{}).WithMessageID(opts.ReplyToMessageID)
+		if opts.EphemeralUserID <= 0 {
+			rp.WithAllowSendingWithoutReply()
+		}
+		params.ReplyParameters = rp
+	}
+	if opts.EphemeralUserID > 0 {
+		params.EphemeralMessageParameters = (&telego.EphemeralMessageParameters{}).
+			WithReceiverUserID(int(opts.EphemeralUserID))
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, chatID); err != nil {
+			c.logger.Warn("Send rich message rate limit wait failed", "chat_id", chatID, "error", err)
+			return 0, false
+		}
+	}
+	msg, err := c.bot.SendRichMessage(ctx, params)
+	if err != nil && params.EphemeralMessageParameters != nil && isEphemeralSendRejected(err) {
+		if opts.EphemeralStrict {
+			c.logger.Debug("Strict ephemeral rich send rejected; skipping public fallback", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
+			return 0, false
+		}
+		c.logger.Debug("Ephemeral rich send rejected; retrying as standard rich message", "chat_id", chatID, "receiver_user_id", opts.EphemeralUserID, "error", err)
+		params.EphemeralMessageParameters = nil
+		if opts.ReplyToEphemeralMessageID > 0 {
+			params.ReplyParameters = nil
+		}
+		if c.limiter != nil {
+			if waitErr := c.limiter.Wait(ctx, chatID); waitErr != nil {
+				c.logger.Warn("Send rich message fallback rate limit wait failed", "chat_id", chatID, "error", waitErr)
+				return 0, false
+			}
+		}
+		msg, err = c.bot.SendRichMessage(ctx, params)
+	}
+	if err != nil {
+		if !telegram.IsForbidden(err) {
+			c.logger.Warn("Send rich message failed", "chat_id", chatID, "error", err)
+		}
+		c.emitTelegramAPIError(ctx, "send_rich_message", err)
+		return 0, false
+	}
+	if msg == nil {
+		return 0, false
+	}
+	return msg.MessageID, true
+}
+
 // Edit edits a Telegram message in place and returns the edited message ID, or 0 on failure.
 func (c *Client) Edit(ctx context.Context, chatID int64, messageID int, text string, opts *MessageOptions) int {
 	if c == nil || c.bot == nil {
@@ -226,16 +302,28 @@ func (c *Client) Edit(ctx context.Context, chatID int64, messageID int, text str
 	params.WithParseMode(telego.ModeHTML)
 	params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
 	if opts != nil {
+		if opts.RichMessage != nil {
+			rich := *opts.RichMessage
+			if rich.HTML != "" {
+				rich.HTML = transformOutgoingRichHTML(rich.HTML, opts)
+			}
+			params.Text = ""
+			params.ParseMode = ""
+			params.LinkPreviewOptions = nil
+			params.RichMessage = &rich
+		}
 		if opts.Markup != nil {
 			params.WithReplyMarkup(opts.Markup)
 		}
-		if opts.DisableHTML {
+		if opts.DisableHTML && opts.RichMessage == nil {
 			params.ParseMode = ""
 		}
-		if opts.EnablePreview && !opts.DisablePreview {
-			params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: false})
-		} else if opts.DisablePreview {
-			params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
+		if opts.RichMessage == nil {
+			if opts.EnablePreview && !opts.DisablePreview {
+				params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: false})
+			} else if opts.DisablePreview {
+				params.WithLinkPreviewOptions(&telego.LinkPreviewOptions{IsDisabled: true})
+			}
 		}
 	}
 	if c.limiter != nil {

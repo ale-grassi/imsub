@@ -234,10 +234,13 @@ func TestBuildCreatorGroupMemberTagsConfirmViewNoticeShowsRequirementAndHidesAct
 	if !strings.Contains(view.text, "<b>Setup status</b>") {
 		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) text = %q, want setup status requirement section", view.text)
 	}
-	if len(view.opts.Markup.InlineKeyboard) != 1 {
-		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) markup = %+v, want only back navigation", view.opts.Markup.InlineKeyboard)
+	if len(view.opts.Markup.InlineKeyboard) != 2 {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) markup = %+v, want disabled action plus back navigation", view.opts.Markup.InlineKeyboard)
 	}
-	if got := view.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorGroupPickCallback(1) {
+	if view.opts.Markup.InlineKeyboard[0][0].Disabled == nil {
+		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) first button = %+v, want disabled button", view.opts.Markup.InlineKeyboard[0][0])
+	}
+	if got := view.opts.Markup.InlineKeyboard[1][0].CallbackData; got != creatorGroupPickCallback(1) {
 		t.Fatalf("buildCreatorGroupMemberTagsConfirmView(..., notice) callback = %q, want %q", got, creatorGroupPickCallback(1))
 	}
 }

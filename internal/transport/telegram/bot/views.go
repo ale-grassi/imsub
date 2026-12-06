@@ -85,7 +85,17 @@ func buildInfoView(lang, privacyPolicyURL string) sharedView {
 	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
 		actions = append(actions, group)
 	}
-	return sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, msgCmdInfoHTML)), actions, nil, true)
+	emoji, title, bodyHTML := splitScreenText(i18n.Translate(lang, msgCmdInfoHTML))
+	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich: true,
+		Header: ui.HeaderSection{
+			Emoji:    emoji,
+			Title:    title,
+			BodyHTML: ui.TrustedHTML(bodyHTML),
+		},
+		Actions:        actions,
+		DisablePreview: true,
+	}))
 }
 
 func privacyPolicyActionGroup(lang, rawURL string) (ui.ActionGroup, bool) {

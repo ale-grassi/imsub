@@ -300,3 +300,68 @@ func TestRenderScreenPartialItems(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderScreenRichDetailsTablePreservesOrderAndExternalMarkup(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Rich:           true,
+		DetailsAsTable: true,
+		Header:         HeaderSection{Emoji: "⚙️", Title: "Group Settings"},
+		Details: DetailsSection{
+			Title: "Current data",
+			Items: []DetailItem{
+				{Label: "Group:", ValueHTML: EscapeHTML("VIP")},
+				{Label: "Policy:", ValueHTML: EscapeHTML("Allow")},
+			},
+		},
+		Body: []BodySection{{TextHTML: EscapeHTML("After details")}},
+		Quotes: []ExpandableQuote{{
+			Text: "Collapsible note",
+		}},
+		Actions: []ActionGroup{{
+			Items: []ActionItem{{Kind: ActionKindCallback, Label: "Change", Target: "cb:change", Available: true}},
+		}},
+		Navigation: []NavigationItem{{Label: "Back", Target: "cb:back"}},
+	})
+
+	if rendered.Opts.RichMessage == nil {
+		t.Fatal("RenderScreen(Rich: true).Opts.RichMessage = nil, want rich message")
+	}
+	if rendered.Opts.Markup == nil || len(rendered.Opts.Markup.InlineKeyboard) != 2 {
+		t.Fatalf("RenderScreen(Rich: true) Markup = %+v, want external inline keyboard preserved by default", rendered.Opts.Markup)
+	}
+	gotHTML := rendered.Opts.RichMessage.HTML
+	wantSubstrings := []string{
+		"<table bordered striped compact><caption>Current data</caption><tr><th>Group</th><td>VIP</td></tr><tr><th>Policy</th><td>Allow</td></tr></table>",
+		"<p>After details</p>",
+		"<blockquote expandable>Collapsible note</blockquote>",
+	}
+	for _, want := range wantSubstrings {
+		if !strings.Contains(gotHTML, want) {
+			t.Errorf("RichMessage.HTML = %q, want substring %q", gotHTML, want)
+		}
+	}
+	if strings.Index(gotHTML, "<table") > strings.Index(gotHTML, "After details") {
+		t.Errorf("RichMessage.HTML = %q, Details table must precede Body", gotHTML)
+	}
+	if strings.Contains(gotHTML, "<tg-button") {
+		t.Errorf("RichMessage.HTML = %q, unexpected inline <tg-button> when InlineRichButtons=false", gotHTML)
+	}
+}
+
+func TestRenderScreenRichDocumentPreservesHeaderAndBodyBlocks(t *testing.T) {
+	t.Parallel()
+
+	rendered := RenderScreen(Screen{
+		Rich:   true,
+		Header: HeaderSection{Emoji: "📦", Title: "Export"},
+		Body:   []BodySection{{TextHTML: EscapeHTML("Your JSON export is attached.")}},
+		Documents: []DocumentSection{{
+			Caption: "export.json",
+		}},
+	})
+	if rendered.Opts.RichMessage == nil || len(rendered.Opts.RichMessage.Blocks) != 3 {
+		t.Fatalf("RichMessage.Blocks = %#v, want 3 blocks (header, body, document)", rendered.Opts.RichMessage)
+	}
+}

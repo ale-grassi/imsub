@@ -92,13 +92,16 @@ func buildCreatorLinkGroupPolicyPickerView(lang string, chatID int64, groupTitle
 		groupLabel = strconv.FormatInt(chatID, 10)
 	}
 	body := i18n.Translate(lang, msgGroupPolicyPrompt)
+	var quotes []ui.ExpandableQuote
 	if estimatedMembers > 0 {
 		body = joinNonEmptySections(
 			textSection{text: body},
-			textSection{text: fmt.Sprintf(i18n.Translate(lang, msgGroupPolicyExistingMembers), estimatedMembers)},
+			textSection{text: fmt.Sprintf(i18n.Translate(lang, msgGroupPolicyExistingTitle), estimatedMembers)},
 		)
+		quotes = []ui.ExpandableQuote{{Text: i18n.Translate(lang, msgGroupPolicyExistingDetail)}}
 	}
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich: true,
 		Header: ui.HeaderSection{
 			Emoji:    "🛡️",
 			Title:    i18n.Translate(lang, msgCreatorGroupPolicyTitle),
@@ -110,6 +113,7 @@ func buildCreatorLinkGroupPolicyPickerView(lang string, chatID int64, groupTitle
 				{Label: i18n.Translate(lang, labelGroup) + ":", ValueHTML: ui.EscapeHTML(groupLabel)},
 			},
 		},
+		Quotes: quotes,
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnGroupPolicyObserve), creatorLinkGroupExecuteCallback(chatID, core.GroupPolicyObserve), iconPolicyAllow)}},
 			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnGroupPolicyGrace), creatorLinkGroupExecuteCallback(chatID, core.GroupPolicyGraceWeek), iconPolicyGrace)}},
@@ -367,6 +371,8 @@ func buildCreatorManagedGroupsView(lang string, groups []core.ManagedGroup, noti
 func buildCreatorGroupSettingsView(lang string, creator core.Creator, group core.ManagedGroup, backCallback, notice string) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			NoticeHTML: ui.TrustedHTML(notice),
 			Emoji:      "⚙️",
@@ -436,6 +442,8 @@ func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup
 		})
 	}
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji:    "🏷️",
 			Title:    i18n.Translate(lang, msgCreatorGroupMemberTagsTitle),
@@ -449,7 +457,7 @@ func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{func() ui.ActionItem {
 				item := creatorIconActionItem(i18n.Translate(lang, buttonKey), creatorGroupMemberTagsExecuteCallback(group.ChatID, toggle), iconMemberTags)
-				item.Available = strings.TrimSpace(notice) == ""
+				item.Disabled = strings.TrimSpace(notice) != ""
 				return item
 			}()}},
 		},
