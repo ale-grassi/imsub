@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"time"
+	"imsub/internal/platform/clock"
 
 	"imsub/internal/platform/i18n"
 )
@@ -30,7 +30,7 @@ func (c *Bot) exportMyData(ctx context.Context, telegramUserID int64, lang strin
 		c.log().Warn("privacy export marshal failed", "telegram_user_id", telegramUserID, "error", err)
 		return callbackAlert(i18n.Translate(lang, msgExportFailedHTML))
 	}
-	filename := fmt.Sprintf("imsub-export-%d-%s.json", telegramUserID, time.Now().UTC().Format("20060102T150405Z"))
+	filename := fmt.Sprintf("imsub-export-%d-%s.json", telegramUserID, clock.Now().Format("20060102T150405Z"))
 	if c.telegramClient.SendDocument(ctx, telegramUserID, filename, body, "") == 0 {
 		return callbackAlert(i18n.Translate(lang, msgExportFailedHTML))
 	}

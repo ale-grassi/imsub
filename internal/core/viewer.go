@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"slices"
 	"time"
@@ -305,7 +306,7 @@ func newViewerMembershipCache(store viewerTrackedMembershipStore, logger *slog.L
 }
 
 func (c *viewerMembershipCache) sync(ctx context.Context, telegramUserID int64, plan resolvedJoinPlan) {
-	now := time.Now().UTC()
+	now := clock.Now()
 
 	groupsToRemove := plan.untrackedGroups
 	if len(plan.untrackedGroups) > 0 {

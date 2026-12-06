@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"strconv"
 	"time"
 
@@ -12,7 +13,7 @@ import (
 // TrackTelegramActiveUser records the most recent user-driven Telegram activity.
 func (s *Store) TrackTelegramActiveUser(ctx context.Context, telegramUserID int64, at time.Time) error {
 	if at.IsZero() {
-		at = time.Now().UTC()
+		at = clock.Now()
 	}
 	if err := s.rdb.ZAdd(ctx, keyTelegramActiveUsers(), goredis.Z{
 		Score:  float64(at.UTC().Unix()),

@@ -1,0 +1,52 @@
+=== SCENARIO: baseline ===
+NOW: 2026-03-11T10:00:00Z
+
+--- CHATS ---
+
+[CHAT -1003 (supergroup) "Creator Forum"]
+MEMBERS: 100:creator, 999:administrator
+
+[CHAT -1002 (supergroup) "Patrons"]
+MEMBERS: 100:creator, 999:administrator
+
+[CHAT -1001 (supergroup) "VIP Lounge"]
+MEMBERS: 100:creator, 200:member, 999:administrator
+  #4 Alice: /linkgroup
+  #5 ImSub [edited]: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Step 4 of 4 completed</b>\n\nGroup linked.\n\nSubscribers can now use the bot to connect to this group through <b>@imsub_sandbox_bot</b> or <b>t.me/imsub_sandbox_bot</b>.\n\n<b>Current policy:</b> Allow, but warn when an unverified member joins
+    BTNS: Copy bot link(copy:https://t.me/imsub_sandbox_bot)
+
+[CHAT 100 (private) "Alice"]
+  #1 Alice: /creator
+  #2 ImSub [deleted]: <tg-emoji emoji-id="5294339927318739359">🎙️</tg-emoji> <b>Set up your creator account</b>\n\n<tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Creator only</b>\nThese steps are only for creators who want to protect a group. If you want to join a group as a subscriber, use /start instead.\n\n<tg-emoji emoji-id="5416117059207572332">➡️</tg-emoji> <b>Step 1 of 4</b>\nConnect your <b>Twitch creator account</b>.\n\n<b>Setup flow</b>\n1. Link Twitch account\n2. Add the bot to the group\n3. Give the bot the required permissions\n4. Run <code>/linkgroup</code> and choose the group policy\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch creator account, creator OAuth tokens, and managed-group settings to operate access control. Use /reset to export or delete your bot data.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /creator to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>
+    BTNS: Connect Creator Account(url:https://sandbox.local/auth/start/<STATE>)[primary]
+    BTNS: Copy bot link(copy:https://sandbox.local/auth/start/<STATE>)
+  #3 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Creator setup not completed</b>\n\nStep 2 of 4\nAdd the bot to the group you want to protect.\n\n<b>Setup status</b>\n• <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Twitch connection:</b> <b>Connected</b>\n• <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Managed groups:</b> No groups linked yet.\n• Last sync: <tg-emoji emoji-id="5359543311897998264">⏸️</tg-emoji> <b>Disabled</b>\n\n<b>Current data</b>\n<b>Account:</b> <code>AliceTV</code> (<a href="https://twitch.tv/alice_tv">twitch.tv/alice_tv</a>)\n<b>Active subscribers:</b> <b>0</b>\n<b>Synced banned users:</b> <b>0</b>\n\n<b>Managed groups</b>\n\nNo groups linked yet.
+    BTNS: Refresh(callback:creator:refresh) | Manage data(callback:reset:open:creator)
+
+[CHAT 200 (private) "Bob"]
+  #6 Bob: /start
+  #7 ImSub [deleted]: <tg-emoji emoji-id="5461117441612462242">😊</tg-emoji> <b>Welcome, Bob</b>\n\nConnect your <b>Twitch account</b> to see which <b>Telegram groups</b> you can join.\n\n<b>Get started</b>\n1. Tap <b>Connect Twitch</b>\n2. Log in on Twitch and approve access\n3. Come back here to see your available groups\n\n<b>Privacy notice</b>\nImSub stores your Telegram ID, linked Twitch account, and group-access state to verify subscriptions and manage Telegram access. Use /reset to export or delete your bot data.\n\n<i>Authorization links expire and can only be used once. If the link has expired or was already used, come back here and use /start to get a new one.\n\nIf the button below does not open Twitch, copy the link and open it in your browser. If Twitch still does not open, try to open the link in an incognito window or on a different device.</i>
+    BTNS: Connect Twitch(url:https://sandbox.local/auth/start/<STATE>)[primary]
+    BTNS: Copy bot link(copy:https://sandbox.local/auth/start/<STATE>)
+  #8 ImSub: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Twitch connected</b>\n\n<tg-emoji emoji-id="5271604874419647061">🔗</tg-emoji> <b>Account:</b> <code>BobSub</code> (<a href="https://twitch.tv/bob_sub">twitch.tv/bob_sub</a>)\n\n<b>Active subscriptions</b>\n• AliceTV\n\n<i>If a link expires, tap <b>Refresh</b> to load updated links, use /start to restart, or use /reset if this is the wrong Twitch account.</i>
+    BTNS: Join AliceTV - VIP Lounge(url:https://t.me/+sandbox_1001_2)
+    BTNS: Refresh(callback:viewer:refresh)
+    BTNS: Manage data(callback:reset:open:viewer)
+
+--- EVENTSUBS ---
+  broadcaster="tw-alice" type=channel.subscribe status=enabled
+  broadcaster="tw-alice" type=channel.subscription.end status=enabled
+
+--- REDIS ---
+  imsub:creator:by_owner:100 (set) = [tw-alice]
+  imsub:creator:subscribers:tw-alice (set) = [tw-bob]
+  imsub:creator:tw-alice (hash) = {access_token=access-<TOK>, auth_error_code=, auth_status=healthy, auth_status_changed_at=2026-03-11T10:00:00Z, blocklist_sync_enabled=0, granted_scopes=channel:read:subscriptions,moderation:read,channel:moderate, id=tw-alice, last_subscriber_sync_at=2026-03-11T10:00:00Z, owner_telegram_id=100, refresh_token=refresh-<TOK>, subscription_end_grace=off, twitch_display_name=AliceTV, twitch_login=alice_tv, updated_at=2026-03-11T10:00:00Z}
+  imsub:creators (set) = [tw-alice]
+  imsub:group:-1001 (hash) = {chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=observe_warn, registered_at=2026-03-11T10:00:00Z, updated_at=2026-03-11T10:00:00Z}
+  imsub:group:tracked:-1001 (set) = [200]
+  imsub:groups (set) = [-1001]
+  imsub:groups:by_creator:tw-alice (set) = [-1001]
+  imsub:twitch_to_tg:tw-bob (string) = 200
+  imsub:user:200 (hash) = {language=en, twitch_display_name=BobSub, twitch_login=bob_sub, twitch_user_id=tw-bob, verified_at=2026-03-11T10:00:00Z}
+  imsub:user:groups:tracked:200 (set) = [-1001]
+  imsub:users (set) = [200]

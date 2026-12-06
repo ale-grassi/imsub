@@ -19,21 +19,13 @@ import (
 	"imsub/internal/adapter/twitch"
 	"imsub/internal/app/readiness"
 	"imsub/internal/app/startup"
-	"imsub/internal/core"
-	"imsub/internal/events"
 	"imsub/internal/jobs"
-	"imsub/internal/operator"
 	"imsub/internal/platform/config"
 	"imsub/internal/platform/i18n"
 	"imsub/internal/platform/observability"
 	"imsub/internal/platform/ratelimit"
-	"imsub/internal/transport/http/handlers"
 	"imsub/internal/transport/http/server"
-	telegrambot "imsub/internal/transport/telegram/bot"
-	telegramclient "imsub/internal/transport/telegram/client"
-	telegramgroups "imsub/internal/transport/telegram/groups"
 	telegrammtproto "imsub/internal/transport/telegram/mtproto"
-	"imsub/internal/usecase"
 
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
@@ -105,20 +97,6 @@ func Run() error {
 	twitchAPI := twitch.NewClient(cfg, httpClient)
 	tgLimiter := ratelimit.NewRateLimiter(25, time.Second)
 	defer tgLimiter.Close()
-	operatorReadModel := operator.NewReadModel()
-	sinks := []events.EventSink{
-		metrics,
-		operatorReadModel,
-		observability.NewEventLogger(logger),
-	}
-	var operatorAlerts *operator.AlertSink
-	if cfg.OperatorAlertsEnabled() {
-		operatorAlerts = operator.NewAlertSink(cfg.OperatorAlertChatID, cfg.OperatorAlertThreadID, logger)
-		sinks = append(sinks, operatorAlerts)
-	}
-	eventSink := events.MultiSink{Sinks: sinks}
-	s.SetEventSink(eventSink)
-	twitchAPI.SetObserver(eventSink)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -145,33 +123,9 @@ func Run() error {
 		return fmt.Errorf("telegram runtime init failed: %w", err)
 	}
 
-	eventSubSvc := core.NewEventSubService(s, twitchAPI, logger)
-	reconcileSvc := core.NewReconcilerService(s, eventSubSvc.DumpCurrentSubscribers, logger)
-	oauthSvc := core.NewOAuthService(s, twitchAPI)
-	creatorSvc := core.NewCreatorService(s, eventSubSvc, logger)
-	creatorStatusUC := usecase.NewCreatorStatusUseCase(creatorSvc, eventSink)
-	viewerOAuthUC := usecase.NewViewerOAuthUseCase(oauthSvc, eventSink)
-	creatorOAuthUC := usecase.NewCreatorOAuthUseCase(oauthSvc, eventSink)
-	privacyUC := usecase.NewPrivacyUseCase(s, cfg.PrivacyPolicyVersion, cfg.PrivacyReceiptTTL)
-	groupRegistrationUC := usecase.NewGroupRegistrationUseCase(s, eventSink)
-	groupPolicyUpdateUC := usecase.NewGroupPolicyUpdateUseCase(s, eventSink)
-	groupLanguageUpdateUC := usecase.NewGroupLanguageUpdateUseCase(s, eventSink)
-	groupMemberTagUpdateUC := usecase.NewGroupMemberTagUpdateUseCase(s, eventSink)
-	creatorActivationUC := usecase.NewCreatorActivationUseCase(eventSubSvc, eventSink)
-	jobRunner := jobs.NewRunner(logger, eventSink)
-	subscriberTask := jobs.NewSubscriberTask(reconcileSvc)
-	eventSubTask := jobs.NewEventSubTask(eventSubSvc)
-	tgClient := telegramclient.New(tgBot, tgLimiter, logger)
-	tgClient.SetObserver(eventSink)
-	tgGroups := telegramgroups.New(tgBot, tgLimiter, logger, s, eventSink)
-	var godAccess = core.NewGodAccessChecker(cfg.GodTelegramUserIDs...)
-	integrityTask := jobs.NewIntegrityAuditTask(s, logger, eventSink)
-	blocklistSvc := core.NewCreatorBlocklistService(s, twitchAPI, tgGroups, logger)
-	blocklistReconcileSvc := core.NewReconcilerService(s, blocklistSvc.SyncCreatorBlocklist, logger)
-	blocklistTask := jobs.NewBlocklistTask(blocklistReconcileSvc)
-	var groupBootstrapSvc *core.GroupBootstrapService
-	var mtprotoClient *telegrammtproto.Client
+	var mtprotoPort MTProtoPort
 	if cfg.MTProtoEnabled() {
+		var mtprotoClient *telegrammtproto.Client
 		if err := startupRec.Phase("mtproto_init", func() error {
 			var perr error
 			mtprotoClient, perr = telegrammtproto.New(cfg.TelegramMTProtoAppID, cfg.TelegramMTProtoHash, cfg.TelegramMTProtoSession)
@@ -183,13 +137,10 @@ func Run() error {
 			startupRec.Ready("failed")
 			return fmt.Errorf("telegram mtproto init failed: %w", err)
 		}
-		var mtprotoSelfID int64
 		if err := startupRec.Phase("mtproto_validate", func() error {
 			validateCtx, validateCancel := context.WithTimeout(ctx, 10*time.Second)
 			defer validateCancel()
-			var perr error
-			mtprotoSelfID, perr = mtprotoClient.Validate(validateCtx)
-			if perr != nil {
+			if _, perr := mtprotoClient.Validate(validateCtx); perr != nil {
 				return fmt.Errorf("validate mtproto client: %w", perr)
 			}
 			return nil
@@ -197,56 +148,11 @@ func Run() error {
 			startupRec.Ready("failed")
 			return fmt.Errorf("telegram mtproto validation failed: %w", err)
 		}
-		godAccess = godAccess.WithIDs(mtprotoSelfID)
-		groupBootstrapSvc = core.NewGroupBootstrapService(s, tgGroups, mtprotoClient, godAccess, eventSink, logger)
+		mtprotoPort = mtprotoClient
 	} else {
 		logger.Info("telegram mtproto bootstrap disabled; groups will not dump pre-existing members on registration")
 	}
-	subscriptionSvc := core.NewSubscriptionService(s, godAccess)
-	memberTagSyncSvc := core.NewMemberTagSyncService(s, tgGroups, groupBootstrapSvc, mtprotoClient, logger)
-	subscriptionEndUC := usecase.NewSubscriptionEndUseCase(subscriptionSvc, eventSink)
-	groupUnregistrationUC := usecase.NewGroupUnregistrationUseCase(s, eventSubSvc, godAccess, eventSink)
-	gracePolicyTask := jobs.NewGracePolicyTask(s, tgGroups, godAccess, logger)
-	kickPolicyTask := jobs.NewKickPolicyTask(s, tgGroups, godAccess, logger)
-	memberTagSyncTask := jobs.NewMemberTagSyncTask(memberTagSyncSvc)
 
-	flowController := telegrambot.New(telegrambot.Dependencies{
-		Config:              cfg,
-		Store:               s,
-		TelegramLimiter:     tgLimiter,
-		Logger:              logger,
-		TelegramBot:         tgBot,
-		TelegramHandler:     tgHandler,
-		TelegramClient:      tgClient,
-		TelegramGroups:      tgGroups,
-		CreatorStatus:       creatorStatusUC,
-		CreatorBlocklist:    blocklistSvc,
-		GodAccess:           godAccess,
-		ViewerOAuth:         viewerOAuthUC,
-		CreatorOAuth:        creatorOAuthUC,
-		GroupRegistration:   groupRegistrationUC,
-		GroupUnregistration: groupUnregistrationUC,
-		GroupPolicyUpdate:   groupPolicyUpdateUC,
-		GroupLanguageUpdate: groupLanguageUpdateUC,
-		GroupMemberTagSync:  groupMemberTagUpdateUC,
-		GroupBootstrap:      groupBootstrapSvc,
-		CreatorActivation:   creatorActivationUC,
-		SubscriptionEnd:     subscriptionEndUC,
-		Privacy:             privacyUC,
-		MemberTagSync:       memberTagSyncSvc,
-		Events:              eventSink,
-	})
-	viewerAccessUC := usecase.NewViewerAccessUseCase(core.NewViewerService(s, flowController.ViewerGroupOps(), godAccess, logger, eventSink), godAccess, eventSink)
-	resetSvc := core.NewResetService(s, flowController.KickFromGroup, godAccess, logger)
-	resetSvc.SetEventSubCleaner(eventSubSvc)
-	resetSvc.SetTokenRevoker(twitchAPI)
-	flowController.SetViewerAccessUseCase(viewerAccessUC)
-	flowController.SetResetUseCase(usecase.NewResetUseCase(resetSvc, eventSink))
-	subscriptionGraceTask := jobs.NewSubscriptionGraceTask(s, tgGroups, flowController, godAccess, logger)
-	memberCleanupTask := jobs.NewMemberCleanupTask(s, tgGroups, flowController, godAccess, logger)
-	productMetricsTask := jobs.NewProductMetricsSnapshotTask(s, metrics)
-	creatorMetricsTask := jobs.NewCreatorMetricsTask(s, metrics, logger)
-	privacyRetentionTask := jobs.NewPrivacyRetentionTask(s, cfg.UntrackedRetention)
 	var backupTask jobs.Task
 	if cfg.BackupEnabled() {
 		var s3Client *s3.Client
@@ -263,33 +169,31 @@ func Run() error {
 		}
 		backupTask = jobs.NewRedisBackupTaskWithFullInterval(s, s3Client, logger, metrics, cfg.FullBackupInterval)
 	}
-	eventSubSvc.SetObserver(eventSink)
-	blocklistSvc.SetObserver(eventSink)
-	eventSubSvc.SetNotifier(flowController)
-	flowController.RegisterTelegramHandlers()
-
-	httpController := handlers.New(handlers.Dependencies{
-		Config:             cfg,
-		Store:              s,
-		Logger:             logger,
-		Events:             eventSink,
-		TelegramUpdates:    tgUpdates,
-		ViewerOAuth:        flowController.HandleViewerOAuthCallback,
-		CreatorOAuth:       flowController.HandleCreatorOAuthCallback,
-		SubscriptionStart:  flowController.HandleSubscriptionStart,
-		SubscriptionEnd:    flowController.HandleSubscriptionEnd,
-		BlocklistBan:       blocklistSvc.HandleBanEvent,
-		BlocklistUnban:     blocklistSvc.HandleUnbanEvent,
-		EventSubRevocation: eventSubSvc.HandleRevocation,
-		UserAuthRevoke:     eventSubSvc.HandleUserAuthorizationRevoke,
-	})
 
 	readyFlag := readiness.New()
+	graph, err := Build(cfg, Ports{
+		Store:           s,
+		Twitch:          twitchAPI,
+		MTProto:         mtprotoPort,
+		TelegramBot:     tgBot,
+		TelegramHandler: tgHandler,
+		TelegramUpdates: tgUpdates,
+		TelegramLimiter: tgLimiter,
+		Metrics:         metrics,
+		Readiness:       readyFlag,
+		BackupTask:      backupTask,
+		ScheduleJitter:  jitteredDelay,
+	}, logger)
+	if err != nil {
+		startupRec.Ready("failed")
+		return fmt.Errorf("build app graph: %w", err)
+	}
+	defer graph.Close()
 
 	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
-		err := tgHandler.Start()
+		err := graph.TelegramHandler.Start()
 		if err != nil && gctx.Err() == nil {
 			return fmt.Errorf("telegram handler stopped unexpectedly: %w", err)
 		}
@@ -299,30 +203,18 @@ func Run() error {
 		<-gctx.Done()
 		stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(gctx), 5*time.Second)
 		defer stopCancel()
-		if err := tgHandler.StopWithContext(stopCtx); err != nil {
+		if err := graph.TelegramHandler.StopWithContext(stopCtx); err != nil {
 			logger.Warn("telegram handler stop failed", "err", err)
 		}
 		return nil
 	})
-	if operatorAlerts != nil {
+	if graph.OperatorAlerts != nil {
 		g.Go(func() error {
-			return operatorAlerts.Run(gctx, telegramAlertSender{bot: tgBot, limiter: tgLimiter})
+			return graph.OperatorAlerts.Run(gctx, telegramAlertSender{bot: graph.TelegramBot, limiter: graph.TelegramLimiter})
 		})
 	}
 	g.Go(func() error {
-		return server.Run(gctx, server.Dependencies{
-			Config:    cfg,
-			Store:     s,
-			Logger:    logger,
-			Metrics:   metrics,
-			Readiness: readyFlag,
-			Handlers: server.Handlers{
-				OAuthStart:      httpController.OAuthStart,
-				TwitchCallback:  httpController.TwitchCallback,
-				EventSubWebhook: httpController.EventSubWebhook,
-				TelegramWebhook: httpController.TelegramWebhook,
-			},
-		})
+		return server.Run(gctx, graph.HTTPDeps)
 	})
 
 	if cfg.TelegramWebhookSecret != "" {
@@ -331,8 +223,8 @@ func Run() error {
 			defer webhookCancel()
 			return setTelegramWebhook(webhookCtx, telegramWebhookDeps{
 				config:  cfg,
-				bot:     tgBot,
-				limiter: tgLimiter,
+				bot:     graph.TelegramBot,
+				limiter: graph.TelegramLimiter,
 				logger:  logger,
 			})
 		}); err != nil {
@@ -340,7 +232,7 @@ func Run() error {
 			cancel()
 			_ = g.Wait()
 			bgCtx, bgCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			_ = flowController.WaitBackground(bgCtx)
+			_ = graph.Bot.WaitBackground(bgCtx)
 			bgCancel()
 			return fmt.Errorf("telegram webhook setup failed: %w", err)
 		}
@@ -350,7 +242,7 @@ func Run() error {
 	startupRec.Ready("ok")
 
 	g.Go(func() error {
-		if err := configureBotCommands(gctx, tgBot, tgLimiter, startupRec); err != nil {
+		if err := configureBotCommands(gctx, graph.TelegramBot, graph.TelegramLimiter, startupRec); err != nil {
 			logger.Warn("telegram metadata setup failed", "err", err)
 		}
 		return nil
@@ -359,32 +251,14 @@ func Run() error {
 		syncCtx, syncCancel := context.WithTimeout(gctx, 5*time.Second)
 		defer syncCancel()
 		_ = startupRec.Phase("reconnect_gauge_sync", func() error {
-			eventSubSvc.SyncReconnectRequiredGauge(syncCtx)
+			graph.EventSub.SyncReconnectRequiredGauge(syncCtx)
 			return nil
 		})
 		return nil
 	})
-	tasks := []jobs.Task{
-		eventSubTask,
-		subscriberTask,
-		blocklistTask,
-		integrityTask,
-		gracePolicyTask,
-		kickPolicyTask,
-		memberTagSyncTask,
-		subscriptionGraceTask,
-		memberCleanupTask,
-		productMetricsTask,
-		creatorMetricsTask,
-		privacyRetentionTask,
-	}
-	if backupTask != nil {
-		tasks = append(tasks, backupTask)
-	}
-	schedules := bindSchedules(DefaultScheduleSpecs(cfg.BackupInterval), tasks, jitteredDelay)
-	for _, schedule := range schedules {
+	for _, schedule := range graph.Schedules {
 		g.Go(func() error {
-			return jobRunner.RunScheduled(gctx, schedule)
+			return graph.Runner.RunScheduled(gctx, schedule)
 		})
 	}
 
@@ -394,7 +268,7 @@ func Run() error {
 	waitErr := g.Wait()
 	bgCtx, bgCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer bgCancel()
-	if bgErr := flowController.WaitBackground(bgCtx); bgErr != nil {
+	if bgErr := graph.Bot.WaitBackground(bgCtx); bgErr != nil {
 		logger.Warn("telegram background work wait failed", "err", bgErr)
 	}
 	if waitErr != nil {

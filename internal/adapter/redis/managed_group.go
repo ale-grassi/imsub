@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"slices"
 	"strconv"
 	"time"
@@ -207,7 +208,7 @@ func (s *Store) UpsertManagedGroup(ctx context.Context, group core.ManagedGroup)
 		group.Policy = core.GroupPolicyObserve
 	}
 	group.Language = i18n.NormalizeLanguage(group.Language)
-	now := time.Now().UTC()
+	now := clock.Now()
 	if group.RegisteredAt.IsZero() {
 		group.RegisteredAt = now
 	}
@@ -256,7 +257,7 @@ func (s *Store) UpdateManagedGroupMemberTagSyncEnabled(ctx context.Context, chat
 	}
 	fields := map[string]string{
 		"member_tag_sync_enabled": rawEnabled,
-		"updated_at":              time.Now().UTC().Format(time.RFC3339),
+		"updated_at":              clock.Now().Format(time.RFC3339),
 	}
 	if err := s.rdb.HSet(ctx, keyManagedGroup(chatID), fields).Err(); err != nil {
 		return fmt.Errorf("redis hset managed group member tag sync enabled: %w", err)

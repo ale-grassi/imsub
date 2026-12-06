@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"imsub/internal/platform/clock"
 	"slices"
 	"time"
 )
@@ -88,9 +89,7 @@ func NewOAuthService(store oauthStore, api TwitchAPI) *OAuthService {
 	return &OAuthService{
 		store: store,
 		api:   api,
-		now: func() time.Time {
-			return time.Now().UTC()
-		},
+		now:   clock.Now,
 	}
 }
 

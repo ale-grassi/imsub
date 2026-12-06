@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"time"
 
 	"imsub/internal/platform/i18n"
@@ -30,7 +31,7 @@ type SubscriptionService struct {
 func NewSubscriptionService(store subscriptionStore, god *GodAccessChecker) *SubscriptionService {
 	return &SubscriptionService{
 		store: store,
-		now:   func() time.Time { return time.Now().UTC() },
+		now:   clock.Now,
 		god:   god,
 	}
 }

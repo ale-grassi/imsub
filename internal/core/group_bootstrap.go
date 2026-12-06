@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"strconv"
 	"time"
@@ -57,9 +58,7 @@ func NewGroupBootstrapService(store groupBootstrapStore, groupOps groupBootstrap
 		god:      god,
 		events:   events.EnsureSink(sink),
 		logger:   logger,
-		now: func() time.Time {
-			return time.Now().UTC()
-		},
+		now:      clock.Now,
 		sleep: func(ctx context.Context, d time.Duration) error {
 			timer := time.NewTimer(d)
 			defer timer.Stop()
@@ -72,6 +71,15 @@ func NewGroupBootstrapService(store groupBootstrapStore, groupOps groupBootstrap
 		},
 		retryDelays: []time.Duration{2 * time.Second, 4 * time.Second},
 	}
+}
+
+// SetRetryDelays overrides the backoff delays between bootstrap retry attempts.
+// Passing zero durations keeps retry logic active without wall-clock sleeps in local simulation.
+func (s *GroupBootstrapService) SetRetryDelays(delays ...time.Duration) {
+	if s == nil {
+		return
+	}
+	s.retryDelays = append([]time.Duration(nil), delays...)
 }
 
 type groupBootstrapCounts struct {

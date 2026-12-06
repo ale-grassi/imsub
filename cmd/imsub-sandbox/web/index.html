@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ImSub Local Flow Simulator</title>
+  <style>{{ messageCSS }}</style>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <strong>ImSub Sandbox</strong>
+      <span id="scenarioBadge" class="badge"></span>
+      <span id="clockDisplay" class="clock"></span>
+    </div>
+    <div class="toolbar">
+      <select id="presetSelect" aria-label="Preset scenario"></select>
+      <button id="loadPresetBtn" class="btn primary">Load Preset</button>
+      <span class="sep"></span>
+      <button class="btn" data-advance="15m">+15m</button>
+      <button class="btn" data-advance="1h">+1h</button>
+      <button class="btn" data-advance="24h">+24h</button>
+      <button class="btn" data-advance="168h">+7d</button>
+      <button id="jumpGraceBtn" class="btn warn">Jump Grace Due</button>
+      <label class="chk"><input type="checkbox" id="runElapsedChk"> Run elapsed jobs</label>
+      <span class="sep"></span>
+      <input id="snapNameInput" class="input sm" placeholder="snapshot name">
+      <button id="saveSnapBtn" class="btn">Save</button>
+      <select id="snapSelect" aria-label="Saved snapshots"></select>
+      <button id="restoreSnapBtn" class="btn">Restore</button>
+    </div>
+  </header>
+
+  <div id="toastBar" class="toast hidden"></div>
+
+  <main class="grid">
+    <section class="panel" id="peoplePanel">
+      <div class="panel_head">
+        <h2>People (DMs)</h2>
+        <div id="peopleTabs" class="tabs"></div>
+      </div>
+      <div class="quick_cmds">
+        <button class="btn sm" data-dm-cmd="/start">/start</button>
+        <button class="btn sm" data-dm-cmd="/creator">/creator</button>
+        <button class="btn sm" data-dm-cmd="/reset">/reset</button>
+        <button class="btn sm" data-dm-cmd="/info">/info</button>
+        <button class="btn sm" data-dm-cmd="hello">text</button>
+      </div>
+      <div id="dmTimeline" class="timeline"></div>
+      <div id="replyKeyboardBar" class="reply_kb hidden"></div>
+      <form id="dmComposer" class="composer">
+        <input id="dmInput" class="input" placeholder="Send DM command or text...">
+        <button type="submit" class="btn primary">Send</button>
+      </form>
+    </section>
+
+    <section class="panel" id="groupsPanel">
+      <div class="panel_head">
+        <h2>Groups</h2>
+        <div id="groupTabs" class="tabs"></div>
+      </div>
+      <div id="groupControls" class="subbox"></div>
+      <div id="groupRoster" class="subbox"></div>
+      <div id="groupTimeline" class="timeline"></div>
+      <form id="groupComposer" class="composer">
+        <select id="groupSenderSelect" aria-label="Sender"></select>
+        <input id="groupThreadInput" class="input xs" placeholder="thread">
+        <input id="groupInput" class="input" placeholder="/linkgroup, /unlinkgroup, or chat msg...">
+        <button type="submit" class="btn primary">Send</button>
+      </form>
+    </section>
+
+    <section class="panel" id="worldPanel">
+      <div class="panel_head">
+        <h2>World Inspector</h2>
+        <div class="tabs" id="inspectorTabs">
+          <button class="tab active" data-tab="twitch">Twitch &amp; EventSub</button>
+          <button class="tab" data-tab="jobs">Jobs</button>
+          <button class="tab" data-tab="redis">Redis</button>
+          <button class="tab" data-tab="logs">Events &amp; API</button>
+        </div>
+      </div>
+      <div id="inspectorBody" class="inspector_body"></div>
+    </section>
+  </main>
+
+  <dialog id="oauthModal" class="modal">
+    <form method="dialog" class="modal_card" id="oauthForm">
+      <h3>Simulated Twitch OAuth Consent</h3>
+      <p class="muted">State: <code id="oauthStateCode"></code></p>
+      <label class="field">Twitch account
+        <select id="oauthUserSelect"></select>
+      </label>
+      <fieldset class="scopes">
+        <legend>Granted scopes (creator requires all 3)</legend>
+        <label><input type="checkbox" value="channel:read:subscriptions" checked> channel:read:subscriptions</label>
+        <label><input type="checkbox" value="moderation:read" checked> moderation:read</label>
+        <label><input type="checkbox" value="channel:moderate" checked> channel:moderate</label>
+      </fieldset>
+      <details class="launch_preview">
+        <summary>Preview real /auth/start launch page</summary>
+        <iframe id="oauthLaunchFrame" title="OAuth Launch Page"></iframe>
+      </details>
+      <div class="modal_actions">
+        <button type="button" id="oauthApproveBtn" class="btn primary">Approve</button>
+        <button type="button" id="oauthDenyBtn" class="btn danger">Deny</button>
+        <button type="submit" class="btn">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="shareChatModal" class="modal">
+    <form method="dialog" class="modal_card">
+      <h3>Telegram Native Group Picker (KeyboardButtonRequestChat)</h3>
+      <label class="field">Pick group to share with bot
+        <select id="shareChatSelect"></select>
+      </label>
+      <label class="chk"><input type="checkbox" id="shareGrantTagsChk" checked> Grant CanManageTags</label>
+      <div class="modal_actions">
+        <button type="button" id="shareConfirmBtn" class="btn primary">Share Group</button>
+        <button type="submit" class="btn">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

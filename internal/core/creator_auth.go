@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"time"
 )
 
@@ -25,7 +26,7 @@ func refreshCreatorAccessToken(ctx context.Context, creator Creator, twitch Twit
 	if err := store.UpdateCreatorTokens(ctx, creator.ID, tok.AccessToken, tok.RefreshToken, tok.Scope); err != nil {
 		return creator, fmt.Errorf("update creator tokens in store: %w", err)
 	}
-	now := time.Now().UTC()
+	now := clock.Now()
 	if creator.AuthStatus == CreatorAuthReconnectRequired {
 		if err := store.MarkCreatorAuthHealthy(ctx, creator.ID, now); err != nil {
 			return creator, fmt.Errorf("mark creator auth healthy: %w", err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"sync"
 	"time"
@@ -233,7 +234,7 @@ func NewGracePolicyTask(store gracePolicyStore, kicker groupKicker, god *core.Go
 		kicker:     kicker,
 		god:        god,
 		logger:     logger,
-		now:        func() time.Time { return time.Now().UTC() },
+		now:        clock.Now,
 		graceAfter: 7 * 24 * time.Hour,
 		counts:     newRunCounts(),
 	}
@@ -252,7 +253,7 @@ func NewKickPolicyTask(store gracePolicyStore, kicker groupKicker, god *core.God
 		kicker: kicker,
 		god:    god,
 		logger: logger,
-		now:    func() time.Time { return time.Now().UTC() },
+		now:    clock.Now,
 		counts: newRunCounts(),
 	}
 }
@@ -296,7 +297,7 @@ func NewSubscriptionGraceTask(store subscriptionGraceStore, kicker groupKicker, 
 		logger:   logger,
 		lockTTL:  10 * time.Minute,
 		maxJobs:  100,
-		now:      func() time.Time { return time.Now().UTC() },
+		now:      clock.Now,
 		counts:   newRunCounts(),
 	}
 }
@@ -306,7 +307,7 @@ func NewProductMetricsSnapshotTask(store productMetricsSnapshotStore, sink produ
 	return productMetricsSnapshotTask{
 		store:         store,
 		sink:          sink,
-		now:           func() time.Time { return time.Now().UTC() },
+		now:           clock.Now,
 		window:        24 * time.Hour,
 		pruneInterval: productMetricsPruneInterval,
 		pruneState:    &pruneThrottle{},

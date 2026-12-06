@@ -410,7 +410,7 @@ func (c *Bot) RegisterTelegramHandlers() {
 	trackedCommand := func(command, chatType string, handler func(*tghandler.Context, telego.Message) error) func(*tghandler.Context, telego.Message) error {
 		return func(ctx *tghandler.Context, msg telego.Message) error {
 			baseCtx := events.WithForegroundOperationContext(ctx, "telegram_command_"+strings.TrimSpace(command))
-			ctx = ctx.WithContext(withTelegramCommandResponse(baseCtx, command, chatType, time.Now()))
+			ctx = ctx.WithContext(withTelegramCommandResponse(baseCtx, command, chatType, time.Now())) //nolint:forbidigo // Wall-clock latency measurement.
 			if msg.From != nil {
 				c.recordTelegramCommand(ctx, msg.From.ID, command, chatType)
 			}
@@ -477,7 +477,7 @@ func (c *Bot) onCallbackQuery(ctx context.Context, q telego.CallbackQuery) {
 
 	exec.action = action
 	ctx = events.WithForegroundOperationContext(ctx, "telegram_callback_"+string(action.domain)+"_"+string(action.verb))
-	ctx = withTelegramCallbackResponse(ctx, string(action.domain), string(action.verb), time.Now())
+	ctx = withTelegramCallbackResponse(ctx, string(action.domain), string(action.verb), time.Now()) //nolint:forbidigo // Wall-clock latency measurement.
 	c.recordTelegramCallback(ctx, q.From.ID, action)
 	feedback := c.dispatchCallbackAction(ctx, exec)
 	if feedback.ackText == "" && action.verb == callbackVerbRefresh {

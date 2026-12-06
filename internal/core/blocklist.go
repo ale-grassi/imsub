@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"slices"
 	"time"
@@ -175,7 +176,7 @@ func (s *CreatorBlocklistService) SyncCreatorBlocklist(ctx context.Context, crea
 		s.emitBlocklistSync(ctx, creator.ID, "failed", total)
 		return total, err
 	}
-	if err := s.store.UpdateCreatorLastBanSync(ctx, creator.ID, time.Now().UTC()); err != nil {
+	if err := s.store.UpdateCreatorLastBanSync(ctx, creator.ID, clock.Now()); err != nil {
 		s.emitBlocklistSync(ctx, creator.ID, "failed", total)
 		return total, fmt.Errorf("update creator last ban sync: %w", err)
 	}
@@ -324,7 +325,7 @@ func (s *CreatorBlocklistService) refreshCreatorAccessToken(ctx context.Context,
 }
 
 func (s *CreatorBlocklistService) markCreatorReconnectRequired(ctx context.Context, creator Creator, errorCode string) {
-	if _, err := s.store.MarkCreatorAuthReconnectRequired(ctx, creator.ID, errorCode, time.Now().UTC()); err != nil {
+	if _, err := s.store.MarkCreatorAuthReconnectRequired(ctx, creator.ID, errorCode, clock.Now()); err != nil {
 		s.log.Warn("mark creator auth reconnect required failed", "creator_id", creator.ID, "error", err)
 	}
 }

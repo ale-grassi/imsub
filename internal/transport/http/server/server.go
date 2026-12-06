@@ -124,8 +124,10 @@ func withForegroundOperation(operation string, next http.Handler) http.Handler {
 	})
 }
 
-func newHandler(deps Dependencies, logger *slog.Logger) http.Handler {
-	logger = loggerOrDefault(logger)
+// NewHandler constructs the configured HTTP handler stack without starting a
+// network listener, enabling in-process dispatch in tests and cmd/imsub-sandbox.
+func NewHandler(deps Dependencies) http.Handler {
+	logger := loggerOrDefault(deps.Logger)
 
 	handler := httphandlers.SecurityHeaders(newMux(deps))
 	if deps.Metrics != nil {
@@ -152,7 +154,8 @@ func newHTTPServer(addr string, handler http.Handler) *http.Server {
 func Run(ctx context.Context, deps Dependencies) error {
 	logger := loggerOrDefault(deps.Logger)
 
-	mainSrv := newHTTPServer(deps.Config.ListenAddr, newHandler(deps, logger))
+	deps.Logger = logger
+	mainSrv := newHTTPServer(deps.Config.ListenAddr, NewHandler(deps))
 	servers := []*http.Server{mainSrv}
 	names := []string{"http server"}
 	if useDedicatedMetricsServer(deps.Config, deps.Metrics) {

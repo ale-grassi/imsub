@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"io"
 	"log/slog"
 	"time"
@@ -55,7 +56,7 @@ func NewRedisBackupTaskWithFullInterval(exporter backupExporter, storage backupU
 		storage:   storage,
 		metrics:   metrics,
 		logger:    logger,
-		now:       func() time.Time { return time.Now().UTC() },
+		now:       clock.Now,
 		fullEvery: fullEvery,
 	}
 }
@@ -66,7 +67,7 @@ func (t redisBackupTask) Run(ctx context.Context) error {
 	if t.exporter == nil || t.storage == nil {
 		return nil
 	}
-	startedAt := time.Now()
+	startedAt := time.Now() //nolint:forbidigo // Wall-clock duration measurement.
 	createdAt := t.now().UTC()
 	full, err := t.exporter.ShouldCreateFullBackup(ctx, createdAt, t.fullEvery)
 	if err != nil {

@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"runtime/debug"
 	"sync"
@@ -235,7 +236,7 @@ func (c *Bot) clock() time.Time {
 	if c != nil && c.now != nil {
 		return c.now()
 	}
-	return time.Now().UTC()
+	return clock.Now()
 }
 
 // SetViewerAccessUseCase wires the Telegram viewer access use case after controller construction.

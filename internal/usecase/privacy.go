@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"time"
 
 	"imsub/internal/core"
@@ -46,7 +47,7 @@ func NewPrivacyUseCase(store privacyStore, policyVersion string, receiptRetentio
 	}
 	return &PrivacyUseCase{
 		store:            store,
-		now:              func() time.Time { return time.Now().UTC() },
+		now:              clock.Now,
 		policyVersion:    policyVersion,
 		receiptRetention: receiptRetention,
 	}

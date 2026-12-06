@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"strings"
 	"time"
@@ -67,9 +68,9 @@ func (c *Client) buildInviteLink(ctx context.Context, groupChatID int64, linkNam
 	if c == nil || c.bot == nil {
 		return "", &core.InviteLinkError{Reason: core.InviteLinkErrorReasonUnknown, Err: errBotNotInitialized}
 	}
-	expire := time.Now().Add(core.ViewerInviteLinkTTL).Unix()
+	expire := clock.Now().Add(core.ViewerInviteLinkTTL).Unix()
 	if memberLimit > 0 {
-		expire = time.Now().Add(core.BootstrapInviteLinkTTL).Unix()
+		expire = clock.Now().Add(core.BootstrapInviteLinkTTL).Unix()
 	}
 	if c.limiter != nil {
 		if err := c.limiter.Wait(ctx, groupChatID); err != nil {
@@ -145,7 +146,7 @@ func (c *Client) KickFromGroup(ctx context.Context, groupChatID int64, telegramU
 	if c == nil || c.bot == nil {
 		return nil
 	}
-	until := time.Now().Add(60 * time.Second).Unix()
+	until := clock.Now().Add(60 * time.Second).Unix()
 	if c.limiter != nil {
 		if err := c.limiter.Wait(ctx, groupChatID); err != nil {
 			c.recordKick(ctx, reason, "failed")

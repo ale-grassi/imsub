@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 	"html"
+	"imsub/internal/platform/clock"
 	"math"
 	"net/url"
 	"strings"
@@ -113,7 +114,7 @@ func buildSubscriptionEndView(lang, broadcasterLogin string) sharedView {
 }
 
 func buildSubscriptionGraceStartView(lang, broadcasterLogin string, dueAt time.Time) sharedView {
-	return buildSubscriptionGraceStartViewAt(lang, broadcasterLogin, dueAt, time.Now().UTC())
+	return buildSubscriptionGraceStartViewAt(lang, broadcasterLogin, dueAt, clock.Now())
 }
 
 func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now time.Time) sharedView {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"io"
 	"slices"
 	"strings"
@@ -105,7 +106,7 @@ func (s *Store) FinishBackup(ctx context.Context, token string, uploaded bool, k
 
 // ExportBackup streams a gzip-compressed full backup of all imsub keys.
 func (s *Store) ExportBackup(ctx context.Context, w io.Writer) (int, error) {
-	return s.writeBackup(ctx, w, BackupKindFull, "", time.Now().UTC(), backupAttempt{})
+	return s.writeBackup(ctx, w, BackupKindFull, "", clock.Now(), backupAttempt{})
 }
 
 // RestoreBackup reads a gzip-compressed JSON Lines backup and restores keys with REPLACE.

@@ -101,13 +101,18 @@ func (r *Runner) RunScheduled(ctx context.Context, schedule Schedule) error {
 	}
 }
 
+// RunOnce executes a single scheduled task immediately and synchronously.
+func (r *Runner) RunOnce(ctx context.Context, schedule Schedule) {
+	r.runTask(ctx, schedule)
+}
+
 func (r *Runner) runTask(ctx context.Context, schedule Schedule) {
 	task := schedule.Task
 	if task == nil {
 		return
 	}
 
-	start := time.Now()
+	start := time.Now() //nolint:forbidigo // Wall-clock duration measurement.
 	runID := r.nextRunID(start.UnixNano())
 	startedAtUnixMS := strconv.FormatInt(start.UnixMilli(), 10)
 
@@ -126,7 +131,7 @@ func (r *Runner) runTask(ctx context.Context, schedule Schedule) {
 		runCtx, cancel = context.WithTimeout(runCtx, schedule.Timeout)
 	}
 	panicked, err := r.runTaskSafely(runCtx, task)
-	finishedAt := time.Now()
+	finishedAt := time.Now() //nolint:forbidigo // Wall-clock duration measurement.
 	duration := finishedAt.Sub(start)
 	if cancel != nil {
 		cancel()

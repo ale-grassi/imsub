@@ -48,7 +48,7 @@ func TestNewHandlerHealthzOK(t *testing.T) {
 
 	store := &fakeHealthStore{pingErr: errors.New("redis down")}
 	deps := testDeps(store)
-	handler := newHandler(deps, nil)
+	handler := NewHandler(deps)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
@@ -75,7 +75,7 @@ func TestNewHandlerRootRedirectsToRepoHomepage(t *testing.T) {
 	t.Parallel()
 
 	deps := testDeps(&fakeHealthStore{})
-	handler := newHandler(deps, nil)
+	handler := NewHandler(deps)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
@@ -98,7 +98,7 @@ func TestNewHandlerHealthzNotReady(t *testing.T) {
 
 	deps := testDeps(&fakeHealthStore{})
 	deps.Readiness = fakeReadiness{ready: false}
-	handler := newHandler(deps, nil)
+	handler := NewHandler(deps)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
@@ -118,7 +118,7 @@ func TestNewHandlerReadyzGateAndRedis(t *testing.T) {
 	store := &fakeHealthStore{}
 	deps := testDeps(store)
 	deps.Readiness = fakeReadiness{ready: true}
-	handler := newHandler(deps, nil)
+	handler := NewHandler(deps)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", nil)
 	rec := httptest.NewRecorder()
@@ -136,7 +136,7 @@ func TestNewHandlerReadyzStoreError(t *testing.T) {
 	t.Parallel()
 
 	deps := testDeps(&fakeHealthStore{pingErr: errors.New("redis down")})
-	handler := newHandler(deps, nil)
+	handler := NewHandler(deps)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/readyz", nil)
 	rec := httptest.NewRecorder()
@@ -158,7 +158,7 @@ func TestNewHandlerTelegramWebhookRouteGate(t *testing.T) {
 
 		deps := testDeps(&fakeHealthStore{})
 		deps.Config.TelegramWebhookSecret = ""
-		handler := newHandler(deps, nil)
+		handler := NewHandler(deps)
 
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, deps.Config.TelegramWebhookPath, nil)
 		rec := httptest.NewRecorder()
@@ -173,7 +173,7 @@ func TestNewHandlerTelegramWebhookRouteGate(t *testing.T) {
 
 		deps := testDeps(&fakeHealthStore{})
 		deps.Config.TelegramWebhookSecret = "secret"
-		handler := newHandler(deps, nil)
+		handler := NewHandler(deps)
 
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, deps.Config.TelegramWebhookPath, nil)
 		rec := httptest.NewRecorder()
@@ -190,7 +190,7 @@ func TestNewHandlerMetricsRoute(t *testing.T) {
 	deps := testDeps(&fakeHealthStore{})
 	deps.Config.MetricsEnabled = true
 	deps.Metrics = observability.New()
-	handler := newHandler(deps, nil)
+	handler := NewHandler(deps)
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, deps.Config.MetricsPath, nil)
 	rec := httptest.NewRecorder()
@@ -213,7 +213,7 @@ func TestDedicatedMetricsServerSeparatesPublicAndInternalHandlers(t *testing.T) 
 	deps.Config.MetricsEnabled = true
 	deps.Metrics = observability.New()
 
-	publicHandler := newHandler(deps, nil)
+	publicHandler := NewHandler(deps)
 	pubReq := httptest.NewRequestWithContext(context.Background(), http.MethodGet, deps.Config.MetricsPath, nil)
 	pubRec := httptest.NewRecorder()
 	publicHandler.ServeHTTP(pubRec, pubReq)
@@ -254,7 +254,7 @@ func TestPublicRateLimitFloodDoesNotBlockWebhooks(t *testing.T) {
 
 	deps := testDeps(&fakeHealthStore{})
 	deps.Config.TelegramWebhookSecret = "secret"
-	handler := newHandler(deps, nil)
+	handler := NewHandler(deps)
 
 	// Exhaust the shared 120/min global public limit across 4 distinct IPs
 	// (30 per IP cap -> 4 full IPs reach 120).

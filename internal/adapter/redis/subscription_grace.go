@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"slices"
 	"strconv"
 	"time"
@@ -74,7 +75,7 @@ func (s *Store) UpsertSubscriptionEndGrace(ctx context.Context, job core.Pending
 	unlock := s.reads.writeLocks.lockInt64(writeLockGraceDue, 0)
 	defer unlock()
 
-	now := time.Now().UTC()
+	now := clock.Now()
 	if job.ID == "" {
 		job.ID = s.SubscriptionEndGraceJobID(job.CreatorID, job.TwitchUserID)
 	}

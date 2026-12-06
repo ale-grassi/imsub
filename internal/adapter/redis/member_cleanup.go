@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"strconv"
 	"time"
 
@@ -21,7 +22,7 @@ func (s *Store) CreateMemberCleanupJob(ctx context.Context, job core.MemberClean
 	if err != nil {
 		return core.MemberCleanupJob{}, fmt.Errorf("redis incr member cleanup seq: %w", err)
 	}
-	now := time.Now().UTC()
+	now := clock.Now()
 	job.ID = strconv.FormatInt(seq, 10)
 	job.Status = core.MemberCleanupStatusPending
 	job.TotalTargets = len(job.Targets)
@@ -129,7 +130,7 @@ func (s *Store) ReleaseMemberCleanupJob(ctx context.Context, jobID string) error
 
 // SaveMemberCleanupJob persists cleanup-job progress.
 func (s *Store) SaveMemberCleanupJob(ctx context.Context, job core.MemberCleanupJob) error {
-	job.UpdatedAt = time.Now().UTC()
+	job.UpdatedAt = clock.Now()
 	raw, err := json.Marshal(job)
 	if err != nil {
 		return fmt.Errorf("marshal member cleanup job: %w", err)

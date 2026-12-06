@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"slices"
 	"time"
@@ -434,7 +435,7 @@ func (e *EventSubService) DumpCurrentSubscribers(ctx context.Context, creator Cr
 		digest, uniqueCount := subscriberSetDigest(bufferedIDs)
 		if !creator.LastSyncAt.IsZero() && digestStore.MatchSubscriberDumpDigest(ctx, creator.ID, tmpKey, digest, uniqueCount) {
 			finalized = true
-			if err := e.clearCreatorReconnectRequired(ctx, creator, time.Now().UTC()); err != nil {
+			if err := e.clearCreatorReconnectRequired(ctx, creator, clock.Now()); err != nil {
 				return total, err
 			}
 			return total, nil
@@ -469,7 +470,7 @@ func (e *EventSubService) DumpCurrentSubscribers(ctx context.Context, creator Cr
 		}
 	}
 	finalized = true
-	now := time.Now().UTC()
+	now := clock.Now()
 	if err := e.store.UpdateCreatorLastSync(ctx, creator.ID, now); err != nil {
 		return total, fmt.Errorf("update creator last sync: %w", err)
 	}
@@ -525,7 +526,7 @@ func (e *EventSubService) clearCreatorReconnectRequired(ctx context.Context, cre
 }
 
 func (e *EventSubService) markCreatorReconnectRequired(ctx context.Context, creator Creator, errorCode string) {
-	at := time.Now().UTC()
+	at := clock.Now()
 	transitioned, err := e.store.MarkCreatorAuthReconnectRequired(ctx, creator.ID, errorCode, at)
 	if err != nil {
 		e.log.Warn("mark creator auth reconnect required failed", "creator_id", creator.ID, "error", err)

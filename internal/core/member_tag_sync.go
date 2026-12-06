@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"imsub/internal/platform/clock"
 	"log/slog"
 	"strings"
 	"time"
@@ -74,9 +75,7 @@ func NewMemberTagSyncService(store memberTagSyncStore, setter memberTagSetter, b
 		bootstrap: bootstrap,
 		snapshot:  snapshot,
 		logger:    logger,
-		now: func() time.Time {
-			return time.Now().UTC()
-		},
+		now:       clock.Now,
 	}
 }
 

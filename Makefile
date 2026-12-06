@@ -19,7 +19,7 @@ TUNNEL_PID_FILE := tmp/ngrok.pid
 TUNNEL_LOG_FILE := tmp/ngrok.log
 NGROK_API_URL := http://127.0.0.1:4040/api/tunnels
 
-.PHONY: help run run-tunnel tunnel attach-tunnel stop-tunnel seed fmt fmt-check vet test test-integration build check ci-check ci-check-parallel lint lint-version-check actionlint style-check cover cover-open vuln fly-config-validate secrets-scan docs-gen docs-check msg-gallery msg-gallery-md msg-gallery-tg prod-logs prod-redis-proxy
+.PHONY: help run run-tunnel tunnel attach-tunnel stop-tunnel seed fmt fmt-check vet test test-integration build check ci-check ci-check-parallel lint lint-version-check actionlint style-check cover cover-open vuln fly-config-validate secrets-scan docs-gen docs-check sandbox msg-gallery msg-gallery-md msg-gallery-tg prod-logs prod-redis-proxy
 
 help:
 	@echo "Targets:"
@@ -43,6 +43,7 @@ help:
 	@echo "  make secrets-scan - scan repository for leaked secrets (gitleaks)"
 	@echo "  make docs-gen - regenerate docs/reference.md from source code"
 	@echo "  make docs-check - fail if docs/reference.md is out of date"
+	@echo "  make sandbox [PORT=4310] [PUBLIC_BASE_URL=https://...] - start the interactive local flow simulator"
 	@echo "  make msg-gallery - generate Telegram message gallery HTML"
 	@echo "  make msg-gallery-md - generate Telegram message gallery Markdown"
 	@echo "  make msg-gallery-tg CHAT_ID=<id> - send Telegram message gallery directly to a chat"
@@ -269,6 +270,9 @@ docs-gen:
 
 docs-check:
 	$(GO) run ./cmd/imsub-docgen -check
+
+sandbox:
+	$(GO) run ./cmd/imsub-sandbox -addr "127.0.0.1:$${PORT:-4310}" -public-url "$${PUBLIC_BASE_URL:-http://127.0.0.1:$${PORT:-4310}}"
 
 msg-gallery:
 	$(GO) run ./cmd/imsub-message-gallery --out ./imsub-message-gallery.html

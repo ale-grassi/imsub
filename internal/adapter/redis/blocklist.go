@@ -116,7 +116,7 @@ func (s *Store) CreatorBlockedUserCount(ctx context.Context, creatorID string) (
 // blocklist dump and starts journaling live ban events so ones racing the
 // dump survive the finalize RENAME.
 func (s *Store) NewCreatorBlocklistDumpKey(creatorID string) string {
-	tmpKey := fmt.Sprintf("%s:tmp:%d", keyCreatorBlockedUsers(creatorID), time.Now().UnixNano())
+	tmpKey := fmt.Sprintf("%s:tmp:%d", keyCreatorBlockedUsers(creatorID), time.Now().UnixNano()) //nolint:forbidigo // Unique temporary key nonce.
 	s.dumps.begin(keyCreatorBlockedUsers(creatorID), tmpKey)
 	return tmpKey
 }
