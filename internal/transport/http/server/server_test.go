@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -245,5 +246,53 @@ func TestDedicatedMetricsServerSeparatesPublicAndInternalHandlers(t *testing.T) 
 	metricsHandler.ServeHTTP(healthRec, healthReq)
 	if healthRec.Code != http.StatusNotFound {
 		t.Errorf("metrics handler GET /healthz status = %d, want %d", healthRec.Code, http.StatusNotFound)
+	}
+}
+
+func TestPublicRateLimitFloodDoesNotBlockWebhooks(t *testing.T) {
+	t.Parallel()
+
+	deps := testDeps(&fakeHealthStore{})
+	deps.Config.TelegramWebhookSecret = "secret"
+	handler := newHandler(deps, nil)
+
+	// Exhaust the shared 120/min global public limit across 5 distinct IPs
+	// (30 per IP cap -> 4 full IPs reach 120).
+	for ipIdx := range 4 {
+		ip := fmt.Sprintf("203.0.113.%d:12345", ipIdx+1)
+		for range 30 {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/auth/start/state-1", nil)
+			req.RemoteAddr = ip
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("flood GET /auth/start from %s status = %d, want 204", ip, rec.Code)
+			}
+		}
+	}
+
+	// Confirm the public limiter is now saturated for both /auth/start and /readyz.
+	for _, path := range []string{"/auth/start/state-2", "/readyz"} {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
+		req.RemoteAddr = "203.0.113.99:12345"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("saturated public GET %s status = %d, want 429", path, rec.Code)
+		}
+	}
+
+	// Signed Twitch and Telegram webhooks must still pass even when public
+	// routes are saturated and even for bursts >30/min from a single IP.
+	for i := range 40 {
+		for _, path := range []string{deps.Config.TwitchWebhookPath, deps.Config.TelegramWebhookPath} {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, path, nil)
+			req.RemoteAddr = "91.108.5.40:443"
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("POST %s attempt %d while public limiter saturated = %d, want 204", path, i, rec.Code)
+			}
+		}
 	}
 }

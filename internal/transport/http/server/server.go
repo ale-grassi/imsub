@@ -86,11 +86,15 @@ func newMux(deps Dependencies) *http.ServeMux {
 		// A write error here only means the client connection closed early.
 		_, _ = w.Write([]byte("ok"))
 	}))))
+	// Rate-limit unauthenticated public endpoints only. Signed webhooks verify
+	// Twitch HMAC signatures or Telegram secret tokens before doing real work
+	// and arrive from small fixed IP pools, so sharing this limiter with public
+	// routes lets public traffic starve webhooks and risks Twitch revocations.
 	mux.Handle("GET /auth/start/{state}", httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_oauth_start", deps.Handlers.OAuthStart)))
 	mux.Handle("GET /auth/callback", httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_oauth_callback", deps.Handlers.TwitchCallback)))
-	mux.Handle("POST "+deps.Config.TwitchWebhookPath, httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_eventsub_webhook", deps.Handlers.EventSubWebhook)))
+	mux.Handle("POST "+deps.Config.TwitchWebhookPath, withForegroundOperation("http_eventsub_webhook", deps.Handlers.EventSubWebhook))
 	if deps.Config.TelegramWebhookSecret != "" {
-		mux.Handle("POST "+deps.Config.TelegramWebhookPath, httphandlers.RateLimit(sensitiveLimiter, withForegroundOperation("http_telegram_webhook", deps.Handlers.TelegramWebhook)))
+		mux.Handle("POST "+deps.Config.TelegramWebhookPath, withForegroundOperation("http_telegram_webhook", deps.Handlers.TelegramWebhook))
 	}
 	if deps.Config.MetricsEnabled && deps.Metrics != nil && !useDedicatedMetricsServer(deps.Config, deps.Metrics) {
 		mux.Handle("GET "+deps.Config.MetricsPath, deps.Metrics.Handler())
