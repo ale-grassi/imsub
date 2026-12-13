@@ -88,6 +88,16 @@ const (
 	GroupPresenceUnknown GroupPresence = "unknown"
 )
 
+// GroupHealth summarizes live Telegram group settings and bot admin rights.
+type GroupHealth struct {
+	IsAdmin            bool `json:"is_admin"`
+	CanInviteUsers     bool `json:"can_invite_users"`
+	CanRestrictMembers bool `json:"can_restrict_members"`
+	CanManageTags      bool `json:"can_manage_tags"`
+	IsPublic           bool `json:"is_public"`
+	JoinByRequest      bool `json:"join_by_request"`
+}
+
 // GroupPolicy describes what the bot should do with users discovered in a group
 // but not yet verified as tracked members.
 type GroupPolicy string

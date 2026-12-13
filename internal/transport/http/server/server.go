@@ -38,6 +38,7 @@ type Handlers struct {
 	WebAppAsset           http.HandlerFunc
 	WebAppStatus          http.HandlerFunc
 	WebAppOAuthStart      http.HandlerFunc
+	WebAppGroupHealth     http.HandlerFunc
 	WebAppGroupPolicy     http.HandlerFunc
 	WebAppGroupLanguage   http.HandlerFunc
 	WebAppGroupMemberTags http.HandlerFunc
@@ -136,6 +137,9 @@ func registerWebAppRoutes(mux *http.ServeMux, deps Dependencies, limiter *httpha
 	}
 	if deps.Handlers.WebAppOAuthStart != nil {
 		mux.Handle("POST "+base+"/api/oauth/start", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_oauth_start", deps.Handlers.WebAppOAuthStart)))
+	}
+	if deps.Handlers.WebAppGroupHealth != nil {
+		mux.Handle("GET "+base+"/api/groups/{chatID}/health", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_health", deps.Handlers.WebAppGroupHealth)))
 	}
 	if deps.Handlers.WebAppGroupPolicy != nil {
 		mux.Handle("PUT "+base+"/api/groups/{chatID}/policy", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_policy", deps.Handlers.WebAppGroupPolicy)))

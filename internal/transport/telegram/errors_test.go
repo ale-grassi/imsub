@@ -52,3 +52,23 @@ func TestIsTooManyRequests(t *testing.T) {
 		t.Error("IsTooManyRequests(errors.New(\"some other error\")) = true, want false")
 	}
 }
+
+func TestIsMessageNotModified(t *testing.T) {
+	t.Parallel()
+
+	if !IsMessageNotModified(&telegoapi.Error{ErrorCode: 400, Description: "Bad Request: message is not modified: specified new message content and reply markup are exactly the same"}) {
+		t.Error("IsMessageNotModified(exact Telegram error) = false, want true")
+	}
+	if !IsMessageNotModified(&telegoapi.Error{ErrorCode: 400, Description: "Bad Request: message not modified"}) {
+		t.Error("IsMessageNotModified(short variant) = false, want true")
+	}
+	if IsMessageNotModified(&telegoapi.Error{ErrorCode: 400, Description: "Bad Request: chat not found"}) {
+		t.Error("IsMessageNotModified(unrelated 400) = true, want false")
+	}
+	if IsMessageNotModified(&telegoapi.Error{ErrorCode: 403, Description: "Forbidden: message is not modified"}) {
+		t.Error("IsMessageNotModified(403) = true, want false")
+	}
+	if IsMessageNotModified(nil) {
+		t.Error("IsMessageNotModified(nil) = true, want false")
+	}
+}

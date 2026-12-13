@@ -2,8 +2,10 @@ package webapp
 
 import (
 	"net/http"
+	"time"
 
 	"imsub/internal/core"
+	"imsub/internal/platform/i18n"
 )
 
 type statusCreatorJSON struct {
@@ -23,24 +25,29 @@ type statusGroupJSON struct {
 	// SubscriptionEndGrace is the raw override for this group: empty means
 	// "inherit the creator's default" (statusCreatorJSON.SubscriptionEndGrace).
 	SubscriptionEndGrace string `json:"subscription_end_grace"`
+	TrackedCount         *int   `json:"tracked_count,omitempty"`
+	UntrackedCount       *int   `json:"untracked_count,omitempty"`
 }
 
 type statusResponse struct {
 	HasCreator      bool               `json:"has_creator"`
+	Language        string             `json:"language"`
 	Creator         *statusCreatorJSON `json:"creator,omitempty"`
 	Groups          []statusGroupJSON  `json:"groups,omitempty"`
 	SubscriberCount *int64             `json:"subscriber_count,omitempty"`
+	BannedUserCount *int64             `json:"banned_user_count,omitempty"`
+	LastSyncAt      *string            `json:"last_sync_at,omitempty"`
 	IsDegraded      bool               `json:"is_degraded"`
 }
 
 func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
-	userID, ok := telegramUserIDFromContext(r.Context())
+	user, ok := initDataUserFromContext(r.Context())
 	if !ok {
 		writeAPIError(w, http.StatusUnauthorized, "invalid_init_data")
 		return
 	}
 
-	result, err := c.creatorStatusUC.LoadStatus(r.Context(), userID)
+	result, err := c.creatorStatusUC.LoadStatus(r.Context(), user.ID)
 	if err != nil && !result.HasCreator {
 		writeAPIError(w, http.StatusInternalServerError, "load_status_failed")
 		return
@@ -52,14 +59,23 @@ func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	groups := make([]statusGroupJSON, 0, len(result.Groups))
 	for _, g := range result.Groups {
-		groups = append(groups, statusGroupJSON{
+		item := statusGroupJSON{
 			ChatID:               g.ChatID,
 			GroupName:            g.GroupName,
 			Language:             g.Language,
 			Policy:               string(g.Policy),
 			MemberTagSyncEnabled: g.MemberTagSyncEnabled,
 			SubscriptionEndGrace: string(g.SubscriptionEndGraceOverride),
-		})
+		}
+		if c.groupMemberCounter != nil {
+			if tracked, countErr := c.groupMemberCounter.CountTrackedGroupMembers(r.Context(), g.ChatID); countErr == nil {
+				item.TrackedCount = &tracked
+			}
+			if untracked, countErr := c.groupMemberCounter.CountUntrackedGroupMembers(r.Context(), g.ChatID); countErr == nil {
+				item.UntrackedCount = &untracked
+			}
+		}
+		groups = append(groups, item)
 	}
 
 	authStatus := result.Status.Auth
@@ -75,9 +91,20 @@ func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
 		count := result.Status.SubscriberCount
 		subscriberCount = &count
 	}
+	var bannedUserCount *int64
+	if result.Status.HasBannedUserCount {
+		count := result.Status.BannedUserCount
+		bannedUserCount = &count
+	}
+	var lastSyncAt *string
+	if !result.Status.LastSyncAt.IsZero() {
+		formatted := result.Status.LastSyncAt.UTC().Format(time.RFC3339)
+		lastSyncAt = &formatted
+	}
 
 	writeJSON(w, http.StatusOK, statusResponse{
 		HasCreator: true,
+		Language:   i18n.NormalizeLanguage(user.LanguageCode),
 		Creator: &statusCreatorJSON{
 			TwitchLogin:          result.Creator.TwitchLogin,
 			TwitchDisplayName:    result.Creator.TwitchDisplayName,
@@ -87,6 +114,8 @@ func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
 		},
 		Groups:          groups,
 		SubscriberCount: subscriberCount,
+		BannedUserCount: bannedUserCount,
+		LastSyncAt:      lastSyncAt,
 		IsDegraded:      result.IsDegraded,
 	})
 }

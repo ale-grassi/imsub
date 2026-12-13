@@ -519,6 +519,8 @@ func summarizeHTTPHandler(expr string) string {
 		return "WebAppStatus"
 	case strings.Contains(expr, "WebAppOAuthStart"):
 		return "WebAppOAuthStart"
+	case strings.Contains(expr, "WebAppGroupHealth"):
+		return "WebAppGroupHealth"
 	case strings.Contains(expr, "WebAppGroupPolicy"):
 		return "WebAppGroupPolicy"
 	case strings.Contains(expr, "WebAppGroupLanguage"):

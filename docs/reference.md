@@ -197,6 +197,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `GET {WebAppPath}/assets/{file...}` | no | WebAppAsset |
 | `GET {WebAppPath}/api/status` | yes (public limiter) | WebAppStatus |
 | `POST {WebAppPath}/api/oauth/start` | yes (public limiter) | WebAppOAuthStart |
+| `GET {WebAppPath}/api/groups/{chatID}/health` | yes (public limiter) | WebAppGroupHealth |
 | `PUT {WebAppPath}/api/groups/{chatID}/policy` | yes (public limiter) | WebAppGroupPolicy |
 | `PUT {WebAppPath}/api/groups/{chatID}/language` | yes (public limiter) | WebAppGroupLanguage |
 | `PUT {WebAppPath}/api/groups/{chatID}/member-tags` | yes (public limiter) | WebAppGroupMemberTags |

@@ -142,6 +142,35 @@ func (e groupSettingsEvaluation) issues(lang string) []string {
 	return issues
 }
 
+// InspectGroupHealth queries Telegram for the group's privacy flags and the
+// bot's current admin capabilities for display in settings views.
+func (c *Bot) InspectGroupHealth(ctx context.Context, chatID int64) (core.GroupHealth, error) {
+	if c.tg == nil {
+		return core.GroupHealth{}, errTelegramBotNotConfigured
+	}
+	caps, err := c.loadBotGroupCapabilities(ctx, chatID)
+	if err != nil {
+		return core.GroupHealth{}, err
+	}
+	if c.tgLimiter != nil {
+		if waitErr := c.tgLimiter.Wait(ctx, chatID); waitErr != nil {
+			return core.GroupHealth{}, fmt.Errorf("wait get chat: %w", waitErr)
+		}
+	}
+	chat, err := c.tg.GetChat(ctx, &telego.GetChatParams{ChatID: telegoutil.ID(chatID)})
+	if err != nil {
+		return core.GroupHealth{}, fmt.Errorf("get chat: %w", err)
+	}
+	return core.GroupHealth{
+		IsAdmin:            caps.isAdmin,
+		CanInviteUsers:     caps.canInviteUsers,
+		CanRestrictMembers: caps.canRestrictMembers,
+		CanManageTags:      caps.canManageTags,
+		IsPublic:           chat.Username != "" || len(chat.ActiveUsernames) > 0,
+		JoinByRequest:      chat.JoinByRequest,
+	}, nil
+}
+
 func (c *Bot) evaluateGroupSettings(ctx context.Context, chatID int64) groupSettingsEvaluation {
 	if waitErr := c.tgLimiter.Wait(ctx, chatID); waitErr != nil {
 		c.log().Warn("GetChat rate limit wait failed", "error", waitErr)

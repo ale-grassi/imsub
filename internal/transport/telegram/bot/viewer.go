@@ -184,12 +184,19 @@ func buildViewerLinkedView(lang string, identity core.UserIdentity, targets core
 	joinActions := viewerJoinActionGroups(targets, lang)
 	emoji, title, _ := splitScreenText(i18n.Translate(lang, "linked_status_heading_html"))
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji: emoji,
 			Title: title,
 		},
+		Details: ui.DetailsSection{
+			Items: []ui.DetailItem{{
+				Label:     i18n.Translate(lang, labelAccount) + ":",
+				ValueHTML: ui.TrustedHTML(ui.TwitchProfileHTML(identity.TwitchLogin, identity.TwitchDisplayName)),
+			}},
+		},
 		Body: []ui.BodySection{
-			{TextHTML: ui.TrustedHTML(ui.LinkedStatusAccountHTML(lang, identity.TwitchLogin, identity.TwitchDisplayName))},
 			{TextHTML: ui.TrustedHTML(ui.LinkedStatusDetailsHTML(lang, targets.ActiveCreatorNames, len(joinActions) > 0))},
 		},
 		Actions:        append(joinActions, viewerMainMenuActionGroups(lang)...),
