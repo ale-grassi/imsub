@@ -7444,7 +7444,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "imsub_telegram_daily_active_users",
+          "expr": "max(imsub_telegram_daily_active_users)",
           "legendFormat": "24h active users",
           "range": true,
           "refId": "A"
@@ -7533,7 +7533,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "imsub_feedback_reports_open or vector(0)",
+          "expr": "max(imsub_feedback_reports_open) or vector(0)",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -7725,7 +7725,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "imsub_feedback_reports_open",
+          "expr": "max(imsub_feedback_reports_open)",
           "legendFormat": "Open reports",
           "range": true,
           "refId": "A"
@@ -7984,6 +7984,6 @@
   "timezone": "",
   "title": "ImSub Canonical",
   "uid": "imsub-canonical",
-  "version": 15,
+  "version": 16,
   "weekStart": ""
 }
