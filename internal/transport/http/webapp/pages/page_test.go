@@ -107,3 +107,21 @@ func TestNewAssetNotFound(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }
+
+func TestNewServesI18nAndToastAssets(t *testing.T) {
+	t.Parallel()
+
+	_, _, assets := New("/app/creator")
+	for _, file := range []string{"i18n.js", "toast.js"} {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/app/creator/assets/"+file, nil)
+		req.SetPathValue("file", file)
+		rec := httptest.NewRecorder()
+		assets(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", file, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+			t.Fatalf("GET %s Content-Type = %q, want javascript", file, ct)
+		}
+	}
+}

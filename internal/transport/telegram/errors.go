@@ -4,6 +4,7 @@ package telegram
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/mymmrac/telego/telegoapi"
 )
@@ -33,4 +34,15 @@ func IsTooManyRequests(err error) bool {
 		return apiErr.ErrorCode == http.StatusTooManyRequests
 	}
 	return false
+}
+
+// IsMessageNotModified reports whether err is Telegram's benign 400 response
+// returned when editMessageText is called with identical content and markup.
+func IsMessageNotModified(err error) bool {
+	var apiErr *telegoapi.Error
+	if !errors.As(err, &apiErr) || apiErr.ErrorCode != http.StatusBadRequest {
+		return false
+	}
+	desc := strings.ToLower(apiErr.Description)
+	return strings.Contains(desc, "message is not modified") || strings.Contains(desc, "message not modified")
 }

@@ -308,6 +308,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		Logger:              logger,
 		Events:              eventSink,
 		OAuthStateStore:     s,
+		GroupMemberCounter:  s,
 		CreatorStatus:       creatorStatusUC,
 		GroupPolicy:         groupPolicyUpdateUC,
 		GroupLanguage:       groupLanguageUpdateUC,
@@ -317,6 +318,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		Grace:               creatorGraceUpdateUC,
 		Blocklist:           creatorBlocklistUpdateUC,
 		CanManageTags:       flowController.CanManageGroupTags,
+		InspectGroupHealth:  flowController.InspectGroupHealth,
 		OnMemberTagsChanged: flowController.DispatchMemberTagChange,
 	})
 	webAppPage, webAppPageRedirect, webAppAsset := webapppages.New(cfg.WebAppPath)
@@ -344,6 +346,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 			WebAppAsset:           webAppAsset,
 			WebAppStatus:          webAppController.Status,
 			WebAppOAuthStart:      webAppController.OAuthStart,
+			WebAppGroupHealth:     webAppController.GroupHealth,
 			WebAppGroupPolicy:     webAppController.GroupPolicy,
 			WebAppGroupLanguage:   webAppController.GroupLanguage,
 			WebAppGroupMemberTags: webAppController.GroupMemberTags,

@@ -291,6 +291,8 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, c
 	}}
 	if len(groups) == 0 {
 		return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+			Rich:           true,
+			DetailsAsTable: true,
 			Header: ui.HeaderSection{
 				Emoji:    "⚠️",
 				Title:    i18n.Translate(lang, msgCreatorRegisteredNoGroupTitle),
@@ -310,6 +312,8 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, c
 	bodySections[0].TextHTML = ui.TrustedHTML(managedGroupsBody)
 
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji:    "✅",
 			Title:    i18n.Translate(lang, msgCreatorRegisteredTitle),

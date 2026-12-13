@@ -145,3 +145,78 @@ func TestHandleStatusRequiresAuth(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
 	}
 }
+
+type fakeGroupMemberCounter struct {
+	tracked   map[int64]int
+	untracked map[int64]int
+}
+
+func (f fakeGroupMemberCounter) CountTrackedGroupMembers(_ context.Context, chatID int64) (int, error) {
+	return f.tracked[chatID], nil
+}
+
+func (f fakeGroupMemberCounter) CountUntrackedGroupMembers(_ context.Context, chatID int64) (int, error) {
+	return f.untracked[chatID], nil
+}
+
+func TestHandleStatusIncludesMemberCountsSyncAndLanguage(t *testing.T) {
+	t.Parallel()
+
+	syncAt := time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)
+	uc := usecase.NewCreatorStatusUseCase(creatorStatusServiceStub{
+		ownedCreatorFn: func(context.Context, int64) (core.Creator, bool, error) {
+			return core.Creator{
+				ID:                   "c1",
+				TwitchLogin:          "somechannel",
+				TwitchDisplayName:    "SomeChannel",
+				AuthStatus:           core.CreatorAuthHealthy,
+				BlocklistSyncEnabled: true,
+			}, true, nil
+		},
+		groupsFn: func(context.Context, string) ([]core.ManagedGroup, error) {
+			return []core.ManagedGroup{
+				{ChatID: -100, GroupName: "VIP", Language: "it", Policy: core.GroupPolicyObserve},
+			}, nil
+		},
+		statusFn: func(context.Context, core.Creator) (core.Status, error) {
+			return core.Status{
+				SubscriberCount:    12,
+				HasSubscriberCount: true,
+				BannedUserCount:    3,
+				HasBannedUserCount: true,
+				LastSyncAt:         syncAt,
+			}, nil
+		},
+	}, nil)
+	ctrl := newController(t, Dependencies{
+		CreatorStatus: uc,
+		GroupMemberCounter: fakeGroupMemberCounter{
+			tracked:   map[int64]int{-100: 9},
+			untracked: map[int64]int{-100: 2},
+		},
+	})
+
+	req := authedRequest(t, http.MethodGet, "/app/creator/api/status", nil)
+	rec := httptest.NewRecorder()
+	ctrl.Status(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200, body=%s", rec.Code, rec.Body.String())
+	}
+	var resp statusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.Language == "" {
+		t.Fatal("Language = empty, want normalized language")
+	}
+	if resp.BannedUserCount == nil || *resp.BannedUserCount != 3 {
+		t.Fatalf("BannedUserCount = %v, want 3", resp.BannedUserCount)
+	}
+	if resp.LastSyncAt == nil || *resp.LastSyncAt != syncAt.Format(time.RFC3339) {
+		t.Fatalf("LastSyncAt = %v, want %q", resp.LastSyncAt, syncAt.Format(time.RFC3339))
+	}
+	if len(resp.Groups) != 1 || resp.Groups[0].TrackedCount == nil || *resp.Groups[0].TrackedCount != 9 || resp.Groups[0].UntrackedCount == nil || *resp.Groups[0].UntrackedCount != 2 {
+		t.Fatalf("group counts = %+v, want tracked=9 untracked=2", resp.Groups)
+	}
+}

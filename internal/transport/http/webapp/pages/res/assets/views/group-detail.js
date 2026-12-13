@@ -1,13 +1,16 @@
-import { api, ApiError } from "../api.js";
+import { api, ApiError, getCachedStatus, invalidateCachedStatus, patchCachedStatus } from "../api.js";
+import { hasNativeBackButton } from "../app.js";
 import { showApiError } from "../errors.js";
 import { hapticNotify, hapticSelection } from "../haptics.js";
-import { escapeHTML, GRACE_OPTIONS } from "./dashboard.js";
+import { initLanguage, t } from "../i18n.js";
+import { showToast } from "../toast.js";
 import { confirm } from "./confirm-dialog.js";
+import { escapeHTML, GRACE_KEYS, graceLabel, renderSkeleton } from "./dashboard.js";
 
 const POLICY_OPTIONS = [
-  ["observe", "Allow"],
-  ["grace_7d", "Remove after 7 days"],
-  ["kick", "Remove now"],
+  ["observe", "policy_observe", "policy_observe_desc"],
+  ["grace_7d", "policy_grace_7d", "policy_grace_7d_desc"],
+  ["kick", "policy_kick", "policy_kick_desc"],
 ];
 
 const LANGUAGE_OPTIONS = [
@@ -15,93 +18,192 @@ const LANGUAGE_OPTIONS = [
   ["it", "Italiano"],
 ];
 
-function graceLabel(value) {
-  const found = GRACE_OPTIONS.find(([val]) => val === value);
-  return found ? found[1] : GRACE_OPTIONS[0][1];
+function healthWarnings(health) {
+  if (!health) return [];
+  const warnings = [];
+  if (!health.is_admin) {
+    warnings.push(t("health_not_admin"));
+  } else {
+    if (!health.can_invite_users) warnings.push(t("health_no_invite"));
+    if (!health.can_restrict_members) warnings.push(t("health_no_restrict"));
+  }
+  if (health.is_public) warnings.push(t("health_public"));
+  if (!health.join_by_request) warnings.push(t("health_no_join_request"));
+  return warnings;
+}
+
+function backLinkHTML() {
+  if (hasNativeBackButton()) return "";
+  return `<a class="back" href="#/">‹ ${escapeHTML(t("back"))}</a>`;
 }
 
 export async function renderGroupDetail(app, chatID, isCurrent = () => true) {
-  app.innerHTML = `<div class="loading" role="status">Loading…</div>`;
-  try {
-    const status = await api.status();
-    if (!isCurrent()) return;
-    const group = (status.groups || []).find((g) => g.chat_id === chatID);
-    if (!group) {
-      app.innerHTML = `
-        <a class="back" href="#/">‹ Back</a>
-        <div class="empty"><p>Group not found.</p></div>`;
+  let status = getCachedStatus();
+  if (!status) {
+    renderSkeleton(app);
+    try {
+      status = await api.status();
+      if (!isCurrent()) return;
+    } catch (err) {
+      if (!isCurrent()) return;
+      renderGroupError(app, err, chatID, isCurrent);
       return;
     }
-    renderLoaded(app, group, status.creator, isCurrent);
-  } catch (err) {
-    if (!isCurrent()) return;
-    if (err instanceof ApiError && err.code === "invalid_init_data") {
-      app.innerHTML = `
-        <div class="error">
-          <p>Your session expired. Close and reopen this from Telegram.</p>
-        </div>`;
-      return;
-    }
+  }
+  initLanguage(status.language);
+
+  const group = (status.groups || []).find((g) => g.chat_id === chatID);
+  if (!group) {
     app.innerHTML = `
-      <a class="back" href="#/">‹ Back</a>
-      <div class="error">
-        <p>Couldn't load this group.</p>
-        <button class="retry" type="button">Retry</button>
+      <div class="page">
+        ${backLinkHTML()}
+        <div class="empty-state"><p class="empty-title">${escapeHTML(t("group_not_found"))}</p></div>
       </div>`;
-    app.querySelector(".retry").addEventListener("click", () => renderGroupDetail(app, chatID, isCurrent));
+    return;
+  }
+
+  let liveHealth = null;
+  const rerender = () => {
+    const latestStatus = getCachedStatus() || status;
+    const latestGroup = (latestStatus.groups || []).find((g) => g.chat_id === chatID);
+    if (!latestGroup) return;
+    renderLoaded(app, latestGroup, latestStatus.creator, liveHealth, rerender, isCurrent);
+  };
+
+  renderLoaded(app, group, status.creator, liveHealth, rerender, isCurrent);
+
+  // Fetch live Telegram permissions/privacy health asynchronously without blocking initial render.
+  try {
+    const fetched = await api.groupHealth(chatID);
+    if (!isCurrent()) return;
+    liveHealth = fetched;
+    rerender();
+  } catch {
+    // Non-fatal: settings still work even if live Telegram health check is unavailable.
   }
 }
 
-function renderLoaded(app, group, creator, isCurrent) {
-  const creatorDefaultLabel = graceLabel(creator ? creator.subscription_end_grace : "off");
-  const el = document.createElement("div");
-  el.innerHTML = `
-    <a class="back" href="#/">‹ Back</a>
-    <h1>${escapeHTML(group.group_name || String(group.chat_id))}</h1>
+function renderGroupError(app, err, chatID, isCurrent) {
+  if (err instanceof ApiError && err.code === "invalid_init_data") {
+    app.innerHTML = `
+      <div class="empty-state error-state">
+        <p class="empty-title">${escapeHTML(t("session_expired"))}</p>
+      </div>`;
+    return;
+  }
+  app.innerHTML = `
+    <div class="page">
+      ${backLinkHTML()}
+      <div class="empty-state error-state">
+        <p class="empty-title">${escapeHTML(t("load_group_failed"))}</p>
+        <button class="btn primary retry" type="button">${escapeHTML(t("retry"))}</button>
+      </div>
+    </div>`;
+  app.querySelector(".retry").addEventListener("click", () => {
+    invalidateCachedStatus();
+    renderGroupDetail(app, chatID, isCurrent);
+  });
+}
 
-    <h2>Unverified-member policy</h2>
-    <div class="card">
-      ${POLICY_OPTIONS.map(([val, label]) => {
-        const active = group.policy === val || (val === "observe" && group.policy === "observe_warn");
-        return `<button class="btn${active ? " active" : ""}" type="button" data-policy="${val}">${label}</button>`;
+function renderLoaded(app, group, creator, health, rerender, isCurrent) {
+  const scrollY = window.scrollY;
+  const creatorDefaultLabel = graceLabel(creator ? creator.subscription_end_grace : "off");
+  const warnings = healthWarnings(health);
+  const missingTagPerm = Boolean(health && !health.can_manage_tags);
+  const currentPolicy = group.policy === "observe_warn" ? "observe" : group.policy;
+
+  const el = document.createElement("div");
+  el.className = "page";
+  el.innerHTML = `
+    ${backLinkHTML()}
+    <header class="page-header">
+      <h1>${escapeHTML(group.group_name || String(group.chat_id))}</h1>
+    </header>
+
+    ${
+      warnings.length > 0
+        ? `
+      <div class="warning-card" role="alert">
+        <div class="warning-title">⚠️ ${escapeHTML(t("section_health"))}</div>
+        <ul class="warning-list">
+          ${warnings.map((w) => `<li>${escapeHTML(w)}</li>`).join("")}
+        </ul>
+      </div>`
+        : ""
+    }
+
+    <h2 class="section-title">${escapeHTML(t("section_policy"))}</h2>
+    <div class="card option-card" role="radiogroup" aria-label="${escapeHTML(t("section_policy"))}">
+      ${POLICY_OPTIONS.map(([val, labelKey, descKey]) => {
+        const active = currentPolicy === val;
+        return `
+          <button class="option-row${active ? " active" : ""}" type="button" role="radio" aria-checked="${active}" data-policy="${val}">
+            <div class="option-text">
+              <span class="option-label">${escapeHTML(t(labelKey))}</span>
+              <span class="option-desc">${escapeHTML(t(descKey))}</span>
+            </div>
+            <span class="check" aria-hidden="true">${active ? "✓" : ""}</span>
+          </button>`;
       }).join("")}
     </div>
+    <p class="section-caption">${escapeHTML(t("policy_caption"))}</p>
 
-    <h2>Language</h2>
-    <div class="card">
-      ${LANGUAGE_OPTIONS.map(
-        ([val, label]) =>
-          `<button class="btn${group.language === val ? " active" : ""}" type="button" data-language="${val}">${label}</button>`
-      ).join("")}
+    <h2 class="section-title">${escapeHTML(t("section_language"))}</h2>
+    <div class="card segment-card" role="radiogroup" aria-label="${escapeHTML(t("section_language"))}">
+      ${LANGUAGE_OPTIONS.map(([val, label]) => {
+        const active = group.language === val;
+        return `<button class="segment-btn${active ? " active" : ""}" type="button" role="radio" aria-checked="${active}" data-language="${val}">${escapeHTML(label)}</button>`;
+      }).join("")}
     </div>
+    <p class="section-caption">${escapeHTML(t("language_caption"))}</p>
 
-    <h2>Member tags</h2>
+    <h2 class="section-title">${escapeHTML(t("section_member_tags"))}</h2>
     <div class="card">
       <div class="toggle-row">
-        <span>Sync verified-member tags</span>
-        <button class="btn${group.member_tag_sync_enabled ? " active" : ""}" type="button" data-member-tags="${!group.member_tag_sync_enabled}">
-          ${group.member_tag_sync_enabled ? "On" : "Off"}
-        </button>
+        <span class="toggle-label" id="tags-label">${escapeHTML(t("member_tags_label"))}</span>
+        <button
+          class="switch${group.member_tag_sync_enabled ? " on" : ""}"
+          type="button"
+          role="switch"
+          aria-checked="${group.member_tag_sync_enabled}"
+          aria-labelledby="tags-label"
+          data-member-tags="${!group.member_tag_sync_enabled}"
+        ><span class="switch-thumb"></span></button>
       </div>
+      ${
+        missingTagPerm
+          ? `<div class="inline-hint warn-hint">⚠️ ${escapeHTML(t("member_tags_missing_perm"))}</div>`
+          : ""
+      }
     </div>
+    <p class="section-caption">${escapeHTML(t("member_tags_caption"))}</p>
 
-    <h2>Subscription-end grace period</h2>
-    <div class="card">
-      <button class="btn${!group.subscription_end_grace ? " active" : ""}" type="button" data-grace="">Use creator default (${escapeHTML(creatorDefaultLabel)})</button>
-      ${GRACE_OPTIONS.map(
-        ([val, label]) =>
-          `<button class="btn${group.subscription_end_grace === val ? " active" : ""}" type="button" data-grace="${val}">${label}</button>`
-      ).join("")}
+    <h2 class="section-title">${escapeHTML(t("section_group_grace"))}</h2>
+    <div class="card option-card" role="radiogroup" aria-label="${escapeHTML(t("section_group_grace"))}">
+      <button class="option-row${!group.subscription_end_grace ? " active" : ""}" type="button" role="radio" aria-checked="${!group.subscription_end_grace}" data-grace="">
+        <span class="option-label">${escapeHTML(t("grace_inherit", { default: creatorDefaultLabel }))}</span>
+        <span class="check" aria-hidden="true">${!group.subscription_end_grace ? "✓" : ""}</span>
+      </button>
+      ${GRACE_KEYS.map(([val, key]) => {
+        const active = group.subscription_end_grace === val;
+        return `
+          <button class="option-row${active ? " active" : ""}" type="button" role="radio" aria-checked="${active}" data-grace="${val}">
+            <span class="option-label">${escapeHTML(t(key))}</span>
+            <span class="check" aria-hidden="true">${active ? "✓" : ""}</span>
+          </button>`;
+      }).join("")}
     </div>
+    <p class="section-caption">${escapeHTML(t("group_grace_caption"))}</p>
 
-    <h2>Danger zone</h2>
-    <div class="card">
-      <button class="btn danger" type="button" data-unregister="keep_members">Unlink group (keep members)</button>
-      <button class="btn danger" type="button" data-unregister="kick_tracked_members">Unlink group and kick members</button>
+    <h2 class="section-title">${escapeHTML(t("section_danger"))}</h2>
+    <div class="card danger-card">
+      <button class="danger-row" type="button" data-unregister="keep_members">${escapeHTML(t("btn_unlink_keep"))}</button>
+      <button class="danger-row strong" type="button" data-unregister="kick_tracked_members">${escapeHTML(t("btn_unlink_kick"))}</button>
     </div>
   `;
   app.innerHTML = "";
   app.appendChild(el);
+  if (scrollY > 0) window.scrollTo(0, scrollY);
 
   const setBusy = (busy) => {
     el.querySelectorAll("button").forEach((b) => {
@@ -109,71 +211,99 @@ function renderLoaded(app, group, creator, isCurrent) {
     });
   };
 
+  const updateCachedGroup = (mutator) => {
+    patchCachedStatus((s) => {
+      const target = (s.groups || []).find((g) => g.chat_id === group.chat_id);
+      if (target) mutator(target);
+    });
+  };
+
   el.querySelectorAll("[data-policy]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const nextPolicy = btn.dataset.policy;
-      const currentPolicy = group.policy === "observe_warn" ? "observe" : group.policy;
       if (nextPolicy === currentPolicy) return;
       if (nextPolicy === "kick" || nextPolicy === "grace_7d") {
-        const msg =
-          nextPolicy === "kick"
-            ? "Switch policy to 'Remove now'? Unverified members will be removed immediately."
-            : "Switch policy to 'Remove after 7 days'? Unverified members will be removed after 7 days.";
+        const msg = nextPolicy === "kick" ? t("confirm_policy_kick") : t("confirm_policy_grace");
         const ok = await confirm(msg);
         if (!ok) return;
       }
       setBusy(true);
       try {
         await api.updateGroupPolicy(group.chat_id, nextPolicy);
+        updateCachedGroup((g) => {
+          g.policy = nextPolicy;
+        });
         hapticSelection();
+        showToast(t("saved"));
+        if (isCurrent()) rerender();
       } catch (err) {
         hapticNotify("error");
-        showApiError(err, "Couldn't update group policy.");
+        showApiError(err, "err_update_policy");
+        if (isCurrent()) setBusy(false);
       }
-      if (isCurrent()) renderGroupDetail(app, group.chat_id, isCurrent);
     });
   });
 
   el.querySelectorAll("[data-language]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      const nextLang = btn.dataset.language;
+      if (nextLang === group.language) return;
       setBusy(true);
       try {
-        await api.updateGroupLanguage(group.chat_id, btn.dataset.language);
+        await api.updateGroupLanguage(group.chat_id, nextLang);
+        updateCachedGroup((g) => {
+          g.language = nextLang;
+        });
         hapticSelection();
+        showToast(t("saved"));
+        if (isCurrent()) rerender();
       } catch (err) {
         hapticNotify("error");
-        showApiError(err, "Couldn't update group language.");
+        showApiError(err, "err_update_language");
+        if (isCurrent()) setBusy(false);
       }
-      if (isCurrent()) renderGroupDetail(app, group.chat_id, isCurrent);
     });
   });
 
   el.querySelectorAll("[data-grace]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      const nextGrace = btn.dataset.grace;
+      if (nextGrace === (group.subscription_end_grace || "")) return;
       setBusy(true);
       try {
-        await api.updateGroupGrace(group.chat_id, btn.dataset.grace);
+        await api.updateGroupGrace(group.chat_id, nextGrace);
+        updateCachedGroup((g) => {
+          g.subscription_end_grace = nextGrace;
+        });
         hapticSelection();
+        showToast(t("saved"));
+        if (isCurrent()) rerender();
       } catch (err) {
         hapticNotify("error");
-        showApiError(err, "Couldn't update group grace period.");
+        showApiError(err, "err_update_grace");
+        if (isCurrent()) setBusy(false);
       }
-      if (isCurrent()) renderGroupDetail(app, group.chat_id, isCurrent);
     });
   });
 
   const memberTagsBtn = el.querySelector("[data-member-tags]");
   if (memberTagsBtn) {
     memberTagsBtn.addEventListener("click", async () => {
+      const nextEnabled = memberTagsBtn.dataset.memberTags === "true";
       setBusy(true);
       try {
-        await api.updateGroupMemberTags(group.chat_id, memberTagsBtn.dataset.memberTags === "true");
+        await api.updateGroupMemberTags(group.chat_id, nextEnabled);
+        updateCachedGroup((g) => {
+          g.member_tag_sync_enabled = nextEnabled;
+        });
         hapticNotify("success");
+        showToast(t("saved"));
+        if (isCurrent()) rerender();
       } catch (err) {
         hapticNotify("error");
-        showApiError(err, "Couldn't update member tags.");
+        showApiError(err, "err_update_tags");
+        if (isCurrent()) setBusy(false);
       }
-      if (isCurrent()) renderGroupDetail(app, group.chat_id, isCurrent);
     });
   }
 
@@ -181,20 +311,20 @@ function renderLoaded(app, group, creator, isCurrent) {
     btn.addEventListener("click", async () => {
       const action = btn.dataset.unregister;
       const message =
-        action === "kick_tracked_members"
-          ? "Unlink this group and kick all tracked members? This cannot be undone."
-          : "Unlink this group? Members will keep their current access until removed manually.";
+        action === "kick_tracked_members" ? t("confirm_unlink_kick") : t("confirm_unlink_keep");
       const ok = await confirm(message);
       if (!ok) return;
       setBusy(true);
       try {
         await api.unregisterGroup(group.chat_id, action);
+        invalidateCachedStatus();
         hapticNotify("success");
+        showToast(t("toast_unlinked"));
         window.location.hash = "#/";
       } catch (err) {
         hapticNotify("error");
-        showApiError(err, "Couldn't unlink group.");
-        if (isCurrent()) renderGroupDetail(app, group.chat_id, isCurrent);
+        showApiError(err, "err_unlink");
+        if (isCurrent()) setBusy(false);
       }
     });
   });

@@ -334,6 +334,9 @@ func (c *Client) Edit(ctx context.Context, chatID int64, messageID int, text str
 	}
 	_, err := c.bot.EditMessageText(ctx, params)
 	if err != nil {
+		if telegram.IsMessageNotModified(err) {
+			return messageID
+		}
 		if !telegram.IsForbidden(err) {
 			c.logger.Warn("Edit message failed", "message_id", messageID, "chat_id", chatID, "error", err)
 		}

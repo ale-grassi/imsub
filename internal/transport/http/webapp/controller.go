@@ -17,12 +17,18 @@ type oauthStateStore interface {
 	SaveOAuthState(ctx context.Context, state string, payload core.OAuthStatePayload, ttl time.Duration) error
 }
 
+type groupMemberCounter interface {
+	CountTrackedGroupMembers(ctx context.Context, chatID int64) (int, error)
+	CountUntrackedGroupMembers(ctx context.Context, chatID int64) (int, error)
+}
+
 // Dependencies configure webapp.Controller construction.
 type Dependencies struct {
 	Config              config.Config
 	Logger              *slog.Logger
 	Events              events.EventSink
 	OAuthStateStore     oauthStateStore
+	GroupMemberCounter  groupMemberCounter
 	CreatorStatus       *usecase.CreatorStatusUseCase
 	GroupPolicy         *usecase.GroupPolicyUpdateUseCase
 	GroupLanguage       *usecase.GroupLanguageUpdateUseCase
@@ -32,6 +38,7 @@ type Dependencies struct {
 	Grace               *usecase.CreatorGraceUpdateUseCase
 	Blocklist           *usecase.CreatorBlocklistUpdateUseCase
 	CanManageTags       func(ctx context.Context, chatID int64) (bool, error)
+	InspectGroupHealth  func(ctx context.Context, chatID int64) (core.GroupHealth, error)
 	OnMemberTagsChanged func(ctx context.Context, chatID int64, enabled bool)
 }
 
@@ -43,6 +50,7 @@ type Controller struct {
 	events events.EventSink
 
 	oauthStore          oauthStateStore
+	groupMemberCounter  groupMemberCounter
 	creatorStatusUC     *usecase.CreatorStatusUseCase
 	groupPolicyUC       *usecase.GroupPolicyUpdateUseCase
 	groupLanguageUC     *usecase.GroupLanguageUpdateUseCase
@@ -52,10 +60,12 @@ type Controller struct {
 	graceUC             *usecase.CreatorGraceUpdateUseCase
 	blocklistUC         *usecase.CreatorBlocklistUpdateUseCase
 	canManageTags       func(ctx context.Context, chatID int64) (bool, error)
+	inspectGroupHealth  func(ctx context.Context, chatID int64) (core.GroupHealth, error)
 	onMemberTagsChanged func(ctx context.Context, chatID int64, enabled bool)
 
 	Status          http.HandlerFunc
 	OAuthStart      http.HandlerFunc
+	GroupHealth     http.HandlerFunc
 	GroupPolicy     http.HandlerFunc
 	GroupLanguage   http.HandlerFunc
 	GroupMemberTags http.HandlerFunc
@@ -76,6 +86,7 @@ func New(deps Dependencies) *Controller {
 		logger:              logger,
 		events:              events.EnsureSink(deps.Events),
 		oauthStore:          deps.OAuthStateStore,
+		groupMemberCounter:  deps.GroupMemberCounter,
 		creatorStatusUC:     deps.CreatorStatus,
 		groupPolicyUC:       deps.GroupPolicy,
 		groupLanguageUC:     deps.GroupLanguage,
@@ -85,12 +96,14 @@ func New(deps Dependencies) *Controller {
 		graceUC:             deps.Grace,
 		blocklistUC:         deps.Blocklist,
 		canManageTags:       deps.CanManageTags,
+		inspectGroupHealth:  deps.InspectGroupHealth,
 		onMemberTagsChanged: deps.OnMemberTagsChanged,
 	}
 
 	botToken := deps.Config.TelegramBotToken
 	c.Status = requireInitData(botToken, logger, c.handleStatus)
 	c.OAuthStart = requireInitData(botToken, logger, c.handleOAuthStart)
+	c.GroupHealth = requireInitData(botToken, logger, c.handleGroupHealth)
 	c.GroupPolicy = requireInitData(botToken, logger, c.handleGroupPolicy)
 	c.GroupLanguage = requireInitData(botToken, logger, c.handleGroupLanguage)
 	c.GroupMemberTags = requireInitData(botToken, logger, c.handleGroupMemberTags)

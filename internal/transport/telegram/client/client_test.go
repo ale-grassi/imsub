@@ -450,6 +450,29 @@ func TestEditForbiddenReturnsZeroAndEmitsForbiddenAPIError(t *testing.T) {
 	}
 }
 
+func TestEditMessageNotModifiedReturnsMessageIDWithoutAPIError(t *testing.T) {
+	t.Parallel()
+
+	caller := &recordingCaller{
+		errs: map[string]error{
+			"editMessageText": &telegoapi.Error{
+				ErrorCode:   400,
+				Description: "Bad Request: message is not modified: specified new message content and reply markup are exactly the same",
+			},
+		},
+	}
+	c := newTestClient(t, caller)
+	sink := &testEventSink{}
+	c.SetObserver(sink)
+
+	if got := c.Edit(t.Context(), 100, 10, "hello", nil); got != 10 {
+		t.Fatalf("Edit() = %d, want 10 on benign message-not-modified", got)
+	}
+	if evts := sink.snapshot(); len(evts) != 0 {
+		t.Fatalf("emitted events = %+v, want 0 on message-not-modified", evts)
+	}
+}
+
 func newTestClient(t *testing.T, caller telegoapi.Caller) *Client {
 	t.Helper()
 

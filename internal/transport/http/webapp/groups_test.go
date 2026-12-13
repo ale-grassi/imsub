@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -369,6 +370,84 @@ func TestHandleGroupMemberTagsChecksPermissionAndDispatchesSyncHook(t *testing.T
 		ctrl.GroupMemberTags(rec, req)
 		if rec.Code != http.StatusOK || !hookCalled || hookChatID != -100 || !hookEnabled {
 			t.Fatalf("status=%d hook=(%v,%d,%v), want 200 (true,-100,true)", rec.Code, hookCalled, hookChatID, hookEnabled)
+		}
+	})
+}
+
+func TestHandleGroupHealth(t *testing.T) {
+	t.Parallel()
+
+	statusUC := usecase.NewCreatorStatusUseCase(creatorStatusServiceStub{
+		ownedCreatorFn: func(context.Context, int64) (core.Creator, bool, error) {
+			return core.Creator{ID: "c1"}, true, nil
+		},
+		groupsFn: func(context.Context, string) ([]core.ManagedGroup, error) {
+			return []core.ManagedGroup{{ChatID: -100, CreatorID: "c1"}}, nil
+		},
+		statusFn: func(context.Context, core.Creator) (core.Status, error) {
+			return core.Status{}, nil
+		},
+	}, nil)
+
+	t.Run("owned_group_returns_health", func(t *testing.T) {
+		t.Parallel()
+		ctrl := newController(t, Dependencies{
+			CreatorStatus: statusUC,
+			InspectGroupHealth: func(_ context.Context, chatID int64) (core.GroupHealth, error) {
+				if chatID != -100 {
+					t.Fatalf("chatID = %d, want -100", chatID)
+				}
+				return core.GroupHealth{
+					IsAdmin:            true,
+					CanInviteUsers:     true,
+					CanRestrictMembers: true,
+					CanManageTags:      false,
+					IsPublic:           false,
+					JoinByRequest:      true,
+				}, nil
+			},
+		})
+		req := requestWithChatID(t, http.MethodGet, "/app/creator/api/groups/-100/health", "-100", nil)
+		rec := httptest.NewRecorder()
+		ctrl.GroupHealth(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"can_manage_tags":false`) || !strings.Contains(rec.Body.String(), `"join_by_request":true`) {
+			t.Fatalf("body = %s, missing expected health flags", rec.Body.String())
+		}
+	})
+
+	t.Run("unowned_group_returns_forbidden", func(t *testing.T) {
+		t.Parallel()
+		ctrl := newController(t, Dependencies{
+			CreatorStatus: statusUC,
+			InspectGroupHealth: func(context.Context, int64) (core.GroupHealth, error) {
+				t.Fatal("InspectGroupHealth must not run for unowned group")
+				return core.GroupHealth{}, nil
+			},
+		})
+		req := requestWithChatID(t, http.MethodGet, "/app/creator/api/groups/-999/health", "-999", nil)
+		rec := httptest.NewRecorder()
+		ctrl.GroupHealth(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", rec.Code)
+		}
+	})
+
+	t.Run("inspector_error_returns_502", func(t *testing.T) {
+		t.Parallel()
+		ctrl := newController(t, Dependencies{
+			CreatorStatus: statusUC,
+			InspectGroupHealth: func(context.Context, int64) (core.GroupHealth, error) {
+				return core.GroupHealth{}, errors.New("telegram timeout")
+			},
+		})
+		req := requestWithChatID(t, http.MethodGet, "/app/creator/api/groups/-100/health", "-100", nil)
+		rec := httptest.NewRecorder()
+		ctrl.GroupHealth(rec, req)
+		if rec.Code != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502", rec.Code)
 		}
 	})
 }

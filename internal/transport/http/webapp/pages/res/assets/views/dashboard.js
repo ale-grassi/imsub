@@ -1,14 +1,40 @@
-import { api, ApiError } from "../api.js";
+import { api, ApiError, getCachedStatus, patchCachedStatus } from "../api.js";
 import { showApiError } from "../errors.js";
 import { hapticNotify, hapticSelection } from "../haptics.js";
+import { formatRelativeTime, initLanguage, t } from "../i18n.js";
+import { showToast } from "../toast.js";
 import { confirm } from "./confirm-dialog.js";
 
-export const GRACE_OPTIONS = [
-  ["off", "Off"],
-  ["24h", "24 hours"],
-  ["48h", "48 hours"],
-  ["72h", "72 hours"],
+export const GRACE_KEYS = [
+  ["off", "grace_off"],
+  ["24h", "grace_24h"],
+  ["48h", "grace_48h"],
+  ["72h", "grace_72h"],
 ];
+
+export function graceLabel(value) {
+  const found = GRACE_KEYS.find(([val]) => val === value);
+  return t(found ? found[1] : GRACE_KEYS[0][1]);
+}
+
+function policyPill(policy) {
+  switch (policy) {
+    case "kick":
+      return { label: t("pill_kick"), tone: "danger" };
+    case "grace_7d":
+      return { label: t("pill_grace_7d"), tone: "warn" };
+    default:
+      return { label: t("pill_observe"), tone: "neutral" };
+  }
+}
+
+function groupMembersMeta(g) {
+  if (typeof g.tracked_count !== "number") return "";
+  if (typeof g.untracked_count === "number" && g.untracked_count > 0) {
+    return t("members_meta", { tracked: g.tracked_count, untracked: g.untracked_count });
+  }
+  return t("members_tracked_only", { tracked: g.tracked_count });
+}
 
 function openExternalLink(url) {
   const tg = window.Telegram && window.Telegram.WebApp;
@@ -19,11 +45,27 @@ function openExternalLink(url) {
   }
 }
 
-export async function renderDashboard(app, isCurrent = () => true) {
-  app.innerHTML = `<div class="loading" role="status">Loading…</div>`;
+export function renderSkeleton(app) {
+  app.innerHTML = `
+    <div class="skeleton-wrap" role="status" aria-label="${escapeHTML(t("loading"))}">
+      <div class="skeleton skeleton-title"></div>
+      <div class="skeleton skeleton-card"></div>
+      <div class="skeleton skeleton-card"></div>
+    </div>`;
+}
+
+export async function renderDashboard(app, isCurrent = () => true, { force = false } = {}) {
+  const cached = !force ? getCachedStatus() : null;
+  if (cached) {
+    initLanguage(cached.language);
+    renderLoaded(app, cached, isCurrent);
+    return;
+  }
+  renderSkeleton(app);
   try {
-    const status = await api.status();
+    const status = await api.status({ force });
     if (!isCurrent()) return;
+    initLanguage(status.language);
     renderLoaded(app, status, isCurrent);
   } catch (err) {
     if (!isCurrent()) return;
@@ -34,91 +76,147 @@ export async function renderDashboard(app, isCurrent = () => true) {
 function renderError(app, err, isCurrent) {
   if (err instanceof ApiError && err.code === "not_registered") {
     app.innerHTML = `
-      <div class="empty">
-        <p>No creator account linked yet.</p>
-        <p>Open the bot chat and send <code>/creator</code> to get started.</p>
+      <div class="empty-state">
+        <p class="empty-title">${escapeHTML(t("not_registered_title"))}</p>
+        <p class="empty-body">${escapeHTML(t("not_registered_body"))}</p>
       </div>`;
     return;
   }
   if (err instanceof ApiError && err.code === "invalid_init_data") {
     app.innerHTML = `
-      <div class="error">
-        <p>Your session expired. Close and reopen this from Telegram.</p>
+      <div class="empty-state error-state">
+        <p class="empty-title">${escapeHTML(t("session_expired"))}</p>
       </div>`;
     return;
   }
   app.innerHTML = `
-    <div class="error">
-      <p>Couldn't load your settings.</p>
-      <button class="retry" type="button">Retry</button>
+    <div class="empty-state error-state">
+      <p class="empty-title">${escapeHTML(t("load_settings_failed"))}</p>
+      <button class="btn primary retry" type="button">${escapeHTML(t("retry"))}</button>
     </div>`;
-  app.querySelector(".retry").addEventListener("click", () => renderDashboard(app, isCurrent));
+  app.querySelector(".retry").addEventListener("click", () =>
+    renderDashboard(app, isCurrent, { force: true })
+  );
 }
 
 function renderLoaded(app, status, isCurrent) {
+  const scrollY = window.scrollY;
   const c = status.creator;
   const groups = status.groups || [];
   const hasGroups = groups.length > 0;
   const reconnectNeeded = c.auth_status !== "healthy";
+  const lastSyncRel = formatRelativeTime(status.last_sync_at);
 
   const el = document.createElement("div");
+  el.className = "page";
   el.innerHTML = `
-    <h1>Creator Settings</h1>
+    <header class="page-header">
+      <h1>${escapeHTML(t("page_title"))}</h1>
+    </header>
 
-    ${status.is_degraded ? `<div class="banner">Some live Twitch status details are temporarily unavailable. Settings below still work.</div>` : ""}
+    ${status.is_degraded ? `<div class="banner">${escapeHTML(t("degraded_banner"))}</div>` : ""}
 
+    <h2 class="section-title">${escapeHTML(t("section_account"))}</h2>
     <div class="card">
       <div class="row">
-        <span class="label">Twitch</span>
+        <span class="label">${escapeHTML(t("label_twitch"))}</span>
         <span class="value">${escapeHTML(c.twitch_display_name || c.twitch_login)}</span>
       </div>
       <div class="row">
-        <span class="label">Status</span>
-        <span class="value">${reconnectNeeded ? "⚠️ Needs reconnect" : "✅ Healthy"}</span>
+        <span class="label">${escapeHTML(t("label_status"))}</span>
+        <span class="status-badge ${reconnectNeeded ? "badge-warn" : "badge-ok"}">
+          ${escapeHTML(reconnectNeeded ? t("status_reconnect") : t("status_healthy"))}
+        </span>
       </div>
       <div class="row">
-        <span class="label">Subscribers</span>
+        <span class="label">${escapeHTML(t("label_subscribers"))}</span>
         <span class="value">${status.subscriber_count ?? "—"}</span>
       </div>
+      ${
+        c.blocklist_sync_enabled && status.banned_user_count != null
+          ? `<div class="row">
+              <span class="label">${escapeHTML(t("label_banned_users"))}</span>
+              <span class="value">${status.banned_user_count}</span>
+            </div>`
+          : ""
+      }
+      ${
+        lastSyncRel
+          ? `<div class="row">
+              <span class="label">${escapeHTML(t("label_last_sync"))}</span>
+              <span class="value muted">${escapeHTML(lastSyncRel)}</span>
+            </div>`
+          : ""
+      }
     </div>
 
-    ${reconnectNeeded ? `<button class="btn primary" type="button" data-action="reconnect">Reconnect Twitch</button>` : ""}
+    ${
+      reconnectNeeded
+        ? `<button class="btn primary full-btn" type="button" data-action="reconnect">${escapeHTML(t("btn_reconnect"))}</button>`
+        : ""
+    }
 
-    <h2>Groups</h2>
-    <div class="card" id="groups-list">
-      ${groups
-        .map(
-          (g) => `
-        <div class="list-item" data-chat-id="${g.chat_id}">
-          <span>${escapeHTML(g.group_name || String(g.chat_id))}</span>
-          <span class="chevron">›</span>
-        </div>`
-        )
-        .join("") || `<p class="empty">No groups linked yet. Use /creator in the bot chat to link a group.</p>`}
+    <h2 class="section-title">${escapeHTML(t("section_groups"))}</h2>
+    <div class="card list-card" id="groups-list">
+      ${
+        groups
+          .map((g) => {
+            const pill = policyPill(g.policy);
+            const meta = groupMembersMeta(g);
+            return `
+              <button class="list-item" type="button" data-chat-id="${g.chat_id}">
+                <div class="list-main">
+                  <span class="list-title">${escapeHTML(g.group_name || String(g.chat_id))}</span>
+                  ${meta ? `<span class="list-sub">${escapeHTML(meta)}</span>` : ""}
+                </div>
+                <div class="list-end">
+                  <span class="pill pill-${pill.tone}">${escapeHTML(pill.label)}</span>
+                  <span class="chevron" aria-hidden="true">›</span>
+                </div>
+              </button>`;
+          })
+          .join("") || `<p class="empty-inline">${escapeHTML(t("no_groups"))}</p>`
+      }
     </div>
 
-    ${hasGroups ? `
-    <h2>Subscription-end grace period</h2>
-    <div class="card">
-      ${GRACE_OPTIONS.map(
-        ([val, label]) =>
-          `<button class="btn${c.subscription_end_grace === val ? " active" : ""}" type="button" data-grace="${val}">${label}</button>`
-      ).join("")}
-    </div>
-
-    <h2>Blocklist sync</h2>
-    <div class="card">
-      <div class="toggle-row">
-        <span>Sync Twitch bans to groups</span>
-        <button class="btn${c.blocklist_sync_enabled ? " active" : ""}" type="button" data-blocklist="${!c.blocklist_sync_enabled}">
-          ${c.blocklist_sync_enabled ? "On" : "Off"}
-        </button>
+    ${
+      hasGroups
+        ? `
+      <h2 class="section-title">${escapeHTML(t("section_grace"))}</h2>
+      <div class="card option-card" role="radiogroup" aria-label="${escapeHTML(t("section_grace"))}">
+        ${GRACE_KEYS.map(([val, key]) => {
+          const active = c.subscription_end_grace === val;
+          return `
+            <button class="option-row${active ? " active" : ""}" type="button" role="radio" aria-checked="${active}" data-grace="${val}">
+              <span class="option-label">${escapeHTML(t(key))}</span>
+              <span class="check" aria-hidden="true">${active ? "✓" : ""}</span>
+            </button>`;
+        }).join("")}
       </div>
-    </div>
-    ` : ""}
+      <p class="section-caption">${escapeHTML(t("grace_caption"))}</p>
+
+      <h2 class="section-title">${escapeHTML(t("section_blocklist"))}</h2>
+      <div class="card">
+        <div class="toggle-row">
+          <span class="toggle-label" id="blocklist-label">${escapeHTML(t("blocklist_label"))}</span>
+          <button
+            class="switch${c.blocklist_sync_enabled ? " on" : ""}"
+            type="button"
+            role="switch"
+            aria-checked="${c.blocklist_sync_enabled}"
+            aria-labelledby="blocklist-label"
+            data-blocklist="${!c.blocklist_sync_enabled}"
+          ><span class="switch-thumb"></span></button>
+        </div>
+      </div>
+      <p class="section-caption">${escapeHTML(t("blocklist_caption"))}</p>
+    `
+        : ""
+    }
   `;
   app.innerHTML = "";
   app.appendChild(el);
+  if (scrollY > 0) window.scrollTo(0, scrollY);
 
   const setBusy = (busy) => {
     el.querySelectorAll("button").forEach((b) => {
@@ -133,7 +231,7 @@ function renderLoaded(app, status, isCurrent) {
       openExternalLink(oauth_url);
     } catch (err) {
       hapticNotify("error");
-      showApiError(err, "Couldn't start Twitch reconnect.");
+      showApiError(err, "err_reconnect");
     } finally {
       if (isCurrent()) setBusy(false);
     }
@@ -153,15 +251,21 @@ function renderLoaded(app, status, isCurrent) {
 
   el.querySelectorAll("[data-grace]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      const nextGrace = btn.dataset.grace;
+      if (nextGrace === c.subscription_end_grace) return;
       setBusy(true);
       try {
-        await api.updateGrace(btn.dataset.grace);
+        await api.updateGrace(nextGrace);
+        patchCachedStatus((s) => {
+          s.creator.subscription_end_grace = nextGrace;
+        });
         hapticSelection();
-        renderDashboard(app, isCurrent);
+        showToast(t("saved"));
+        if (isCurrent()) renderLoaded(app, getCachedStatus() || status, isCurrent);
       } catch (err) {
         hapticNotify("error");
-        showApiError(err, "Couldn't update grace period.");
-        if (isCurrent()) renderDashboard(app, isCurrent);
+        showApiError(err, "err_update_grace");
+        if (isCurrent()) setBusy(false);
       }
     });
   });
@@ -169,25 +273,28 @@ function renderLoaded(app, status, isCurrent) {
   const blocklistBtn = el.querySelector("[data-blocklist]");
   if (blocklistBtn) {
     blocklistBtn.addEventListener("click", async () => {
+      const nextEnabled = blocklistBtn.dataset.blocklist === "true";
       setBusy(true);
       try {
-        await api.updateBlocklist(blocklistBtn.dataset.blocklist === "true");
+        await api.updateBlocklist(nextEnabled);
+        patchCachedStatus((s) => {
+          s.creator.blocklist_sync_enabled = nextEnabled;
+        });
         hapticNotify("success");
-        renderDashboard(app, isCurrent);
+        showToast(t("saved"));
+        if (isCurrent()) renderLoaded(app, getCachedStatus() || status, isCurrent);
       } catch (err) {
         hapticNotify("error");
         if (err instanceof ApiError && err.code === "missing_scopes") {
-          const wantReconnect = await confirm(
-            "Blocklist sync needs extra Twitch permissions. Reconnect Twitch now?"
-          );
+          const wantReconnect = await confirm(t("confirm_blocklist_scopes"));
           if (wantReconnect) {
             await startReconnect();
             return;
           }
         } else {
-          showApiError(err, "Couldn't update blocklist sync.");
+          showApiError(err, "err_update_blocklist");
         }
-        if (isCurrent()) renderDashboard(app, isCurrent);
+        if (isCurrent()) setBusy(false);
       }
     });
   }
