@@ -1,4 +1,13 @@
-import { api, ApiError, getCachedStatus, patchCachedStatus } from "../api.js";
+import {
+  api,
+  ApiError,
+  beginMutation,
+  endMutation,
+  getCachedStatus,
+  invalidateCachedStatus,
+  patchCachedStatus,
+} from "../api.js";
+import { bindRadioGroupKeys, canCloseWebApp, closeWebApp, openTelegramDeepLink } from "../app.js";
 import { showApiError } from "../errors.js";
 import { hapticNotify, hapticSelection } from "../haptics.js";
 import { formatRelativeTime, initLanguage, t } from "../i18n.js";
@@ -17,6 +26,26 @@ export function graceLabel(value) {
   return t(found ? found[1] : GRACE_KEYS[0][1]);
 }
 
+export function sanitizeBotUsername(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim().replace(/^@+/, "");
+  return /^[A-Za-z0-9_]{3,64}$/.test(trimmed) ? trimmed : "";
+}
+
+export function healthWarnings(health) {
+  if (!health) return [];
+  const warnings = [];
+  if (!health.is_admin) {
+    warnings.push(t("health_not_admin"));
+  } else {
+    if (!health.can_invite_users) warnings.push(t("health_no_invite"));
+    if (!health.can_restrict_members) warnings.push(t("health_no_restrict"));
+  }
+  if (health.is_public) warnings.push(t("health_public"));
+  if (!health.join_by_request) warnings.push(t("health_no_join_request"));
+  return warnings;
+}
+
 function policyPill(policy) {
   switch (policy) {
     case "kick":
@@ -28,8 +57,8 @@ function policyPill(policy) {
   }
 }
 
-function groupMembersMeta(g) {
-  if (typeof g.tracked_count !== "number") return "";
+export function groupMembersMeta(g) {
+  if (!g || typeof g.tracked_count !== "number") return "";
   if (typeof g.untracked_count === "number" && g.untracked_count > 0) {
     return t("members_meta", { tracked: g.tracked_count, untracked: g.untracked_count });
   }
@@ -45,6 +74,32 @@ function openExternalLink(url) {
   }
 }
 
+async function copyText(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand fallback below.
+    }
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
 export function renderSkeleton(app) {
   app.innerHTML = `
     <div class="skeleton-wrap" role="status" aria-label="${escapeHTML(t("loading"))}">
@@ -54,39 +109,81 @@ export function renderSkeleton(app) {
     </div>`;
 }
 
-export async function renderDashboard(app, isCurrent = () => true, { force = false } = {}) {
+export async function renderDashboard(
+  app,
+  isCurrent = () => true,
+  { force = false, fromRefresh = false, silent = false } = {}
+) {
   const cached = !force ? getCachedStatus() : null;
   if (cached) {
     initLanguage(cached.language);
     renderLoaded(app, cached, isCurrent);
     return;
   }
-  renderSkeleton(app);
+  const hasVisibleContent = Boolean(app.querySelector(".page"));
+  if (!fromRefresh && !(silent && hasVisibleContent)) {
+    renderSkeleton(app);
+  }
   try {
     const status = await api.status({ force });
     if (!isCurrent()) return;
     initLanguage(status.language);
     renderLoaded(app, status, isCurrent);
+    if (fromRefresh) {
+      hapticSelection();
+      showToast(t("toast_refreshed"));
+    }
   } catch (err) {
     if (!isCurrent()) return;
+    if (silent && hasVisibleContent) {
+      return;
+    }
+    if (fromRefresh && hasVisibleContent) {
+      hapticNotify("error");
+      showToast(t("load_settings_failed"), "error");
+      const refreshBtn = app.querySelector('[data-action="refresh"]');
+      if (refreshBtn) {
+        refreshBtn.classList.remove("spinning");
+        refreshBtn.disabled = false;
+      }
+      return;
+    }
     renderError(app, err, isCurrent);
   }
 }
 
 function renderError(app, err, isCurrent) {
   if (err instanceof ApiError && err.code === "not_registered") {
+    const botUsername = sanitizeBotUsername(err.botUsername);
     app.innerHTML = `
       <div class="empty-state">
         <p class="empty-title">${escapeHTML(t("not_registered_title"))}</p>
         <p class="empty-body">${escapeHTML(t("not_registered_body"))}</p>
+        ${
+          botUsername
+            ? `<button class="btn primary retry" type="button" data-action="open-setup">${escapeHTML(t("btn_open_creator_setup"))}</button>`
+            : ""
+        }
       </div>`;
+    const setupBtn = app.querySelector('[data-action="open-setup"]');
+    if (setupBtn && botUsername) {
+      setupBtn.addEventListener("click", () => {
+        openTelegramDeepLink(`https://t.me/${botUsername}?start=creator`);
+      });
+    }
     return;
   }
   if (err instanceof ApiError && err.code === "invalid_init_data") {
+    const showClose = canCloseWebApp();
     app.innerHTML = `
       <div class="empty-state error-state">
         <p class="empty-title">${escapeHTML(t("session_expired"))}</p>
+        ${showClose ? `<button class="btn primary retry" type="button" data-action="close-app">${escapeHTML(t("close"))}</button>` : ""}
       </div>`;
+    const closeBtn = app.querySelector('[data-action="close-app"]');
+    if (closeBtn) {
+      closeBtn.addEventListener("click", closeWebApp);
+    }
     return;
   }
   app.innerHTML = `
@@ -106,15 +203,23 @@ function renderLoaded(app, status, isCurrent) {
   const hasGroups = groups.length > 0;
   const reconnectNeeded = c.auth_status !== "healthy";
   const lastSyncRel = formatRelativeTime(status.last_sync_at);
+  const botUsername = sanitizeBotUsername(status.bot_username);
+  const subscriberDisplay =
+    status.subscriber_count != null
+      ? String(status.subscriber_count)
+      : hasGroups
+        ? t("subscribers_syncing")
+        : "—";
 
   const el = document.createElement("div");
   el.className = "page";
   el.innerHTML = `
-    <header class="page-header">
+    <header class="page-header page-header-row">
       <h1>${escapeHTML(t("page_title"))}</h1>
+      <button class="icon-btn" type="button" data-action="refresh" aria-label="${escapeHTML(t("btn_refresh"))}" title="${escapeHTML(t("btn_refresh"))}">↻</button>
     </header>
 
-    ${status.is_degraded ? `<div class="banner">${escapeHTML(t("degraded_banner"))}</div>` : ""}
+    ${status.is_degraded ? `<div class="banner" role="status">${escapeHTML(t("degraded_banner"))}</div>` : ""}
 
     <h2 class="section-title">${escapeHTML(t("section_account"))}</h2>
     <div class="card">
@@ -130,13 +235,13 @@ function renderLoaded(app, status, isCurrent) {
       </div>
       <div class="row">
         <span class="label">${escapeHTML(t("label_subscribers"))}</span>
-        <span class="value">${status.subscriber_count ?? "—"}</span>
+        <span class="value${status.subscriber_count == null ? " muted" : ""}">${escapeHTML(subscriberDisplay)}</span>
       </div>
       ${
         c.blocklist_sync_enabled && status.banned_user_count != null
           ? `<div class="row">
               <span class="label">${escapeHTML(t("label_banned_users"))}</span>
-              <span class="value">${status.banned_user_count}</span>
+              <span class="value">${escapeHTML(String(status.banned_user_count))}</span>
             </div>`
           : ""
       }
@@ -159,25 +264,59 @@ function renderLoaded(app, status, isCurrent) {
     <h2 class="section-title">${escapeHTML(t("section_groups"))}</h2>
     <div class="card list-card" id="groups-list">
       ${
-        groups
-          .map((g) => {
-            const pill = policyPill(g.policy);
-            const meta = groupMembersMeta(g);
-            return `
-              <button class="list-item" type="button" data-chat-id="${g.chat_id}">
-                <div class="list-main">
-                  <span class="list-title">${escapeHTML(g.group_name || String(g.chat_id))}</span>
-                  ${meta ? `<span class="list-sub">${escapeHTML(meta)}</span>` : ""}
-                </div>
-                <div class="list-end">
-                  <span class="pill pill-${pill.tone}">${escapeHTML(pill.label)}</span>
-                  <span class="chevron" aria-hidden="true">›</span>
-                </div>
-              </button>`;
-          })
-          .join("") || `<p class="empty-inline">${escapeHTML(t("no_groups"))}</p>`
+        hasGroups
+          ? groups
+              .map((g) => {
+                const pill = policyPill(g.policy);
+                const meta = groupMembersMeta(g);
+                return `
+                  <button class="list-item" type="button" data-chat-id="${g.chat_id}">
+                    <span class="list-main">
+                      <span class="list-title-row">
+                        <span class="list-title">${escapeHTML(g.group_name || String(g.chat_id))}</span>
+                        <span class="attention-slot" data-health-slot="${g.chat_id}"></span>
+                      </span>
+                      ${meta ? `<span class="list-sub">${escapeHTML(meta)}</span>` : ""}
+                    </span>
+                    <span class="list-end">
+                      <span class="pill pill-${pill.tone}">${escapeHTML(pill.label)}</span>
+                      <span class="chevron" aria-hidden="true">›</span>
+                    </span>
+                  </button>`;
+              })
+              .join("") +
+            (botUsername
+              ? `<button class="link-row" type="button" data-action="link-group">${escapeHTML(t("btn_link_another_group"))}</button>`
+              : "")
+          : `<div class="onboarding-box">
+              <p class="onboarding-title">${escapeHTML(t("onboarding_title"))}</p>
+              <ol class="onboarding-steps">
+                <li>${escapeHTML(t("onboarding_step_1"))}</li>
+                <li>${escapeHTML(t("onboarding_step_2"))}</li>
+              </ol>
+              ${
+                botUsername
+                  ? `<button class="btn primary full-btn" type="button" data-action="link-group">${escapeHTML(t("btn_link_group"))}</button>`
+                  : `<p class="empty-inline">${escapeHTML(t("no_groups"))}</p>`
+              }
+            </div>`
       }
     </div>
+
+    ${
+      hasGroups && botUsername
+        ? `
+      <h2 class="section-title">${escapeHTML(t("section_share"))}</h2>
+      <div class="card">
+        <div class="share-row">
+          <code class="share-url">t.me/${escapeHTML(botUsername)}</code>
+          <button class="share-copy-btn" type="button" data-action="copy-bot-link">${escapeHTML(t("btn_copy_link"))}</button>
+        </div>
+      </div>
+      <p class="section-caption">${escapeHTML(t("share_caption"))}</p>
+    `
+        : ""
+    }
 
     ${
       hasGroups
@@ -216,16 +355,54 @@ function renderLoaded(app, status, isCurrent) {
   `;
   app.innerHTML = "";
   app.appendChild(el);
+  bindRadioGroupKeys(el);
   if (scrollY > 0) window.scrollTo(0, scrollY);
 
-  const setBusy = (busy) => {
+  let inFlight = false;
+  const setBusy = (busy, activeBtn = null) => {
+    inFlight = busy;
     el.querySelectorAll("button").forEach((b) => {
       b.disabled = busy;
+      b.classList.toggle("is-saving", busy && b === activeBtn);
     });
   };
 
-  async function startReconnect() {
-    setBusy(true);
+  const refreshBtn = el.querySelector('[data-action="refresh"]');
+  if (refreshBtn) {
+    refreshBtn.addEventListener("click", async () => {
+      if (inFlight) return;
+      refreshBtn.classList.add("spinning");
+      refreshBtn.disabled = true;
+      invalidateCachedStatus();
+      await renderDashboard(app, isCurrent, { force: true, fromRefresh: true });
+    });
+  }
+
+  const linkGroupBtn = el.querySelector('[data-action="link-group"]');
+  if (linkGroupBtn && botUsername) {
+    linkGroupBtn.addEventListener("click", () => {
+      hapticSelection();
+      openTelegramDeepLink(`https://t.me/${botUsername}?start=link`);
+    });
+  }
+
+  const copyBotLinkBtn = el.querySelector('[data-action="copy-bot-link"]');
+  if (copyBotLinkBtn && botUsername) {
+    copyBotLinkBtn.addEventListener("click", async () => {
+      const ok = await copyText(`https://t.me/${botUsername}`);
+      if (ok) {
+        hapticNotify("success");
+        showToast(t("toast_copied"));
+      } else {
+        hapticNotify("error");
+        showToast(t("err_copy_failed"), "error");
+      }
+    });
+  }
+
+  async function startReconnect(triggerBtn) {
+    setBusy(true, triggerBtn);
+    beginMutation();
     try {
       const { oauth_url } = await api.oauthStart();
       openExternalLink(oauth_url);
@@ -233,13 +410,14 @@ function renderLoaded(app, status, isCurrent) {
       hapticNotify("error");
       showApiError(err, "err_reconnect");
     } finally {
+      endMutation();
       if (isCurrent()) setBusy(false);
     }
   }
 
   const reconnectBtn = el.querySelector('[data-action="reconnect"]');
   if (reconnectBtn) {
-    reconnectBtn.addEventListener("click", startReconnect);
+    reconnectBtn.addEventListener("click", () => startReconnect(reconnectBtn));
   }
 
   el.querySelectorAll("[data-chat-id]").forEach((item) => {
@@ -252,8 +430,9 @@ function renderLoaded(app, status, isCurrent) {
   el.querySelectorAll("[data-grace]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const nextGrace = btn.dataset.grace;
-      if (nextGrace === c.subscription_end_grace) return;
-      setBusy(true);
+      if (inFlight || nextGrace === c.subscription_end_grace) return;
+      setBusy(true, btn);
+      beginMutation();
       try {
         await api.updateGrace(nextGrace);
         patchCachedStatus((s) => {
@@ -266,6 +445,8 @@ function renderLoaded(app, status, isCurrent) {
         hapticNotify("error");
         showApiError(err, "err_update_grace");
         if (isCurrent()) setBusy(false);
+      } finally {
+        endMutation();
       }
     });
   });
@@ -273,8 +454,11 @@ function renderLoaded(app, status, isCurrent) {
   const blocklistBtn = el.querySelector("[data-blocklist]");
   if (blocklistBtn) {
     blocklistBtn.addEventListener("click", async () => {
+      if (inFlight) return;
       const nextEnabled = blocklistBtn.dataset.blocklist === "true";
-      setBusy(true);
+      let needsReconnectConfirm = false;
+      setBusy(true, blocklistBtn);
+      beginMutation();
       try {
         await api.updateBlocklist(nextEnabled);
         patchCachedStatus((s) => {
@@ -286,17 +470,41 @@ function renderLoaded(app, status, isCurrent) {
       } catch (err) {
         hapticNotify("error");
         if (err instanceof ApiError && err.code === "missing_scopes") {
-          const wantReconnect = await confirm(t("confirm_blocklist_scopes"));
-          if (wantReconnect) {
-            await startReconnect();
-            return;
-          }
+          needsReconnectConfirm = true;
         } else {
           showApiError(err, "err_update_blocklist");
         }
         if (isCurrent()) setBusy(false);
+      } finally {
+        endMutation();
+      }
+      if (needsReconnectConfirm && isCurrent()) {
+        const wantReconnect = await confirm(t("confirm_blocklist_scopes"));
+        if (wantReconnect && isCurrent()) {
+          await startReconnect(blocklistBtn);
+        }
       }
     });
+  }
+
+  // Lazy non-blocking health probes for group rows: populates ⚠️ attention
+  // indicators without delaying initial dashboard paint, and warms the 30s
+  // health cache reused when opening Group Detail.
+  for (const g of groups) {
+    api
+      .groupHealth(g.chat_id)
+      .then((health) => {
+        if (!isCurrent()) return;
+        const warnings = healthWarnings(health);
+        if (warnings.length === 0) return;
+        const slot = el.querySelector(`[data-health-slot="${g.chat_id}"]`);
+        if (slot) {
+          slot.innerHTML = `<span class="attention-badge" role="img" aria-label="${escapeHTML(t("group_attention_aria"))}" title="${escapeHTML(warnings[0])}">⚠️</span>`;
+        }
+      })
+      .catch(() => {
+        // Non-fatal: row stays clean if Telegram health check is unavailable.
+      });
   }
 }
 

@@ -4,13 +4,17 @@ const STRINGS = {
     loading: "Loading…",
     retry: "Retry",
     back: "Back",
+    close: "Close",
     saved: "Saved",
     on: "On",
     off: "Off",
+    btn_refresh: "Refresh",
+    toast_refreshed: "Refreshed",
 
     degraded_banner: "Some live Twitch status details are temporarily unavailable. Settings below still work.",
     not_registered_title: "No creator account linked yet.",
-    not_registered_body: "Open the bot chat and send /creator to get started.",
+    not_registered_body: "Set up your creator account in the bot chat to manage your groups here.",
+    btn_open_creator_setup: "Open Creator Setup",
     session_expired: "Your session expired. Close and reopen this from Telegram.",
     load_settings_failed: "Couldn't load your settings.",
     load_group_failed: "Couldn't load this group.",
@@ -22,14 +26,27 @@ const STRINGS = {
     label_subscribers: "Subscribers",
     label_banned_users: "Synced bans",
     label_last_sync: "Last sync",
+    subscribers_syncing: "Syncing…",
     status_healthy: "Healthy",
     status_reconnect: "Needs reconnect",
     btn_reconnect: "Reconnect Twitch",
 
     section_groups: "Groups",
     no_groups: "No groups linked yet. Open the bot chat and tap Link a group in /creator.",
+    onboarding_title: "Next steps",
+    onboarding_step_1: "1. Link a Telegram group where you are an admin",
+    onboarding_step_2: "2. Choose how unverified members are handled",
+    btn_link_group: "Link a group",
+    btn_link_another_group: "+ Link another group",
     members_meta: "{tracked} verified · {untracked} unverified",
     members_tracked_only: "{tracked} verified",
+    group_attention_aria: "Group needs attention",
+
+    section_share: "Share with subscribers",
+    share_caption: "Paste this link in your Twitch panels or chat commands so subscribers can verify and join.",
+    btn_copy_link: "Copy",
+    toast_copied: "Link copied",
+    err_copy_failed: "Couldn't copy link.",
 
     section_grace: "After a subscription ends",
     grace_caption: "Keep viewers in your groups for a grace window after their Twitch sub ends. They cannot generate new invite links during grace.",
@@ -45,6 +62,11 @@ const STRINGS = {
     confirm_blocklist_scopes: "Blocklist sync needs extra Twitch permissions. Reconnect Twitch now?",
 
     section_health: "Group checks",
+    health_checking: "Checking group permissions…",
+    health_ok: "All group checks passed",
+    health_failed: "Couldn't check group permissions.",
+    health_fix_hint: "In Telegram: Group Info → Edit → Administrators → ImSub",
+    btn_recheck: "Re-check",
     health_not_admin: "ImSub is not an admin in this group.",
     health_no_invite: "Bot is missing the Invite Users permission.",
     health_no_restrict: "Bot is missing the Ban/Restrict Users permission.",
@@ -63,7 +85,9 @@ const STRINGS = {
     pill_grace_7d: "7d grace",
     pill_kick: "Remove now",
     confirm_policy_kick: "Switch policy to 'Remove now'? Unverified members will be removed immediately.",
+    confirm_policy_kick_count: "Switch policy to 'Remove now'? {count} unverified member(s) will be removed immediately.",
     confirm_policy_grace: "Switch policy to 'Remove after 7 days'? Unverified members will be removed after 7 days.",
+    confirm_policy_grace_count: "Switch policy to 'Remove after 7 days'? {count} unverified member(s) will be removed after 7 days unless they verify.",
 
     section_language: "Group language",
     language_caption: "Language used for notices inside this group.",
@@ -80,7 +104,8 @@ const STRINGS = {
     btn_unlink_keep: "Unlink group (keep members)",
     btn_unlink_kick: "Unlink group and kick members",
     confirm_unlink_keep: "Unlink this group? Members will keep their current access until removed manually.",
-    confirm_unlink_kick: "Unlink this group and kick all tracked members? This cannot be undone.",
+    confirm_unlink_kick: "Unlink this group and remove all verified members? This cannot be undone.",
+    confirm_unlink_kick_count: "Unlink this group and remove {count} verified member(s)? This cannot be undone.",
     toast_unlinked: "Group unlinked",
 
     time_just_now: "Just now",
@@ -108,13 +133,17 @@ const STRINGS = {
     loading: "Caricamento…",
     retry: "Riprova",
     back: "Indietro",
+    close: "Chiudi",
     saved: "Salvato",
     on: "Attivo",
     off: "Spento",
+    btn_refresh: "Aggiorna",
+    toast_refreshed: "Aggiornato",
 
     degraded_banner: "Alcuni dati live di Twitch non sono disponibili al momento. Le impostazioni qui sotto funzionano comunque.",
     not_registered_title: "Nessun account creator collegato.",
-    not_registered_body: "Apri la chat del bot e invia /creator per iniziare.",
+    not_registered_body: "Configura il tuo account creator nella chat del bot per gestire i tuoi gruppi qui.",
+    btn_open_creator_setup: "Apri setup creator",
     session_expired: "Sessione scaduta. Chiudi e riapri l'app da Telegram.",
     load_settings_failed: "Impossibile caricare le impostazioni.",
     load_group_failed: "Impossibile caricare questo gruppo.",
@@ -126,14 +155,27 @@ const STRINGS = {
     label_subscribers: "Abbonati",
     label_banned_users: "Ban sincronizzati",
     label_last_sync: "Ultimo sync",
+    subscribers_syncing: "Sincronizzazione…",
     status_healthy: "Attivo",
-    status_reconnect: "Ricollega Twitch",
+    status_reconnect: "Da ricollegare",
     btn_reconnect: "Ricollega Twitch",
 
     section_groups: "Gruppi",
     no_groups: "Nessun gruppo collegato. Apri la chat del bot e tocca Collega un gruppo in /creator.",
+    onboarding_title: "Prossimi passi",
+    onboarding_step_1: "1. Collega un gruppo Telegram di cui sei amministratore",
+    onboarding_step_2: "2. Scegli come gestire i membri non verificati",
+    btn_link_group: "Collega un gruppo",
+    btn_link_another_group: "+ Collega un altro gruppo",
     members_meta: "{tracked} verificati · {untracked} non verificati",
     members_tracked_only: "{tracked} verificati",
+    group_attention_aria: "Il gruppo richiede attenzione",
+
+    section_share: "Condividi con gli abbonati",
+    share_caption: "Incolla questo link nei pannelli Twitch o nei comandi chat così gli abbonati possono verificarsi ed entrare.",
+    btn_copy_link: "Copia",
+    toast_copied: "Link copiato",
+    err_copy_failed: "Impossibile copiare il link.",
 
     section_grace: "A fine abbonamento",
     grace_caption: "Mantieni i viewer nei tuoi gruppi per un periodo di grazia dopo la fine dell'abbonamento Twitch. Durante la grazia non possono creare nuovi inviti.",
@@ -149,6 +191,11 @@ const STRINGS = {
     confirm_blocklist_scopes: "Il sync dei ban richiede permessi Twitch aggiuntivi. Vuoi ricollegare Twitch ora?",
 
     section_health: "Controlli gruppo",
+    health_checking: "Verifica permessi gruppo…",
+    health_ok: "Tutti i controlli superati",
+    health_failed: "Impossibile verificare i permessi del gruppo.",
+    health_fix_hint: "Su Telegram: Info gruppo → Modifica → Amministratori → ImSub",
+    btn_recheck: "Ricontrolla",
     health_not_admin: "ImSub non è amministratore in questo gruppo.",
     health_no_invite: "Al bot manca il permesso Invita utenti.",
     health_no_restrict: "Al bot manca il permesso Banna/limita utenti.",
@@ -167,7 +214,9 @@ const STRINGS = {
     pill_grace_7d: "Grazia 7g",
     pill_kick: "Rimuovi subito",
     confirm_policy_kick: "Passare a 'Rimuovi subito'? I membri non verificati verranno rimossi immediatamente.",
+    confirm_policy_kick_count: "Passare a 'Rimuovi subito'? Rimozione immediata dei membri non verificati (interessati: {count}).",
     confirm_policy_grace: "Passare a 'Rimuovi dopo 7 giorni'? I membri non verificati verranno rimossi dopo 7 giorni.",
+    confirm_policy_grace_count: "Passare a 'Rimuovi dopo 7 giorni'? I membri non verificati verranno rimossi dopo 7 giorni se non si verificano (interessati: {count}).",
 
     section_language: "Lingua del gruppo",
     language_caption: "Lingua usata per gli avvisi in questo gruppo.",
@@ -185,6 +234,7 @@ const STRINGS = {
     btn_unlink_kick: "Scollega gruppo e rimuovi membri",
     confirm_unlink_keep: "Scollegare questo gruppo? I membri manterranno l'accesso finché non saranno rimossi manualmente.",
     confirm_unlink_kick: "Scollegare questo gruppo e rimuovere tutti i membri verificati? Questa azione è irreversibile.",
+    confirm_unlink_kick_count: "Scollegare questo gruppo e rimuovere i membri verificati (interessati: {count})? Questa azione è irreversibile.",
     toast_unlinked: "Gruppo scollegato",
 
     time_just_now: "Adesso",
@@ -229,6 +279,8 @@ export function initLanguage(serverLang) {
   currentLang = normalizeLang(tgLang) || normalizeLang(serverLang) || normalizeLang(navigator.language) || "en";
   document.documentElement.lang = currentLang;
   document.title = t("page_title");
+  const skel = document.querySelector(".skeleton-wrap");
+  if (skel) skel.setAttribute("aria-label", t("loading"));
   return currentLang;
 }
 

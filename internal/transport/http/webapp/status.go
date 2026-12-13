@@ -1,7 +1,9 @@
 package webapp
 
 import (
+	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"imsub/internal/core"
@@ -32,12 +34,20 @@ type statusGroupJSON struct {
 type statusResponse struct {
 	HasCreator      bool               `json:"has_creator"`
 	Language        string             `json:"language"`
+	BotUsername     string             `json:"bot_username,omitempty"`
 	Creator         *statusCreatorJSON `json:"creator,omitempty"`
 	Groups          []statusGroupJSON  `json:"groups,omitempty"`
 	SubscriberCount *int64             `json:"subscriber_count,omitempty"`
 	BannedUserCount *int64             `json:"banned_user_count,omitempty"`
 	LastSyncAt      *string            `json:"last_sync_at,omitempty"`
 	IsDegraded      bool               `json:"is_degraded"`
+}
+
+func (c *Controller) resolveBotUsername(ctx context.Context) string {
+	if c == nil || c.botUsername == nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(c.botUsername(ctx)), "@")
 }
 
 func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +63,7 @@ func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !result.HasCreator {
-		writeAPIError(w, http.StatusNotFound, "not_registered")
+		writeAPIErrorWithBot(w, http.StatusNotFound, "not_registered", c.resolveBotUsername(r.Context()))
 		return
 	}
 
@@ -103,8 +113,9 @@ func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, statusResponse{
-		HasCreator: true,
-		Language:   i18n.NormalizeLanguage(user.LanguageCode),
+		HasCreator:  true,
+		Language:    i18n.NormalizeLanguage(user.LanguageCode),
+		BotUsername: c.resolveBotUsername(r.Context()),
 		Creator: &statusCreatorJSON{
 			TwitchLogin:          result.Creator.TwitchLogin,
 			TwitchDisplayName:    result.Creator.TwitchDisplayName,

@@ -71,6 +71,17 @@ func TestBuildCreatorStatusViewWithSingleGroup(t *testing.T) {
 			t.Fatalf("buildCreatorStatusView() row %d has %d buttons, want at most 2 for mobile legibility", i, len(row))
 		}
 	}
+	foundCopyBot := false
+	for _, row := range view.opts.Markup.InlineKeyboard {
+		for _, button := range row {
+			if button.CopyText != nil && button.CopyText.Text == "https://t.me/imsub_bot" {
+				foundCopyBot = true
+			}
+		}
+	}
+	if !foundCopyBot {
+		t.Fatalf("buildCreatorStatusView() markup = %+v, want copy bot link button", view.opts.Markup.InlineKeyboard)
+	}
 }
 
 func TestBuildCreatorStatusViewNoticePropagatesToRichMessage(t *testing.T) {

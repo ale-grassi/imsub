@@ -29,6 +29,7 @@ MEMBERS: 100:creator, 200:member, 999:administrator
     BTNS: Manage groups(callback:creator:open:groups)
     BTNS: ⚙️ Open Settings App(webapp:https://sandbox.local/app/creator/)[success]
     BTNS: After sub ends(callback:creator:open:grace)[success] | Remove banned users(callback:creator:exec:blocklist)
+    BTNS: Copy bot link(copy:https://t.me/imsub_sandbox_bot)
     BTNS: Refresh(callback:creator:refresh) | Delete my data(callback:reset:open)
 
 [CHAT 200 (private) "Bob"]

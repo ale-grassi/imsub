@@ -321,6 +321,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		CanManageTags:       flowController.CanManageGroupTags,
 		InspectGroupHealth:  flowController.InspectGroupHealth,
 		OnMemberTagsChanged: flowController.DispatchMemberTagChange,
+		BotUsername:         flowController.BotUsername,
 	})
 	webAppPage, webAppPageRedirect, webAppAsset := webapppages.New(cfg.WebAppPath)
 

@@ -40,6 +40,7 @@ type Dependencies struct {
 	CanManageTags       func(ctx context.Context, chatID int64) (bool, error)
 	InspectGroupHealth  func(ctx context.Context, chatID int64) (core.GroupHealth, error)
 	OnMemberTagsChanged func(ctx context.Context, chatID int64, enabled bool)
+	BotUsername         func(ctx context.Context) string
 }
 
 // Controller serves the Mini App JSON API. Every exported handler field is
@@ -62,6 +63,7 @@ type Controller struct {
 	canManageTags       func(ctx context.Context, chatID int64) (bool, error)
 	inspectGroupHealth  func(ctx context.Context, chatID int64) (core.GroupHealth, error)
 	onMemberTagsChanged func(ctx context.Context, chatID int64, enabled bool)
+	botUsername         func(ctx context.Context) string
 
 	Status          http.HandlerFunc
 	OAuthStart      http.HandlerFunc
@@ -98,6 +100,7 @@ func New(deps Dependencies) *Controller {
 		canManageTags:       deps.CanManageTags,
 		inspectGroupHealth:  deps.InspectGroupHealth,
 		onMemberTagsChanged: deps.OnMemberTagsChanged,
+		botUsername:         deps.BotUsername,
 	}
 
 	botToken := deps.Config.TelegramBotToken

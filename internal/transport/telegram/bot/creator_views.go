@@ -304,6 +304,14 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL, notice s
 			blocklist.Style = ui.StyleSuccess
 		}
 		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{grace, blocklist}})
+		if _, link := botEntryLinks(botUsername); link != "" {
+			actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{{
+				Kind:      ui.ActionKindCopy,
+				Label:     i18n.Translate(lang, btnCopyLink),
+				Target:    "https://" + link,
+				Available: true,
+			}}})
+		}
 	}
 
 	actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{
