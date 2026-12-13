@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"imsub/internal/platform/clock"
 	"strconv"
+	"strings"
 	"time"
 
 	"imsub/internal/core"
@@ -193,30 +194,152 @@ func (s *Store) DeletePrivacyArtifacts(ctx context.Context, telegramUserID int64
 	return nil
 }
 
-// PurgeExpiredPrivacyData removes stale untracked observations and expired receipt index references.
-func (s *Store) PurgeExpiredPrivacyData(ctx context.Context, untrackedRetention time.Duration) (int, error) {
-	purged := 0
+const (
+	privacyScanCount      = 200
+	privacyConsentPrefix  = "imsub:privacy:consent:"
+	privacyReceiptsPrefix = "imsub:privacy:receipts:"
+)
+
+// PurgeExpiredPrivacyData removes stale untracked observations, orphaned
+// consent records for users with neither a linked viewer identity nor an owned
+// creator, and expired receipt index references.
+func (s *Store) PurgeExpiredPrivacyData(ctx context.Context, untrackedRetention, orphanConsentRetention time.Duration) (core.PrivacyPurgeCounts, error) {
+	var counts core.PrivacyPurgeCounts
+	now := clock.Now()
 	if untrackedRetention > 0 {
-		deadline := clock.Now().Add(-untrackedRetention)
+		deadline := now.Add(-untrackedRetention)
 		groups, err := s.ListManagedGroups(ctx)
 		if err != nil {
-			return 0, fmt.Errorf("list managed groups: %w", err)
+			return counts, fmt.Errorf("list managed groups: %w", err)
 		}
 		for _, group := range groups {
 			items, err := s.ListUntrackedGroupMembers(ctx, group.ChatID)
 			if err != nil {
-				return purged, err
+				return counts, err
 			}
 			for _, item := range items {
 				if item.LastSeenAt.IsZero() || item.LastSeenAt.After(deadline) {
 					continue
 				}
 				if err := s.RemoveUntrackedGroupMember(ctx, item.ChatID, item.TelegramUserID); err != nil {
-					return purged, err
+					return counts, err
 				}
-				purged++
+				counts.UntrackedMembers++
 			}
 		}
 	}
-	return purged, nil
+	if orphanConsentRetention > 0 {
+		purgedConsents, err := s.purgeOrphanedConsentRecords(ctx, now.Add(-orphanConsentRetention))
+		counts.OrphanedConsents = purgedConsents
+		if err != nil {
+			return counts, err
+		}
+	}
+	purgedReceiptRefs, err := s.purgeStalePrivacyReceiptIndexes(ctx)
+	counts.StaleReceiptRefs = purgedReceiptRefs
+	if err != nil {
+		return counts, err
+	}
+	return counts, nil
+}
+
+func (s *Store) purgeOrphanedConsentRecords(ctx context.Context, deadline time.Time) (int, error) {
+	purged := 0
+	var cursor uint64
+	for {
+		keys, nextCursor, err := s.rdb.Scan(ctx, cursor, privacyConsentPrefix+"*", privacyScanCount).Result()
+		if err != nil {
+			return purged, fmt.Errorf("redis scan privacy consent records: %w", err)
+		}
+		for _, key := range keys {
+			rawID := strings.TrimPrefix(key, privacyConsentPrefix)
+			telegramUserID, parseErr := strconv.ParseInt(rawID, 10, 64)
+			if parseErr != nil || telegramUserID <= 0 {
+				continue
+			}
+			record, ok, err := s.ConsentRecord(ctx, telegramUserID)
+			if err != nil {
+				return purged, err
+			}
+			if !ok || record.GrantedAt.IsZero() || record.GrantedAt.After(deadline) {
+				continue
+			}
+			identityExists, err := s.rdb.Exists(ctx, keyUserIdentity(telegramUserID)).Result()
+			if err != nil {
+				return purged, fmt.Errorf("redis exists user identity %d: %w", telegramUserID, err)
+			}
+			if identityExists > 0 {
+				continue
+			}
+			_, hasCreator, err := s.OwnedCreatorForUser(ctx, telegramUserID)
+			if err != nil {
+				return purged, err
+			}
+			if hasCreator {
+				continue
+			}
+			if err := s.DeleteConsentRecord(ctx, telegramUserID); err != nil {
+				return purged, err
+			}
+			purged++
+		}
+		cursor = nextCursor
+		if cursor == 0 {
+			return purged, nil
+		}
+	}
+}
+
+func (s *Store) purgeStalePrivacyReceiptIndexes(ctx context.Context) (int, error) {
+	purged := 0
+	var cursor uint64
+	for {
+		keys, nextCursor, err := s.rdb.Scan(ctx, cursor, privacyReceiptsPrefix+"*", privacyScanCount).Result()
+		if err != nil {
+			return purged, fmt.Errorf("redis scan privacy receipt indexes: %w", err)
+		}
+		for _, key := range keys {
+			rawID := strings.TrimPrefix(key, privacyReceiptsPrefix)
+			telegramUserID, parseErr := strconv.ParseInt(rawID, 10, 64)
+			if parseErr != nil || telegramUserID <= 0 {
+				continue
+			}
+			ids, err := s.rdb.SMembers(ctx, key).Result()
+			if err != nil {
+				return purged, fmt.Errorf("redis smembers privacy receipts %d: %w", telegramUserID, err)
+			}
+			if len(ids) == 0 {
+				continue
+			}
+			pipe := s.rdb.Pipeline()
+			cmds := make([]*redis.IntCmd, len(ids))
+			for i, id := range ids {
+				cmds[i] = pipe.Exists(ctx, keyPrivacyReceipt(telegramUserID, id))
+			}
+			if _, err := pipe.Exec(ctx); err != nil {
+				return purged, fmt.Errorf("redis exec check privacy receipts %d: %w", telegramUserID, err)
+			}
+			stale := make([]any, 0)
+			for i, id := range ids {
+				exists, cmdErr := cmds[i].Result()
+				if cmdErr != nil {
+					return purged, fmt.Errorf("redis exists privacy receipt %d/%s: %w", telegramUserID, id, cmdErr)
+				}
+				if exists == 0 {
+					stale = append(stale, id)
+				}
+			}
+			if len(stale) == 0 {
+				continue
+			}
+			if err := s.rdb.SRem(ctx, key, stale...).Err(); err != nil {
+				return purged, fmt.Errorf("redis srem stale privacy receipts %d: %w", telegramUserID, err)
+			}
+			purged += len(stale)
+		}
+		cursor = nextCursor
+		if cursor == 0 {
+			return purged, nil
+		}
+	}
 }

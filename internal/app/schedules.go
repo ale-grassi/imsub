@@ -30,6 +30,8 @@ func DefaultScheduleSpecs(backupInterval time.Duration) []ScheduleSpec {
 		{Name: "reconcile_subscribers", InitialDelay: 60 * time.Second, Interval: 15 * time.Minute, Timeout: 10 * time.Minute},
 		{Name: "reconcile_blocklists", InitialDelay: 90 * time.Second, Interval: 1 * time.Hour, Timeout: 10 * time.Minute},
 		{Name: "integrity_audit", InitialDelay: 120 * time.Second, Interval: 24 * time.Hour, Timeout: 15 * time.Minute},
+		{Name: "cleanup_stale_creators", InitialDelay: 180 * time.Second, Interval: 24 * time.Hour, Timeout: 15 * time.Minute},
+		{Name: "cleanup_dead_groups", InitialDelay: 240 * time.Second, Interval: 24 * time.Hour, Timeout: 15 * time.Minute},
 		{Name: "enforce_group_grace_policy", InitialDelay: 120 * time.Second, Interval: 3 * time.Hour, Timeout: 15 * time.Minute},
 		{Name: "enforce_group_kick_policy", InitialDelay: 60 * time.Second, Interval: 15 * time.Minute, Timeout: 10 * time.Minute},
 		{Name: "sync_member_tags", InitialDelay: 90 * time.Second, Interval: 1 * time.Hour, Timeout: 10 * time.Minute},

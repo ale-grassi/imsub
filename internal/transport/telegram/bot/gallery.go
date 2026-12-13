@@ -247,6 +247,30 @@ func PreviewScenarios() []PreviewScenario {
 			},
 		},
 		{
+			ID:    "creator-unlinked-cleaned-up",
+			Group: "Creator",
+			Title: "Inactive creator cleaned up (30d no groups)",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildCreatorUnlinkedCleanedUpView(lang, "AlphaCreator"))
+			},
+		},
+		{
+			ID:    "creator-reconnect-final-warning",
+			Group: "Creator",
+			Title: "Disconnected creator 30d final warning",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildCreatorReconnectFinalWarningView(lang, "AlphaCreator", []string{"VIP Lounge"}, 30, "https://imsub.example/auth/start/reconnect"))
+			},
+		},
+		{
+			ID:    "creator-reconnect-cleaned-up",
+			Group: "Creator",
+			Title: "Disconnected creator cleaned up (60d)",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildCreatorReconnectCleanedUpView(lang, "AlphaCreator", []string{"VIP Lounge"}))
+			},
+		},
+		{
 			ID:    "creator-manage-groups",
 			Group: "Creator",
 			Title: "Manage groups",

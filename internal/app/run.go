@@ -167,7 +167,15 @@ func Run() error {
 			startupRec.Ready("failed")
 			return fmt.Errorf("s3 error: %w", err)
 		}
-		backupTask = jobs.NewRedisBackupTaskWithFullInterval(s, s3Client, logger, metrics, cfg.FullBackupInterval)
+		backupTask = jobs.NewRedisBackupTaskWithRetention(
+			s,
+			s3Client,
+			s3BackupPrunerAdapter{client: s3Client},
+			logger,
+			metrics,
+			cfg.FullBackupInterval,
+			cfg.BackupRetention,
+		)
 	}
 
 	readyFlag := readiness.New()
@@ -273,6 +281,32 @@ func Run() error {
 	}
 	if waitErr != nil {
 		return fmt.Errorf("errgroup wait: %w", waitErr)
+	}
+	return nil
+}
+
+type s3BackupPrunerAdapter struct {
+	client *s3.Client
+}
+
+func (a s3BackupPrunerAdapter) ListBackupObjects(ctx context.Context, prefix string) ([]jobs.BackupObject, error) {
+	objs, err := a.client.ListPrefix(ctx, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list s3 prefix %q: %w", prefix, err)
+	}
+	out := make([]jobs.BackupObject, len(objs))
+	for i, obj := range objs {
+		out[i] = jobs.BackupObject{
+			Key:          obj.Key,
+			LastModified: obj.LastModified,
+		}
+	}
+	return out, nil
+}
+
+func (a s3BackupPrunerAdapter) Delete(ctx context.Context, key string) error {
+	if err := a.client.Delete(ctx, key); err != nil {
+		return fmt.Errorf("delete s3 object %q: %w", key, err)
 	}
 	return nil
 }

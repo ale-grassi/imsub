@@ -144,23 +144,31 @@ func (u *GroupUnregistrationUseCase) UnregisterGroup(ctx context.Context, ownerT
 
 	outcome := UnregisterGroupOutcomeUnregistered
 	cleanupFailed := false
-	if u.cleaner != nil {
-		shouldDeleteEventSubs := true
-		if lister, ok := u.store.(interface {
-			ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
+	isLastGroup := true
+	if lister, ok := u.store.(interface {
+		ListManagedGroupsByCreator(ctx context.Context, creatorID string) ([]core.ManagedGroup, error)
+	}); ok {
+		remaining, listErr := lister.ListManagedGroupsByCreator(ctx, creator.ID)
+		if listErr != nil {
+			// Avoid clearing caches or deleting live EventSubs for remaining groups on a
+			// transient read error; periodic reconciliation will clean up if none remain.
+			isLastGroup = false
+			outcome = UnregisterGroupOutcomeUnregisteredCleanupLag
+			cleanupFailed = true
+		} else if len(remaining) > 0 {
+			isLastGroup = false
+		}
+	}
+	if isLastGroup {
+		if cacheCleaner, ok := u.store.(interface {
+			ClearCreatorRuntimeCaches(ctx context.Context, creatorID string) error
 		}); ok {
-			remaining, listErr := lister.ListManagedGroupsByCreator(ctx, creator.ID)
-			if listErr != nil {
-				// Avoid deleting live EventSubs for remaining groups on a transient read error;
-				// hourly reconcile_eventsubs will clean up any orphaned subscriptions if none remain.
-				shouldDeleteEventSubs = false
+			if err := cacheCleaner.ClearCreatorRuntimeCaches(ctx, creator.ID); err != nil {
 				outcome = UnregisterGroupOutcomeUnregisteredCleanupLag
 				cleanupFailed = true
-			} else if len(remaining) > 0 {
-				shouldDeleteEventSubs = false
 			}
 		}
-		if shouldDeleteEventSubs {
+		if u.cleaner != nil {
 			if err := u.cleaner.DeleteEventSubsForCreator(ctx, creator.ID); err != nil {
 				outcome = UnregisterGroupOutcomeUnregisteredCleanupLag
 				cleanupFailed = true

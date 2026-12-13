@@ -3,6 +3,8 @@ package groups
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -153,5 +155,107 @@ func (c *groupOpsRecordingCaller) assertExpireDateNear(t *testing.T, method stri
 	}
 	if diff > 5*time.Second {
 		t.Fatalf("%s expire_date = %v, want within 5s of %v", method, got, want)
+	}
+}
+
+func TestClassifyBotGroupPresenceError(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		err  error
+		want core.GroupPresence
+	}{
+		{
+			name: "bot_kicked_403",
+			err:  &telegoapi.Error{ErrorCode: http.StatusForbidden, Description: "Forbidden: bot was kicked from the supergroup chat"},
+			want: core.GroupPresenceDead,
+		},
+		{
+			name: "chat_not_found_400",
+			err:  &telegoapi.Error{ErrorCode: http.StatusBadRequest, Description: "Bad Request: chat not found"},
+			want: core.GroupPresenceDead,
+		},
+		{
+			name: "group_deactivated_400",
+			err:  &telegoapi.Error{ErrorCode: http.StatusBadRequest, Description: "Bad Request: group chat was deactivated"},
+			want: core.GroupPresenceDead,
+		},
+		{
+			name: "supergroup_migration_keeps_alive",
+			err: &telegoapi.Error{
+				ErrorCode:   http.StatusBadRequest,
+				Description: "Bad Request: group chat was upgraded to a supergroup chat",
+				Parameters:  &telegoapi.ResponseParameters{MigrateToChatID: -100999},
+			},
+			want: core.GroupPresenceAlive,
+		},
+		{
+			name: "rate_limit_429_unknown",
+			err:  &telegoapi.Error{ErrorCode: http.StatusTooManyRequests, Description: "Too Many Requests: retry after 10"},
+			want: core.GroupPresenceUnknown,
+		},
+		{
+			name: "server_502_unknown",
+			err:  &telegoapi.Error{ErrorCode: http.StatusBadGateway, Description: "Bad Gateway"},
+			want: core.GroupPresenceUnknown,
+		},
+		{
+			name: "unrelated_bad_request_unknown",
+			err:  &telegoapi.Error{ErrorCode: http.StatusBadRequest, Description: "Bad Request: user_id_invalid"},
+			want: core.GroupPresenceUnknown,
+		},
+		{
+			name: "network_error_unknown",
+			err:  errors.New("dial tcp: i/o timeout"),
+			want: core.GroupPresenceUnknown,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := classifyBotGroupPresenceError(tc.err); got != tc.want {
+				t.Fatalf("classifyBotGroupPresenceError(%v) = %q, want %q", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestInspectBotGroupPresenceStatuses(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		status string
+		want   core.GroupPresence
+	}{
+		{name: "admin_alive", status: "administrator", want: core.GroupPresenceAlive},
+		{name: "member_alive", status: "member", want: core.GroupPresenceAlive},
+		{name: "left_dead", status: "left", want: core.GroupPresenceDead},
+		{name: "kicked_dead", status: "kicked", want: core.GroupPresenceDead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			caller := &groupOpsRecordingCaller{
+				results: map[string]json.RawMessage{
+					"getMe":         json.RawMessage(`{"id":123456,"is_bot":true,"first_name":"ImSub"}`),
+					"getChatMember": json.RawMessage(`{"status":"` + tc.status + `","user":{"id":123456,"is_bot":true,"first_name":"ImSub"}}`),
+				},
+			}
+			bot, err := telego.NewBot("123456:"+strings.Repeat("a", 35), telego.WithAPICaller(caller))
+			if err != nil {
+				t.Fatalf("telego.NewBot() error = %v", err)
+			}
+			client := New(bot, nil, nil, nil, nil)
+			got, err := client.InspectBotGroupPresence(t.Context(), -1001)
+			if err != nil {
+				t.Fatalf("InspectBotGroupPresence() error = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("InspectBotGroupPresence() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

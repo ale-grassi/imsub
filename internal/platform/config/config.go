@@ -19,6 +19,10 @@ var ErrMissingEnv = errors.New("missing env vars")
 var (
 	errInvalidBackupInterval       = errors.New("IMSUB_BACKUP_INTERVAL must be > 0")
 	errInvalidFullBackupInterval   = errors.New("IMSUB_FULL_BACKUP_INTERVAL must be > 0")
+	errInvalidBackupRetention      = errors.New("IMSUB_BACKUP_RETENTION must be >= 0")
+	errInvalidUnlinkedCreatorTTL   = errors.New("IMSUB_UNLINKED_CREATOR_RETENTION must be >= 0")
+	errInvalidReconnectCreatorTTL  = errors.New("IMSUB_RECONNECT_CREATOR_RETENTION must be >= 0")
+	errInvalidOrphanConsentTTL     = errors.New("IMSUB_ORPHAN_CONSENT_RETENTION must be >= 0")
 	errInvalidOperatorAlertChatID  = errors.New("IMSUB_OPERATOR_ALERT_CHAT_ID must be a non-zero integer")
 	errInvalidOperatorAlertThread  = errors.New("IMSUB_OPERATOR_ALERT_THREAD_ID must be > 0")
 	errOperatorAlertThreadRequires = errors.New("IMSUB_OPERATOR_ALERT_THREAD_ID requires IMSUB_OPERATOR_ALERT_CHAT_ID")
@@ -26,38 +30,42 @@ var (
 
 // Config holds runtime configuration sourced from environment variables.
 type Config struct {
-	TelegramBotToken       string
-	TelegramWebhookSecret  string
-	TelegramWebhookPath    string
-	WebAppPath             string
-	TelegramMTProtoAppID   int
-	TelegramMTProtoHash    string
-	TelegramMTProtoSession string
-	TwitchClientID         string
-	TwitchClientSecret     string
-	TwitchEventSubSecret   string
-	PublicBaseURL          string
-	TwitchWebhookPath      string
-	ListenAddr             string
-	RedisURL               string
-	DebugLogs              bool
-	MetricsEnabled         bool
-	MetricsPath            string
-	MetricsListenAddr      string
-	S3Endpoint             string
-	S3Bucket               string
-	S3AccessKeyID          string
-	S3SecretAccessKey      string
-	S3Region               string
-	BackupInterval         time.Duration
-	FullBackupInterval     time.Duration
-	PrivacyPolicyURL       string
-	PrivacyPolicyVersion   string
-	PrivacyReceiptTTL      time.Duration
-	UntrackedRetention     time.Duration
-	GodTelegramUserIDs     []int64
-	OperatorAlertChatID    int64
-	OperatorAlertThreadID  int
+	TelegramBotToken          string
+	TelegramWebhookSecret     string
+	TelegramWebhookPath       string
+	WebAppPath                string
+	TelegramMTProtoAppID      int
+	TelegramMTProtoHash       string
+	TelegramMTProtoSession    string
+	TwitchClientID            string
+	TwitchClientSecret        string
+	TwitchEventSubSecret      string
+	PublicBaseURL             string
+	TwitchWebhookPath         string
+	ListenAddr                string
+	RedisURL                  string
+	DebugLogs                 bool
+	MetricsEnabled            bool
+	MetricsPath               string
+	MetricsListenAddr         string
+	S3Endpoint                string
+	S3Bucket                  string
+	S3AccessKeyID             string
+	S3SecretAccessKey         string
+	S3Region                  string
+	BackupInterval            time.Duration
+	FullBackupInterval        time.Duration
+	BackupRetention           time.Duration
+	PrivacyPolicyURL          string
+	PrivacyPolicyVersion      string
+	PrivacyReceiptTTL         time.Duration
+	UntrackedRetention        time.Duration
+	OrphanConsentRetention    time.Duration
+	UnlinkedCreatorRetention  time.Duration
+	ReconnectCreatorRetention time.Duration
+	GodTelegramUserIDs        []int64
+	OperatorAlertChatID       int64
+	OperatorAlertThreadID     int
 }
 
 // OperatorAlertsEnabled reports whether the Telegram operator alert channel is configured.
@@ -177,6 +185,19 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("parse IMSUB_UNTRACKED_RETENTION: %w", err)
 		}
 		cfg.UntrackedRetention = parsedRetention
+	}
+	var parseDurErr error
+	if cfg.BackupRetention, parseDurErr = parseNonNegativeDurationEnv("IMSUB_BACKUP_RETENTION", 30*24*time.Hour, errInvalidBackupRetention); parseDurErr != nil {
+		return Config{}, parseDurErr
+	}
+	if cfg.OrphanConsentRetention, parseDurErr = parseNonNegativeDurationEnv("IMSUB_ORPHAN_CONSENT_RETENTION", 30*24*time.Hour, errInvalidOrphanConsentTTL); parseDurErr != nil {
+		return Config{}, parseDurErr
+	}
+	if cfg.UnlinkedCreatorRetention, parseDurErr = parseNonNegativeDurationEnv("IMSUB_UNLINKED_CREATOR_RETENTION", 30*24*time.Hour, errInvalidUnlinkedCreatorTTL); parseDurErr != nil {
+		return Config{}, parseDurErr
+	}
+	if cfg.ReconnectCreatorRetention, parseDurErr = parseNonNegativeDurationEnv("IMSUB_RECONNECT_CREATOR_RETENTION", 60*24*time.Hour, errInvalidReconnectCreatorTTL); parseDurErr != nil {
+		return Config{}, parseDurErr
 	}
 
 	if cfg.ListenAddr == "" {
@@ -333,6 +354,21 @@ func IsFalseEnv(v string) bool {
 	default:
 		return false
 	}
+}
+
+func parseNonNegativeDurationEnv(key string, defaultVal time.Duration, invalidErr error) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return defaultVal, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("parse %s: %w", key, err)
+	}
+	if d < 0 {
+		return 0, invalidErr
+	}
+	return d, nil
 }
 
 func parseTelegramUserIDsEnv(raw string) ([]int64, error) {

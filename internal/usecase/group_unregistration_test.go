@@ -194,3 +194,107 @@ func TestUnregisterGroupKickTrackedMembers(t *testing.T) {
 		t.Fatalf("got = %+v", got)
 	}
 }
+
+type groupUnregistrationFullStoreStub struct {
+	groupUnregistrationStoreStub
+	remainingGroups []core.ManagedGroup
+	listErr         error
+	clearErr        error
+	clearedCreators []string
+}
+
+func (s *groupUnregistrationFullStoreStub) ListManagedGroupsByCreator(_ context.Context, _ string) ([]core.ManagedGroup, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	return s.remainingGroups, nil
+}
+
+func (s *groupUnregistrationFullStoreStub) ClearCreatorRuntimeCaches(_ context.Context, creatorID string) error {
+	s.clearedCreators = append(s.clearedCreators, creatorID)
+	return s.clearErr
+}
+
+func TestUnregisterGroupClearsCreatorCachesOnlyOnLastGroup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("last_group_clears_caches_even_without_eventsub_cleaner", func(t *testing.T) {
+		t.Parallel()
+
+		store := &groupUnregistrationFullStoreStub{
+			groupUnregistrationStoreStub: groupUnregistrationStoreStub{
+				ownedCreatorFn: func(context.Context, int64) (core.Creator, bool, error) { return core.Creator{ID: "c1"}, true, nil },
+				groupByChatFn: func(context.Context, int64) (core.ManagedGroup, bool, error) {
+					return core.ManagedGroup{ChatID: 100, CreatorID: "c1"}, true, nil
+				},
+				listTrackedFn: func(context.Context, int64) ([]int64, error) { return nil, nil },
+				deleteFn:      func(context.Context, int64) error { return nil },
+			},
+		}
+		uc := NewGroupUnregistrationUseCase(store, nil, nil, nil)
+		got, err := uc.UnregisterGroup(t.Context(), 7, 100, core.CreatorResetKeepMembers)
+		if err != nil {
+			t.Fatalf("UnregisterGroup() error = %v", err)
+		}
+		if got.Outcome != UnregisterGroupOutcomeUnregistered || got.CleanupFailed {
+			t.Fatalf("got = %+v, want clean unregistered", got)
+		}
+		if !slices.Equal(store.clearedCreators, []string{"c1"}) {
+			t.Fatalf("clearedCreators = %v, want [c1]", store.clearedCreators)
+		}
+	})
+
+	t.Run("remaining_group_skips_cache_and_eventsub_cleanup", func(t *testing.T) {
+		t.Parallel()
+
+		store := &groupUnregistrationFullStoreStub{
+			groupUnregistrationStoreStub: groupUnregistrationStoreStub{
+				ownedCreatorFn: func(context.Context, int64) (core.Creator, bool, error) { return core.Creator{ID: "c1"}, true, nil },
+				groupByChatFn: func(context.Context, int64) (core.ManagedGroup, bool, error) {
+					return core.ManagedGroup{ChatID: 100, CreatorID: "c1"}, true, nil
+				},
+				listTrackedFn: func(context.Context, int64) ([]int64, error) { return nil, nil },
+				deleteFn:      func(context.Context, int64) error { return nil },
+			},
+			remainingGroups: []core.ManagedGroup{{ChatID: 200, CreatorID: "c1"}},
+		}
+		eventSubsDeleted := false
+		uc := NewGroupUnregistrationUseCase(store, groupUnregistrationCleanerStub{
+			deleteFn: func(context.Context, string) error {
+				eventSubsDeleted = true
+				return nil
+			},
+		}, nil, nil)
+		got, err := uc.UnregisterGroup(t.Context(), 7, 100, core.CreatorResetKeepMembers)
+		if err != nil {
+			t.Fatalf("UnregisterGroup() error = %v", err)
+		}
+		if got.Outcome != UnregisterGroupOutcomeUnregistered || len(store.clearedCreators) != 0 || eventSubsDeleted {
+			t.Fatalf("got = %+v cleared=%v eventSubsDeleted=%v, want no creator-wide cleanup", got, store.clearedCreators, eventSubsDeleted)
+		}
+	})
+
+	t.Run("cache_clear_failure_reports_cleanup_lag", func(t *testing.T) {
+		t.Parallel()
+
+		store := &groupUnregistrationFullStoreStub{
+			groupUnregistrationStoreStub: groupUnregistrationStoreStub{
+				ownedCreatorFn: func(context.Context, int64) (core.Creator, bool, error) { return core.Creator{ID: "c1"}, true, nil },
+				groupByChatFn: func(context.Context, int64) (core.ManagedGroup, bool, error) {
+					return core.ManagedGroup{ChatID: 100, CreatorID: "c1"}, true, nil
+				},
+				listTrackedFn: func(context.Context, int64) ([]int64, error) { return nil, nil },
+				deleteFn:      func(context.Context, int64) error { return nil },
+			},
+			clearErr: errors.New("redis timeout"),
+		}
+		uc := NewGroupUnregistrationUseCase(store, nil, nil, nil)
+		got, err := uc.UnregisterGroup(t.Context(), 7, 100, core.CreatorResetKeepMembers)
+		if err != nil {
+			t.Fatalf("UnregisterGroup() error = %v", err)
+		}
+		if got.Outcome != UnregisterGroupOutcomeUnregisteredCleanupLag || !got.CleanupFailed {
+			t.Fatalf("got = %+v, want cleanup lag", got)
+		}
+	})
+}

@@ -168,6 +168,8 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `reconcile_subscribers` | 1m0s (±20%) | `15m0s` | `10m0s` | no |
 | `reconcile_blocklists` | 1m30s (±20%) | `1h0m0s` | `10m0s` | no |
 | `integrity_audit` | 2m0s (±20%) | `24h0m0s` | `15m0s` | no |
+| `cleanup_stale_creators` | 3m0s (±20%) | `24h0m0s` | `15m0s` | no |
+| `cleanup_dead_groups` | 4m0s (±20%) | `24h0m0s` | `15m0s` | no |
 | `enforce_group_grace_policy` | 2m0s (±20%) | `3h0m0s` | `15m0s` | no |
 | `enforce_group_kick_policy` | 1m0s (±20%) | `15m0s` | `10m0s` | no |
 | `sync_member_tags` | 1m30s (±20%) | `1h0m0s` | `10m0s` | no |

@@ -397,6 +397,7 @@ func (s *Store) DeleteCreatorData(ctx context.Context, ownerTelegramID int64) (d
 	}
 	pipe := s.rdb.TxPipeline()
 	pipe.Del(ctx, keyCreatorSubscribers(c.ID))
+	pipe.Del(ctx, keyCreatorBlockedUsers(c.ID))
 	pipe.Del(ctx, keyCreator(c.ID))
 	pipe.SRem(ctx, keyCreatorsSet(), c.ID)
 	pipe.SRem(ctx, keyCreatorByOwner(ownerTelegramID), c.ID)
@@ -422,6 +423,28 @@ func (s *Store) DeleteCreatorData(ctx context.Context, ownerTelegramID int64) (d
 		name = c.TwitchLogin
 	}
 	return 1, []string{name}, nil
+}
+
+// ClearCreatorRuntimeCaches deletes cached subscriber/blocklist sets and
+// pending subscription-end grace jobs for a creator, clears stale sync
+// timestamps, and refreshes updated_at so unlinked-creator retention starts
+// from the moment the creator no longer manages any groups.
+func (s *Store) ClearCreatorRuntimeCaches(ctx context.Context, creatorID string) error {
+	_, exists, err := s.Creator(ctx, creatorID)
+	if err != nil {
+		return err
+	}
+	pipe := s.rdb.TxPipeline()
+	pipe.Del(ctx, keyCreatorSubscribers(creatorID))
+	pipe.Del(ctx, keyCreatorBlockedUsers(creatorID))
+	if exists {
+		pipe.HDel(ctx, keyCreator(creatorID), "last_subscriber_sync_at", "last_ban_sync_at")
+		pipe.HSet(ctx, keyCreator(creatorID), "updated_at", clock.Now().UTC().Format(time.RFC3339))
+	}
+	if _, err := pipe.Exec(ctx); err != nil {
+		return fmt.Errorf("redis exec clear creator runtime caches: %w", err)
+	}
+	return s.DeleteSubscriptionEndGraceForCreator(ctx, creatorID)
 }
 
 // UpdateCreatorTokens replaces the creator's OAuth access and refresh tokens.
