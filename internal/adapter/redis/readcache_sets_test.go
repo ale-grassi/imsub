@@ -382,6 +382,42 @@ func TestCleanupJobsGraceDueUsersCountTokensAndTwitchToTgCaches(t *testing.T) {
 		t.Fatalf("ResolveTelegramUserIDByTwitch after erasure = (%t, %v), want false", ok, err)
 	}
 
+	// 3b. Negative twitch_to_tg cache avoids repeated Redis misses for unlinked
+	// Twitch users and invalidates immediately when the user later links.
+	obsNeg := &countingObserver{}
+	s.SetCommandObserver(obsNeg)
+	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-42"); err != nil || ok {
+		t.Fatalf("cached negative ResolveTelegramUserIDByTwitch = (%t, %v), want false", ok, err)
+	}
+	if resolved, err := s.ResolveTelegramUserIDsByTwitch(ctx, []string{"tw-42"}); err != nil || len(resolved) != 0 {
+		t.Fatalf("cached negative ResolveTelegramUserIDsByTwitch = (%+v, %v), want empty", resolved, err)
+	}
+	if total := obsNeg.total(); total != 0 {
+		t.Fatalf("redis commands on cached negative twitch_to_tg = %d (%v), want 0", total, obsNeg.counts)
+	}
+	// Batch lookup caches misses too.
+	if resolved, err := s.ResolveTelegramUserIDsByTwitch(ctx, []string{"tw-unlinked-batch"}); err != nil || len(resolved) != 0 {
+		t.Fatalf("cold negative batch = (%+v, %v), want empty", resolved, err)
+	}
+	obsNegBatch := &countingObserver{}
+	s.SetCommandObserver(obsNegBatch)
+	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-unlinked-batch"); err != nil || ok {
+		t.Fatalf("cached negative after batch = (%t, %v), want false", ok, err)
+	}
+	if total := obsNegBatch.total(); total != 0 {
+		t.Fatalf("redis commands after batch negative cache = %d (%v), want 0", total, obsNegBatch.counts)
+	}
+	// Linking immediately invalidates the negative cache entry.
+	if _, err := s.SaveUserIdentityOnly(ctx, 42, "tw-42", "alice", "Alice", "en"); err != nil {
+		t.Fatalf("re-link SaveUserIdentityOnly failed: %v", err)
+	}
+	if tgID, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-42"); err != nil || !ok || tgID != 42 {
+		t.Fatalf("ResolveTelegramUserIDByTwitch after re-link = (%d, %t, %v), want (42, true, nil)", tgID, ok, err)
+	}
+	if err := s.DeleteAllUserData(ctx, 42); err != nil {
+		t.Fatalf("cleanup DeleteAllUserData failed: %v", err)
+	}
+
 	// 4. UpdateCreatorTokens patches creators cache write-through (0 reads after).
 	if err := s.UpsertCreator(ctx, core.Creator{ID: "c1", TwitchLogin: "one", OwnerTelegramID: 1}); err != nil {
 		t.Fatalf("UpsertCreator failed: %v", err)
