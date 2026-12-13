@@ -102,9 +102,11 @@ type readCache struct {
 	graceDueOversizedAt time.Time
 	graceDueMaxEntries  int
 
-	twitchToTgGen     uint64
-	twitchToTg        map[string]cachedTwitchToTgEntry
-	twitchToTgSweptAt time.Time
+	twitchToTgGen        uint64
+	twitchToTg           map[string]cachedTwitchToTgEntry
+	twitchToTgSweptAt    time.Time
+	twitchToTgNeg        map[string]time.Time
+	twitchToTgNegSweptAt time.Time
 
 	trackedMembers     setCache[int64, int64]
 	untrackedMembers   setCache[int64, int64]

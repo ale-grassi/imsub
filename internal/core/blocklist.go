@@ -276,6 +276,7 @@ func (s *CreatorBlocklistService) enforceBlockedBatch(ctx context.Context, creat
 		trackedByGroup[group.ChatID] = tracked
 	}
 
+	var enforceErrs []error
 	for _, twitchUserID := range twitchUserIDs {
 		s.clearPendingGrace(ctx, creatorID, twitchUserID)
 		telegramUserID, ok := resolved[twitchUserID]
@@ -284,22 +285,31 @@ func (s *CreatorBlocklistService) enforceBlockedBatch(ctx context.Context, creat
 		}
 		enforcedGroups := 0
 		for _, group := range groups {
+			if s.revoker != nil {
+				if err := s.revoker.KickFromGroup(ctx, group.ChatID, telegramUserID, KickReasonBlocklist); err != nil {
+					if skipReason, isSkip := KickSkipReasonOf(err); isSkip && skipReason == KickSkipReasonTargetAdmin {
+						s.emitBlocklistEnforcement(ctx, creatorID, "skipped_target_admin", 1)
+						s.log.Warn("blocklist kick skipped for group admin", "creator_id", creatorID, "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
+						continue
+					}
+					s.emitBlocklistEnforcement(ctx, creatorID, outcomeFailed, 1)
+					enforceErrs = append(enforceErrs, fmt.Errorf("kick from group %d: %w", group.ChatID, err))
+					continue
+				}
+			}
 			if trackedByGroup[group.ChatID][telegramUserID] {
 				if err := s.store.RemoveTrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
 					return fmt.Errorf("remove tracked group member: %w", err)
 				}
 				delete(trackedByGroup[group.ChatID], telegramUserID)
 			}
-			if s.revoker != nil {
-				if err := s.revoker.KickFromGroup(ctx, group.ChatID, telegramUserID, KickReasonBlocklist); err != nil {
-					return fmt.Errorf("kick from group: %w", err)
-				}
-			}
 			enforcedGroups++
 		}
-		s.emitBlocklistEnforcement(ctx, creatorID, "ok", enforcedGroups)
+		if enforcedGroups > 0 {
+			s.emitBlocklistEnforcement(ctx, creatorID, "ok", enforcedGroups)
+		}
 	}
-	return nil
+	return errors.Join(enforceErrs...)
 }
 
 func (s *CreatorBlocklistService) enforceBlockedUser(ctx context.Context, creatorID string, groups []ManagedGroup, twitchUserID string) error {
@@ -311,19 +321,29 @@ func (s *CreatorBlocklistService) enforceBlockedUser(ctx context.Context, creato
 		return nil
 	}
 	enforcedGroups := 0
+	var enforceErrs []error
 	for _, group := range groups {
+		if s.revoker != nil {
+			if err := s.revoker.KickFromGroup(ctx, group.ChatID, telegramUserID, KickReasonBlocklist); err != nil {
+				if skipReason, isSkip := KickSkipReasonOf(err); isSkip && skipReason == KickSkipReasonTargetAdmin {
+					s.emitBlocklistEnforcement(ctx, creatorID, "skipped_target_admin", 1)
+					s.log.Warn("blocklist kick skipped for group admin", "creator_id", creatorID, "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", err)
+					continue
+				}
+				s.emitBlocklistEnforcement(ctx, creatorID, outcomeFailed, 1)
+				enforceErrs = append(enforceErrs, fmt.Errorf("kick from group %d: %w", group.ChatID, err))
+				continue
+			}
+		}
 		if err := s.store.RemoveTrackedGroupMember(ctx, group.ChatID, telegramUserID); err != nil {
 			return fmt.Errorf("remove tracked group member: %w", err)
 		}
-		if s.revoker != nil {
-			if err := s.revoker.KickFromGroup(ctx, group.ChatID, telegramUserID, KickReasonBlocklist); err != nil {
-				return fmt.Errorf("kick from group: %w", err)
-			}
-		}
 		enforcedGroups++
 	}
-	s.emitBlocklistEnforcement(ctx, creatorID, "ok", enforcedGroups)
-	return nil
+	if enforcedGroups > 0 {
+		s.emitBlocklistEnforcement(ctx, creatorID, "ok", enforcedGroups)
+	}
+	return errors.Join(enforceErrs...)
 }
 
 func (s *CreatorBlocklistService) clearPendingGrace(ctx context.Context, creatorID, twitchUserID string) {

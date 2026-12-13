@@ -270,8 +270,12 @@ func TestCreatorMetricsTaskContinuesOnCreatorError(t *testing.T) {
 		logger: slog.New(slog.DiscardHandler),
 	}
 
-	if err := task.Run(t.Context()); err != nil {
-		t.Fatalf("Run() error = %v", err)
+	err := task.Run(t.Context())
+	if !errors.Is(err, core.ErrPartialReconcile) {
+		t.Fatalf("Run() error = %v, want ErrPartialReconcile", err)
+	}
+	if got := task.Classify(err); got != "partial_failure" {
+		t.Fatalf("Classify() = %q, want partial_failure", got)
 	}
 	if _, ok := sink.snapshots["bad"]; !ok {
 		t.Fatalf("expected info snapshot for bad creator")
@@ -281,6 +285,65 @@ func TestCreatorMetricsTaskContinuesOnCreatorError(t *testing.T) {
 	}
 	if got := sink.snapshots["good"]; got.byPolicy[string(core.GroupPolicyObserve)] != 1 || got.byLanguage["en"] != 1 {
 		t.Fatalf("good settings snapshot = %+v", got)
+	}
+}
+
+func TestCreatorMetricsTaskPreservesPreviousGaugesAndResetsAfterReads(t *testing.T) {
+	t.Parallel()
+
+	failBad := false
+	sink := &creatorMetricsSinkStub{}
+	resetSeenDuringRead := false
+	taskIface := NewCreatorMetricsTask(
+		creatorMetricsStoreStub{
+			listCreatorsFn: func(context.Context) ([]core.Creator, error) {
+				return []core.Creator{
+					{ID: "c1", TwitchDisplayName: "One", TwitchLogin: "one"},
+					{ID: "c2", TwitchDisplayName: "Two", TwitchLogin: "two"},
+				}, nil
+			},
+			listManagedGroupsFn: func(_ context.Context, creatorID string) ([]core.ManagedGroup, error) {
+				if sink.resetCalls > 0 && !failBad {
+					resetSeenDuringRead = true
+				}
+				if failBad && creatorID == "c1" {
+					return nil, errors.New("transient redis timeout")
+				}
+				return []core.ManagedGroup{{ChatID: 101, CreatorID: creatorID, Policy: core.GroupPolicyKick, Language: "en"}}, nil
+			},
+			subscriberCountFn:     func(context.Context, string) (int64, error) { return 9, nil },
+			blockedUserCountFn:    func(context.Context, string) (int64, error) { return 0, nil },
+			trackedGroupCountFn:   func(context.Context, int64) (int, error) { return 4, nil },
+			untrackedGroupCountFn: func(context.Context, int64) (int, error) { return 1, nil },
+		},
+		sink,
+		slog.New(slog.DiscardHandler),
+	)
+
+	if err := taskIface.Run(t.Context()); err != nil {
+		t.Fatalf("first Run() error = %v", err)
+	}
+	if resetSeenDuringRead {
+		t.Fatal("ResetCreatorSnapshotMetrics() was called before Redis reads finished")
+	}
+	if got := sink.snapshots["c1"]; got.subscribers != 9 || got.tracked != 4 || got.managed != 1 {
+		t.Fatalf("initial c1 snapshot = %+v", got)
+	}
+
+	// Second run fails on c1: must report partial_failure while preserving c1's gauges.
+	failBad = true
+	err := taskIface.Run(t.Context())
+	if !errors.Is(err, core.ErrPartialReconcile) {
+		t.Fatalf("second Run() error = %v, want ErrPartialReconcile", err)
+	}
+	if got := taskIface.Classify(err); got != "partial_failure" {
+		t.Fatalf("Classify() = %q, want partial_failure", got)
+	}
+	if got := sink.snapshots["c1"]; got.subscribers != 9 || got.tracked != 4 || got.managed != 1 {
+		t.Fatalf("c1 snapshot after transient error = %+v, want preserved previous gauges", got)
+	}
+	if got := sink.snapshots["c2"]; got.subscribers != 9 || got.tracked != 4 || got.managed != 1 {
+		t.Fatalf("c2 snapshot after c1 error = %+v", got)
 	}
 }
 

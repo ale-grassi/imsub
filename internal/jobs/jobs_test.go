@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -941,6 +942,64 @@ func TestKickPolicyTaskContinuesAndReportsPartialFailure(t *testing.T) {
 	}
 	if len(removed) != 1 || removed[0] != 11 {
 		t.Fatalf("removed = %#v, want only successfully kicked member cleaned up (failed one must stay for retry)", removed)
+	}
+}
+
+func TestKickPolicyTaskHandlesKickSkippedReasons(t *testing.T) {
+	t.Parallel()
+
+	kicker := groupKickerFunc(func(_ context.Context, _, telegramUserID int64, _ core.KickReason) error {
+		switch telegramUserID {
+		case 10:
+			return &core.KickSkippedError{Reason: core.KickSkipReasonNoRights, Err: errors.New("not enough rights")}
+		case 11:
+			return &core.KickSkippedError{Reason: core.KickSkipReasonTargetAdmin, Err: errors.New("user is an administrator")}
+		default:
+			return nil
+		}
+	})
+	var removed []int64
+	store := newGracePolicyFakeStore()
+	store.listManagedGroups = func(context.Context) ([]core.ManagedGroup, error) {
+		return []core.ManagedGroup{{ChatID: 100, Policy: core.GroupPolicyKick}}, nil
+	}
+	store.listUntracked = func(_ context.Context, _ int64) ([]core.UntrackedGroupMember, error) {
+		return []core.UntrackedGroupMember{
+			{ChatID: 100, TelegramUserID: 10},
+			{ChatID: 100, TelegramUserID: 11},
+			{ChatID: 100, TelegramUserID: 12},
+		}, nil
+	}
+	store.removeUntracked = func(_ context.Context, _, telegramUserID int64) error {
+		removed = append(removed, telegramUserID)
+		return nil
+	}
+
+	taskIface := NewKickPolicyTask(store, kicker, nil, slog.New(slog.DiscardHandler))
+	task, ok := taskIface.(kickPolicyTask)
+	if !ok {
+		t.Fatalf("NewKickPolicyTask() type = %T, want kickPolicyTask", taskIface)
+	}
+	err := task.Run(t.Context())
+	if !errors.Is(err, core.ErrPartialReconcile) {
+		t.Fatalf("Run() error = %v, want ErrPartialReconcile for no_rights skip", err)
+	}
+	if got := task.Classify(err); got != "partial_failure" {
+		t.Fatalf("Classify() = %q, want partial_failure", got)
+	}
+	// User 10 (no_rights) MUST remain untracked; user 11 (target_admin) and 12 (kicked) are removed.
+	if !slices.Equal(removed, []int64{11, 12}) {
+		t.Fatalf("removed = %v, want [11 12] (user 10 must stay untracked on no_rights)", removed)
+	}
+	report := task.Report()
+	if report["skipped_no_rights"] != 1 {
+		t.Fatalf("report[skipped_no_rights] = %d, want 1", report["skipped_no_rights"])
+	}
+	if report["skipped_target_admin"] != 1 {
+		t.Fatalf("report[skipped_target_admin] = %d, want 1", report["skipped_target_admin"])
+	}
+	if report["kicked"] != 1 {
+		t.Fatalf("report[kicked] = %d, want 1", report["kicked"])
 	}
 }
 

@@ -66,6 +66,7 @@ type Metrics struct {
 	redisReadCache          *prometheus.CounterVec
 	dumpJournalReplays      *prometheus.CounterVec
 	twitchHelixRetries      *prometheus.CounterVec
+	twitchTokenRevokes      *prometheus.CounterVec
 	creatorTokenRefresh     *prometheus.CounterVec
 	creatorBlocklistSync    *prometheus.CounterVec
 	creatorBlockEnforce     *prometheus.CounterVec
@@ -378,6 +379,13 @@ func New() *Metrics {
 			},
 			[]string{"reason"},
 		),
+		twitchTokenRevokes: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "imsub_twitch_token_revoke_total",
+				Help: "Twitch OAuth token revocation attempts by token kind and result.",
+			},
+			[]string{"kind", "result"},
+		),
 		creatorTokenRefresh: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "imsub_creator_token_refresh_total",
@@ -593,7 +601,7 @@ func New() *Metrics {
 		}, []string{"result"}),
 		startupCount: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "imsub_startup_count_total",
-			Help: "Total number of startup attempts by result. Counts every process boot that reaches the readiness step.",
+			Help: "Total number of startups observed after the metrics listener is serving (only tracks result=ok reliably; failed boots are counted from logs).",
 		}, []string{"result"}),
 	}
 
@@ -640,6 +648,7 @@ func New() *Metrics {
 		m.redisReadCache,
 		m.dumpJournalReplays,
 		m.twitchHelixRetries,
+		m.twitchTokenRevokes,
 		m.creatorTokenRefresh,
 		m.creatorBlocklistSync,
 		m.creatorBlockEnforce,

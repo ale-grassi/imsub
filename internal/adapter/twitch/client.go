@@ -186,6 +186,9 @@ func (c *Client) postOAuthToken(ctx context.Context, values url.Values, endpoint
 		if readErr != nil {
 			return core.TokenResponse{}, fmt.Errorf("%w: status %d: read body: %w", endpointErr, resp.StatusCode, readErr)
 		}
+		if errors.Is(endpointErr, errTokenRefresh) && isInvalidRefreshTokenResponse(resp.StatusCode, body) {
+			return core.TokenResponse{}, fmt.Errorf("%w: %w: status %d: %s", endpointErr, core.ErrTokenAlreadyInvalid, resp.StatusCode, body)
+		}
 		return core.TokenResponse{}, fmt.Errorf("%w: status %d: %s", endpointErr, resp.StatusCode, body)
 	}
 
@@ -361,12 +364,43 @@ func (c *Client) RevokeToken(ctx context.Context, token string) error {
 	if readErr != nil {
 		return fmt.Errorf("%w: status %d: read body: %w", errTokenRevoke, resp.StatusCode, readErr)
 	}
-	// Twitch returns HTTP 400 with "Invalid token" when the access or refresh
-	// token is already expired or revoked — the desired postcondition already holds.
-	if resp.StatusCode == http.StatusBadRequest && strings.Contains(strings.ToLower(body), "invalid token") {
-		return nil
+	// Twitch returns HTTP 400 with "Invalid token" (or "token Invalid token")
+	// when the token is expired, already revoked, or unsupported by /oauth2/revoke.
+	// Return a typed sentinel so callers can distinguish an already-invalid access
+	// token (and refresh+revoke if a live refresh token exists) from real failures.
+	if isInvalidTokenRevokeResponse(resp.StatusCode, body) {
+		return fmt.Errorf("%w: status %d: %s", core.ErrTokenAlreadyInvalid, resp.StatusCode, body)
 	}
 	return fmt.Errorf("%w: status %d: %s", errTokenRevoke, resp.StatusCode, body)
+}
+
+func isInvalidTokenRevokeResponse(statusCode int, body string) bool {
+	if statusCode != http.StatusBadRequest {
+		return false
+	}
+	var errResp struct {
+		Status  int    `json:"status"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(body), &errResp); err != nil {
+		return false
+	}
+	msg := strings.ToLower(strings.TrimSpace(errResp.Message))
+	return msg == "invalid token" || msg == "token invalid token"
+}
+
+func isInvalidRefreshTokenResponse(statusCode int, body string) bool {
+	if statusCode != http.StatusBadRequest {
+		return false
+	}
+	var errResp struct {
+		Status  int    `json:"status"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(body), &errResp); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(errResp.Message), "invalid refresh token")
 }
 
 // RefreshToken implements the core.TwitchAPI interface.

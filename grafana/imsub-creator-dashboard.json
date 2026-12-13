@@ -98,8 +98,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_managed_groups{creator_id=\"$creator_id\"}",
-          "refId": "A"
+          "expr": "max(imsub_creator_managed_groups{app=\"$app\",creator_id=\"$creator_id\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "Managed Groups",
@@ -152,8 +154,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_subscribers{creator_id=\"$creator_id\"}",
-          "refId": "A"
+          "expr": "max(imsub_creator_subscribers{app=\"$app\",creator_id=\"$creator_id\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "Subscribers",
@@ -206,8 +210,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_blocked_users{creator_id=\"$creator_id\"}",
-          "refId": "A"
+          "expr": "max(imsub_creator_blocked_users{app=\"$app\",creator_id=\"$creator_id\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "Blocked Users",
@@ -260,8 +266,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_tracked_members{creator_id=\"$creator_id\"}",
-          "refId": "A"
+          "expr": "max(imsub_creator_tracked_members{app=\"$app\",creator_id=\"$creator_id\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "Tracked Members",
@@ -314,8 +322,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_untracked_members{creator_id=\"$creator_id\"}",
-          "refId": "A"
+          "expr": "max(imsub_creator_untracked_members{app=\"$app\",creator_id=\"$creator_id\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "Untracked Members",
@@ -384,8 +394,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_reconnect_required{creator_id=\"$creator_id\"}",
-          "refId": "A"
+          "expr": "max(imsub_creator_reconnect_required{app=\"$app\",creator_id=\"$creator_id\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ],
       "title": "Reconnect Required",
@@ -443,9 +455,11 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_group_policy_groups{creator_id=\"$creator_id\"}",
+          "expr": "max by (policy) (imsub_creator_group_policy_groups{app=\"$app\",creator_id=\"$creator_id\"})",
           "legendFormat": "{{policy}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -501,9 +515,11 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_group_language_groups{creator_id=\"$creator_id\"}",
+          "expr": "max by (language) (imsub_creator_group_language_groups{app=\"$app\",creator_id=\"$creator_id\"})",
           "legendFormat": "{{language}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -559,9 +575,11 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_subscription_end_grace{creator_id=\"$creator_id\"}",
+          "expr": "max by (grace) (imsub_creator_subscription_end_grace{app=\"$app\",creator_id=\"$creator_id\"})",
           "legendFormat": "{{grace}}",
-          "refId": "A"
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -630,8 +648,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creator_blocklist_sync_enabled{creator_id=\"$creator_id\"}",
-          "refId": "A"
+          "expr": "max(imsub_creator_blocklist_sync_enabled{app=\"$app\",creator_id=\"$creator_id\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -696,8 +716,10 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "clamp_min(time() - imsub_creator_last_ban_sync_timestamp_seconds{creator_id=\"$creator_id\"}, 0) or on() vector(-1)",
-          "refId": "A"
+          "expr": "clamp_min(time() - max(imsub_creator_last_ban_sync_timestamp_seconds{app=\"$app\",creator_id=\"$creator_id\"}), 0) or on() vector(-1)",
+          "refId": "A",
+          "instant": true,
+          "range": false
         }
       ]
     },
@@ -747,19 +769,19 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_creator_token_refresh_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_creator_token_refresh_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "{{result}}",
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_creator_blocklist_sync_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_creator_blocklist_sync_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "blocklist_sync {{result}}",
           "refId": "B"
         },
         {
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_creator_blocklist_enforcement_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_creator_blocklist_enforcement_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "blocklist_enforcement {{result}}",
           "refId": "C"
         }
@@ -800,19 +822,19 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum by (from, to) (increase(imsub_creator_auth_state_transitions_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (from, to) (increase(imsub_creator_auth_state_transitions_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "{{from}} -> {{to}}",
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_creator_reconnect_notifications_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_creator_reconnect_notifications_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "reconnect_notice {{result}}",
           "refId": "B"
         },
         {
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_creator_activation_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_creator_activation_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "activation {{result}}",
           "refId": "C"
         }
@@ -880,7 +902,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{creator_id=\"$creator_id\",subscription_type=\"channel.subscribe\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",creator_id=\"$creator_id\",subscription_type=\"channel.subscribe\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -936,7 +958,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{creator_id=\"$creator_id\",subscription_type=\"channel.subscription.end\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",creator_id=\"$creator_id\",subscription_type=\"channel.subscription.end\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -992,7 +1014,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{creator_id=\"$creator_id\",subscription_type=\"channel.ban\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",creator_id=\"$creator_id\",subscription_type=\"channel.ban\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -1048,7 +1070,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{creator_id=\"$creator_id\",subscription_type=\"channel.unban\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",creator_id=\"$creator_id\",subscription_type=\"channel.unban\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -1103,7 +1125,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{creator_id=\"$creator_id\",result=\"ok\"}[$__rate_interval]))",
+          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",creator_id=\"$creator_id\",result=\"ok\"}[$__rate_interval]))",
           "legendFormat": "{{subscription_type}}",
           "range": true,
           "refId": "A"
@@ -1159,7 +1181,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{creator_id=\"$creator_id\",result=\"failed\"}[$__rate_interval]))",
+          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",creator_id=\"$creator_id\",result=\"failed\"}[$__rate_interval]))",
           "legendFormat": "{{subscription_type}}",
           "range": true,
           "refId": "A"
@@ -1215,13 +1237,13 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_creator_oauth_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_creator_oauth_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "oauth {{result}}",
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_creator_status_total{creator_id=\"$creator_id\"}[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_creator_status_total{app=\"$app\",creator_id=\"$creator_id\"}[$__rate_interval]))",
           "legendFormat": "status {{result}}",
           "refId": "B"
         }
@@ -1258,6 +1280,33 @@
       {
         "current": {
           "selected": false,
+          "text": "imsub",
+          "value": "imsub"
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "definition": "label_values(fly_instance_up, app)",
+        "hide": 0,
+        "includeAll": false,
+        "label": "App",
+        "multi": false,
+        "name": "app",
+        "options": [],
+        "query": {
+          "query": "label_values(fly_instance_up, app)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 2,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {
+          "selected": false,
           "text": "",
           "value": ""
         },
@@ -1265,7 +1314,7 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "label_values(imsub_creator_info, display_name)",
+        "definition": "label_values(imsub_creator_info{app=\"$app\"}, display_name)",
         "hide": 0,
         "includeAll": false,
         "label": "Creator",
@@ -1274,7 +1323,7 @@
         "options": [],
         "query": {
           "qryType": 1,
-          "query": "label_values(imsub_creator_info, display_name)",
+          "query": "label_values(imsub_creator_info{app=\"$app\"}, display_name)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 1,
@@ -1292,7 +1341,7 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "label_values(imsub_creator_info{display_name=\"$creator\"}, creator_id)",
+        "definition": "label_values(imsub_creator_info{app=\"$app\",display_name=\"$creator\"}, creator_id)",
         "hide": 2,
         "includeAll": false,
         "label": "Creator ID",
@@ -1301,7 +1350,7 @@
         "options": [],
         "query": {
           "qryType": 1,
-          "query": "label_values(imsub_creator_info{display_name=\"$creator\"}, creator_id)",
+          "query": "label_values(imsub_creator_info{app=\"$app\",display_name=\"$creator\"}, creator_id)",
           "refId": "PrometheusVariableQueryEditor-VariableQuery"
         },
         "refresh": 1,
@@ -1319,6 +1368,6 @@
   "timezone": "",
   "title": "ImSub Creator Dashboard",
   "uid": "imsub-creator",
-  "version": 2,
+  "version": 3,
   "weekStart": ""
 }

@@ -1,12 +1,20 @@
 package redis
 
 import (
+	"context"
+	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"imsub/internal/core"
+	"imsub/internal/events"
+
+	goredis "github.com/redis/go-redis/v9"
 )
 
 func TestTrackedAndUntrackedMemberCachesServeReadsAndSkipNoOpWrites(t *testing.T) {
@@ -383,7 +391,9 @@ func TestCleanupJobsGraceDueUsersCountTokensAndTwitchToTgCaches(t *testing.T) {
 	}
 
 	// 3b. Negative twitch_to_tg cache avoids repeated Redis misses for unlinked
-	// Twitch users and invalidates immediately when the user later links.
+	// Twitch users on the single-ID path and invalidates immediately when the
+	// user later links. Batch lookups honor cached negatives without populating
+	// new negatives (so large hourly blocklists cannot thrash the cache).
 	obsNeg := &countingObserver{}
 	s.SetCommandObserver(obsNeg)
 	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-42"); err != nil || ok {
@@ -395,17 +405,17 @@ func TestCleanupJobsGraceDueUsersCountTokensAndTwitchToTgCaches(t *testing.T) {
 	if total := obsNeg.total(); total != 0 {
 		t.Fatalf("redis commands on cached negative twitch_to_tg = %d (%v), want 0", total, obsNeg.counts)
 	}
-	// Batch lookup caches misses too.
+	// Batch lookup does NOT populate the negative cache for unlinked IDs.
 	if resolved, err := s.ResolveTelegramUserIDsByTwitch(ctx, []string{"tw-unlinked-batch"}); err != nil || len(resolved) != 0 {
 		t.Fatalf("cold negative batch = (%+v, %v), want empty", resolved, err)
 	}
 	obsNegBatch := &countingObserver{}
 	s.SetCommandObserver(obsNegBatch)
 	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-unlinked-batch"); err != nil || ok {
-		t.Fatalf("cached negative after batch = (%t, %v), want false", ok, err)
+		t.Fatalf("single lookup after batch miss = (%t, %v), want false", ok, err)
 	}
-	if total := obsNegBatch.total(); total != 0 {
-		t.Fatalf("redis commands after batch negative cache = %d (%v), want 0", total, obsNegBatch.counts)
+	if obsNegBatch.counts["get"] != 1 {
+		t.Fatalf("redis get commands after batch miss = %d (%v), want 1 (batch must not cache negatives)", obsNegBatch.counts["get"], obsNegBatch.counts)
 	}
 	// Linking immediately invalidates the negative cache entry.
 	if _, err := s.SaveUserIdentityOnly(ctx, 42, "tw-42", "alice", "Alice", "en"); err != nil {
@@ -740,5 +750,207 @@ func TestIsTrackedGroupMembersPipelinesColdAndOversizedGroups(t *testing.T) {
 	}
 	if obs.counts["smembers"] != 1 || obs.counts["sismember"] != 1 {
 		t.Fatalf("pipelined batch commands = %v, want 1 smembers (-4002) and 1 sismember (-4003)", obs.counts)
+	}
+}
+
+func TestTwitchToTgBatchAndNegativesDoNotEvictPositive(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	if _, err := s.SaveUserIdentityOnly(ctx, 777, "tw-pos", "pos", "Pos", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly failed: %v", err)
+	}
+	if tgID, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-pos"); err != nil || !ok || tgID != 777 {
+		t.Fatalf("warm positive = (%d, %t, %v), want (777, true, nil)", tgID, ok, err)
+	}
+
+	// Overflow >maxCachedTwitchToTgEntries unlinked IDs via the batch path.
+	batchIDs := make([]string, maxCachedTwitchToTgEntries+500)
+	for i := range batchIDs {
+		batchIDs[i] = "tw-batch-missing-" + strconv.Itoa(i)
+	}
+	resolved, err := s.ResolveTelegramUserIDsByTwitch(ctx, batchIDs)
+	if err != nil {
+		t.Fatalf("ResolveTelegramUserIDsByTwitch failed: %v", err)
+	}
+	if len(resolved) != 0 {
+		t.Fatalf("batch resolved = %d, want 0", len(resolved))
+	}
+
+	// Also overflow the separate negative map via single-ID lookups.
+	gen := s.reads.twitchToTgLoadGen()
+	for i := range maxCachedTwitchToTgNegEntries + 500 {
+		s.reads.storeTwitchToTgNegative(gen, "tw-neg-flood-"+strconv.Itoa(i))
+	}
+
+	// The cached positive entry MUST still be served from memory with 0 Redis commands.
+	obs := &countingObserver{}
+	s.SetCommandObserver(obs)
+	if tgID, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-pos"); err != nil || !ok || tgID != 777 {
+		t.Fatalf("positive lookup after flood = (%d, %t, %v), want (777, true, nil)", tgID, ok, err)
+	}
+	if total := obs.total(); total != 0 {
+		t.Fatalf("redis commands for surviving positive = %d (%v), want 0", total, obs.counts)
+	}
+}
+
+type delayGetHook struct {
+	targetKey string
+	entered   chan struct{}
+	release   chan struct{}
+	tripped   atomic.Bool
+}
+
+func (h *delayGetHook) DialHook(next goredis.DialHook) goredis.DialHook { return next }
+
+func (h *delayGetHook) ProcessHook(next goredis.ProcessHook) goredis.ProcessHook {
+	return func(ctx context.Context, cmd goredis.Cmder) error {
+		args := cmd.Args()
+		if len(args) >= 2 && strings.EqualFold(fmt.Sprint(args[0]), "get") && fmt.Sprint(args[1]) == h.targetKey {
+			// Execute GET against Redis FIRST (so it sees redis.Nil before SaveUserIdentityOnly runs),
+			// then pause ONLY the first GET before returning so SaveUserIdentityOnly bumps twitchToTgGen mid-flight.
+			err := next(ctx, cmd)
+			if h.tripped.CompareAndSwap(false, true) {
+				close(h.entered)
+				<-h.release
+			}
+			return err
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func (h *delayGetHook) ProcessPipelineHook(next goredis.ProcessPipelineHook) goredis.ProcessPipelineHook {
+	return next
+}
+
+func TestTwitchToTgConcurrentReadRacingSaveDoesNotLeaveStaleNegative(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+	hook := &delayGetHook{
+		targetKey: keyTwitchToTelegram("tw-race"),
+		entered:   make(chan struct{}),
+		release:   make(chan struct{}),
+	}
+	s.rdb.AddHook(hook)
+
+	type res struct {
+		id  int64
+		ok  bool
+		err error
+	}
+	done := make(chan res, 1)
+	go func() {
+		id, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-race")
+		done <- res{id: id, ok: ok, err: err}
+	}()
+
+	<-hook.entered
+	if _, err := s.SaveUserIdentityOnly(ctx, 909, "tw-race", "racer", "Racer", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly during race failed: %v", err)
+	}
+	close(hook.release)
+
+	first := <-done
+	if first.err != nil {
+		t.Fatalf("racing ResolveTelegramUserIDByTwitch error = %v", first.err)
+	}
+	// The racing GET returned redis.Nil from before SaveUserIdentityOnly,
+	// but its stale negative store MUST have been dropped due to generation bump.
+	if tgID, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-race"); err != nil || !ok || tgID != 909 {
+		t.Fatalf("post-race ResolveTelegramUserIDByTwitch = (%d, %t, %v), want (909, true, nil)", tgID, ok, err)
+	}
+}
+
+type readCacheEventSink struct {
+	mu   sync.Mutex
+	evts []events.Event
+}
+
+func (s *readCacheEventSink) Emit(_ context.Context, evt events.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.evts = append(s.evts, evt)
+}
+
+func (s *readCacheEventSink) outcomes(cache string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, e := range s.evts {
+		if e.Name == events.NameRedisReadCache && e.Fields["cache"] == cache {
+			out = append(out, e.Outcome)
+		}
+	}
+	return out
+}
+
+func TestTwitchToTgNegativeCacheExpiryAndErasure(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	s.reads.now = func() time.Time { return now }
+	sink := &readCacheEventSink{}
+	s.SetEventSink(sink)
+
+	// Cold miss stores a negative entry.
+	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-exp"); err != nil || ok {
+		t.Fatalf("cold miss = (%t, %v), want (false, nil)", ok, err)
+	}
+
+	// At 9m59s the negative entry is still valid (0 Redis commands, hit_negative outcome).
+	now = now.Add(twitchToTgNegativeCacheTTL - time.Second)
+	obs := &countingObserver{}
+	s.SetCommandObserver(obs)
+	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-exp"); err != nil || ok {
+		t.Fatalf("before expiry = (%t, %v), want (false, nil)", ok, err)
+	}
+	if obs.total() != 0 {
+		t.Fatalf("redis commands before 10m expiry = %d, want 0", obs.total())
+	}
+
+	// At exactly 10m00s the negative entry expires and hits Redis again.
+	now = now.Add(time.Second)
+	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-exp"); err != nil || ok {
+		t.Fatalf("at 10m expiry = (%t, %v), want (false, nil)", ok, err)
+	}
+	if obs.counts["get"] != 1 {
+		t.Fatalf("redis get commands at 10m expiry = %d, want 1", obs.counts["get"])
+	}
+
+	// Link, warm positive, erase via DeleteAllUserData, then verify lookup gives a fresh negative.
+	if _, err := s.SaveUserIdentityOnly(ctx, 505, "tw-exp", "exp", "Exp", "en"); err != nil {
+		t.Fatalf("SaveUserIdentityOnly failed: %v", err)
+	}
+	if tgID, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-exp"); err != nil || !ok || tgID != 505 {
+		t.Fatalf("after link = (%d, %t, %v), want (505, true, nil)", tgID, ok, err)
+	}
+	if err := s.DeleteAllUserData(ctx, 505); err != nil {
+		t.Fatalf("DeleteAllUserData failed: %v", err)
+	}
+	obsErase := &countingObserver{}
+	s.SetCommandObserver(obsErase)
+	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-exp"); err != nil || ok {
+		t.Fatalf("after erase = (%t, %v), want (false, nil)", ok, err)
+	}
+	if obsErase.counts["get"] != 1 {
+		t.Fatalf("redis get after erase = %d, want 1", obsErase.counts["get"])
+	}
+	if _, ok, err := s.ResolveTelegramUserIDByTwitch(ctx, "tw-exp"); err != nil || ok {
+		t.Fatalf("fresh negative repeat = (%t, %v), want (false, nil)", ok, err)
+	}
+	if obsErase.counts["get"] != 1 {
+		t.Fatalf("redis get after fresh negative cached = %d, want 1", obsErase.counts["get"])
+	}
+
+	outcomes := sink.outcomes("twitch_to_tg")
+	if !slices.Contains(outcomes, "hit_negative") {
+		t.Fatalf("twitch_to_tg read cache outcomes = %v, want hit_negative recorded", outcomes)
 	}
 }

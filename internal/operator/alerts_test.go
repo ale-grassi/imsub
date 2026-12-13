@@ -63,6 +63,8 @@ func TestAlertSinkFiltersHighSignalEventsAndEscapesHTML(t *testing.T) {
 		{Name: events.NameTelegramKickAction, Outcome: "ok", Fields: map[string]string{"reason": "group_policy"}},
 		{Name: events.NameTelegramAPIError, Fields: map[string]string{"method": "send_message", "reason": "forbidden"}},
 		{Name: events.NameTelegramAPIError, Fields: map[string]string{"method": "edit_message_text", "reason": "bad_request"}},
+		{Name: events.NameTelegramAPIError, Fields: map[string]string{"method": "ban_chat_member", "reason": "not_member"}},
+		{Name: events.NameTelegramAPIError, Fields: map[string]string{"method": "ban_chat_member", "reason": "target_admin"}},
 		{Name: events.NameOAuthCallback, Outcome: "success", Fields: map[string]string{"mode": "viewer"}},
 		{Name: events.NameOAuthCallback, Outcome: "success", Fields: map[string]string{"mode": "creator"}},
 		{Name: events.NameOAuthCallback, Outcome: "scope_missing", Fields: map[string]string{"mode": "creator"}},

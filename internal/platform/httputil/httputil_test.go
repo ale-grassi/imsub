@@ -203,18 +203,23 @@ func TestRouteLabel(t *testing.T) {
 			want: "/users/{id}",
 		},
 		{
-			name: "path_fallback",
+			name: "unmatched_get_returns_constant",
 			req:  httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/path", nil),
-			want: "/path",
+			want: unmatchedLabel,
 		},
 		{
-			name: "empty_path",
+			name: "unmatched_post_returns_constant",
+			req:  httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/wp-login.php", nil),
+			want: unmatchedLabel,
+		},
+		{
+			name: "empty_path_unmatched",
 			req: func() *http.Request {
 				r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 				r.URL.Path = " "
 				return r
 			}(),
-			want: unknownLabel,
+			want: unmatchedLabel,
 		},
 	}
 

@@ -571,6 +571,23 @@ func (s memberPolicySweep) run(ctx context.Context) error {
 				continue
 			}
 			if err := s.kicker.KickFromGroup(ctx, group.ChatID, member.TelegramUserID, s.kickReason); err != nil {
+				if skipReason, ok := core.KickSkipReasonOf(err); ok {
+					s.counts.inc("skipped_" + string(skipReason))
+					if skipReason == core.KickSkipReasonTargetAdmin {
+						if rmErr := s.store.RemoveUntrackedGroupMember(ctx, group.ChatID, member.TelegramUserID); rmErr != nil {
+							partialErrs = append(partialErrs, fmt.Errorf("remove untracked group member %d from %d: %w", member.TelegramUserID, group.ChatID, rmErr))
+							s.counts.inc("errors")
+							s.logger.Warn(s.logPrefix+" untracked cleanup failed", "chat_id", group.ChatID, "telegram_user_id", member.TelegramUserID, "error", rmErr)
+							continue
+						}
+						s.counts.inc("removed")
+						continue
+					}
+					// Keep the untracked record when the bot lacks rights or the kick was rejected for
+					// another non-admin reason so the member is retried once rights are restored.
+					partialErrs = append(partialErrs, fmt.Errorf("kick unverified member %d from %d: %w", member.TelegramUserID, group.ChatID, err))
+					continue
+				}
 				partialErrs = append(partialErrs, fmt.Errorf("kick unverified member %d from %d: %w", member.TelegramUserID, group.ChatID, err))
 				s.counts.inc("errors")
 				s.logger.Warn(s.logPrefix+" kick failed", "chat_id", group.ChatID, "telegram_user_id", member.TelegramUserID, "error", err)

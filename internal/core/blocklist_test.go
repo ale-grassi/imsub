@@ -187,10 +187,14 @@ func (f *blocklistFakeTwitch) DeleteEventSub(context.Context, string) error {
 
 type blocklistFakeRevoker struct {
 	kicked []int64
+	kickFn func(ctx context.Context, groupChatID, telegramUserID int64, reason KickReason) error
 }
 
-func (f *blocklistFakeRevoker) KickFromGroup(_ context.Context, groupChatID int64, _ int64, _ KickReason) error {
+func (f *blocklistFakeRevoker) KickFromGroup(ctx context.Context, groupChatID int64, telegramUserID int64, reason KickReason) error {
 	f.kicked = append(f.kicked, groupChatID)
+	if f.kickFn != nil {
+		return f.kickFn(ctx, groupChatID, telegramUserID, reason)
+	}
 	return nil
 }
 
@@ -455,5 +459,58 @@ func TestCreatorBlocklistSyncNotifiesReconnectOnTokenRefreshFailure(t *testing.T
 	}
 	if !hasTransition || !hasNotice {
 		t.Fatalf("observer events = %+v, want auth transition and ok reconnect notice", observer.events)
+	}
+}
+
+func TestCreatorBlocklistEnforcementHandlesKickSkipped(t *testing.T) {
+	t.Parallel()
+
+	store := &blocklistFakeStore{
+		managedGroups:   []ManagedGroup{{ChatID: 1001}, {ChatID: 1002}},
+		resolveByTwitch: map[string]int64{"tw-admin": 77, "tw-normal": 78},
+		trackedByGroup: map[int64]map[int64]bool{
+			1001: {77: true, 78: true},
+			1002: {77: true, 78: true},
+		},
+	}
+	observer := &blocklistFakeObserver{}
+	revoker := &blocklistFakeRevoker{
+		kickFn: func(_ context.Context, groupChatID, telegramUserID int64, _ KickReason) error {
+			if telegramUserID == 77 {
+				return &KickSkippedError{Reason: KickSkipReasonTargetAdmin, Err: errors.New("admin")}
+			}
+			if groupChatID == 1001 {
+				return &KickSkippedError{Reason: KickSkipReasonNoRights, Err: errors.New("no rights")}
+			}
+			return nil
+		},
+	}
+	svc := NewCreatorBlocklistService(store, &blocklistFakeTwitch{
+		listBannedFn: func(_ context.Context, _, _, _ string) ([]string, string, error) {
+			return []string{"tw-admin", "tw-normal"}, "", nil
+		},
+	}, revoker, nil)
+	svc.SetObserver(observer)
+
+	_, err := svc.SyncCreatorBlocklist(t.Context(), Creator{
+		ID:                   "creator-1",
+		AccessToken:          "token",
+		BlocklistSyncEnabled: true,
+	})
+	if err == nil {
+		t.Fatal("SyncCreatorBlocklist() error = nil, want error from no_rights skip")
+	}
+	// Only user 78 in group 1002 was kicked successfully, so only group 1002 should be untracked.
+	if !slices.Equal(store.removedTrackedGroupIDs, []int64{1002}) {
+		t.Fatalf("removed tracked groups = %v, want [1002]", store.removedTrackedGroupIDs)
+	}
+	outcomes := make(map[string]int)
+	for _, evt := range observer.events {
+		if evt.Name == events.NameCreatorBlocklistEnforcement {
+			outcomes[evt.Outcome] += evt.Count
+		}
+	}
+	if outcomes["skipped_target_admin"] != 2 || outcomes["failed"] != 1 || outcomes["ok"] != 1 {
+		t.Fatalf("blocklist enforcement outcomes = %v, want skipped_target_admin=2 failed=1 ok=1", outcomes)
 	}
 }

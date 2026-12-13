@@ -239,7 +239,7 @@ func formatOperatorAlert(evt events.Event) (key, msg string, ok bool) {
 
 	case events.NameTelegramAPIError:
 		reason := fieldOrUnknown(evt.Fields, "reason")
-		if reason == "forbidden" || reason == "bad_request" {
+		if reason == "forbidden" || reason == "bad_request" || reason == "not_member" || reason == "target_admin" {
 			return "", "", false
 		}
 		method := fieldOrUnknown(evt.Fields, "method")

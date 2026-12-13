@@ -347,6 +347,11 @@ func (h backupTrackingHook) ProcessHook(next redis.ProcessHook) redis.ProcessHoo
 		err := next(ctx, cmd)
 		if err == nil {
 			h.trackCommand(ctx, cmd)
+		} else if !errors.Is(err, redis.Nil) {
+			// A failed write (e.g. a Lua script failing mid-way or a client
+			// timeout after the server committed) may have mutated Redis state.
+			// Conservatively invalidate affected in-process read caches.
+			h.invalidateCommandReadCache(ctx, cmd)
 		}
 		return err
 	}
@@ -358,6 +363,15 @@ func (h backupTrackingHook) ProcessPipelineHook(next redis.ProcessPipelineHook) 
 		h.trackCommands(ctx, cmds)
 		return err
 	}
+}
+
+func (h backupTrackingHook) invalidateCommandReadCache(ctx context.Context, cmd redis.Cmder) {
+	if h.store == nil || h.store.rdb == nil || readCacheInvalidationSkipped(ctx) {
+		return
+	}
+	dirty, deleted := touchedKeys(cmd)
+	h.store.invalidateReadCacheKeys(dirty)
+	h.store.invalidateReadCacheKeys(deleted)
 }
 
 func (h backupTrackingHook) trackCommand(ctx context.Context, cmd redis.Cmder) {
@@ -383,11 +397,21 @@ func (h backupTrackingHook) trackCommands(ctx context.Context, cmds []redis.Cmde
 	}
 	dirtySet := make(map[string]struct{})
 	deletedSet := make(map[string]struct{})
+	errDirtySet := make(map[string]struct{})
+	errDeletedSet := make(map[string]struct{})
 	for _, cmd := range cmds {
+		dirty, deleted := touchedKeys(cmd)
 		if cmd.Err() != nil {
+			if !errors.Is(cmd.Err(), redis.Nil) {
+				for _, key := range dirty {
+					errDirtySet[key] = struct{}{}
+				}
+				for _, key := range deleted {
+					errDeletedSet[key] = struct{}{}
+				}
+			}
 			continue
 		}
-		dirty, deleted := touchedKeys(cmd)
 		for _, key := range dirty {
 			dirtySet[key] = struct{}{}
 		}
@@ -398,6 +422,8 @@ func (h backupTrackingHook) trackCommands(ctx context.Context, cmds []redis.Cmde
 	dirty := mapKeys(dirtySet)
 	deleted := mapKeys(deletedSet)
 	if !readCacheInvalidationSkipped(ctx) {
+		h.store.invalidateReadCacheKeys(mapKeys(errDirtySet))
+		h.store.invalidateReadCacheKeys(mapKeys(errDeletedSet))
 		h.store.invalidateReadCacheKeys(dirty)
 		h.store.invalidateReadCacheKeys(deleted)
 	}

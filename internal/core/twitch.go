@@ -7,6 +7,10 @@ import (
 // ErrUnauthorized is returned when Twitch API replies with 401.
 var ErrUnauthorized = errors.New("twitch: unauthorized")
 
+// ErrTokenAlreadyInvalid is returned when Twitch OAuth reports that a token
+// is already expired, revoked, or otherwise invalid.
+var ErrTokenAlreadyInvalid = errors.New("twitch: token already invalid")
+
 const (
 	// ScopeChannelReadSubscriptions is the scope required to read channel subscribers.
 	ScopeChannelReadSubscriptions = "channel:read:subscriptions"

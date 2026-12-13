@@ -71,21 +71,23 @@ type Ports struct {
 // Graph holds the wired domain services, transport controllers, HTTP dependencies,
 // and background job schedules produced by Build.
 type Graph struct {
-	Bot               *telegrambot.Bot
-	TelegramBot       *telego.Bot
-	TelegramHandler   *telegohandler.BotHandler
-	TelegramLimiter   *ratelimit.RateLimiter
-	HTTPDeps          server.Dependencies
-	Schedules         []jobs.Schedule
-	Runner            *jobs.Runner
-	EventSub          *core.EventSubService
-	Bootstrap         *core.GroupBootstrapService
-	Blocklist         *core.CreatorBlocklistService
-	MemberTagSync     *core.MemberTagSyncService
-	OperatorAlerts    *operator.AlertSink
-	OperatorReadModel *operator.ReadModel
-	EventSink         events.EventSink
-	Metrics           *observability.Metrics
+	Bot                *telegrambot.Bot
+	TelegramBot        *telego.Bot
+	TelegramHandler    *telegohandler.BotHandler
+	TelegramLimiter    *ratelimit.RateLimiter
+	HTTPDeps           server.Dependencies
+	Schedules          []jobs.Schedule
+	Runner             *jobs.Runner
+	EventSub           *core.EventSubService
+	Bootstrap          *core.GroupBootstrapService
+	Blocklist          *core.CreatorBlocklistService
+	MemberTagSync      *core.MemberTagSyncService
+	OperatorAlerts     *operator.AlertSink
+	OperatorReadModel  *operator.ReadModel
+	EventSink          events.EventSink
+	Metrics            *observability.Metrics
+	ProductMetricsTask jobs.Task
+	CreatorMetricsTask jobs.Task
 
 	ownsLimiter bool
 }
@@ -260,6 +262,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	resetSvc := core.NewResetService(s, flowController.KickFromGroup, godAccess, logger)
 	resetSvc.SetEventSubCleaner(eventSubSvc)
 	resetSvc.SetTokenRevoker(ports.Twitch)
+	resetSvc.SetObserver(eventSink)
 	flowController.SetViewerAccessUseCase(viewerAccessUC)
 	flowController.SetResetUseCase(usecase.NewResetUseCase(resetSvc, eventSink))
 
@@ -387,22 +390,24 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	schedules := bindSchedules(DefaultScheduleSpecs(cfg.BackupInterval), tasks, ports.ScheduleJitter)
 
 	return &Graph{
-		Bot:               flowController,
-		TelegramBot:       tgBot,
-		TelegramHandler:   tgHandler,
-		TelegramLimiter:   tgLimiter,
-		HTTPDeps:          httpDeps,
-		Schedules:         schedules,
-		Runner:            jobRunner,
-		EventSub:          eventSubSvc,
-		Bootstrap:         groupBootstrapSvc,
-		Blocklist:         blocklistSvc,
-		MemberTagSync:     memberTagSyncSvc,
-		OperatorAlerts:    operatorAlerts,
-		OperatorReadModel: operatorReadModel,
-		EventSink:         eventSink,
-		Metrics:           metrics,
-		ownsLimiter:       ownsLimiter,
+		Bot:                flowController,
+		TelegramBot:        tgBot,
+		TelegramHandler:    tgHandler,
+		TelegramLimiter:    tgLimiter,
+		HTTPDeps:           httpDeps,
+		Schedules:          schedules,
+		Runner:             jobRunner,
+		EventSub:           eventSubSvc,
+		Bootstrap:          groupBootstrapSvc,
+		Blocklist:          blocklistSvc,
+		MemberTagSync:      memberTagSyncSvc,
+		OperatorAlerts:     operatorAlerts,
+		OperatorReadModel:  operatorReadModel,
+		EventSink:          eventSink,
+		Metrics:            metrics,
+		ProductMetricsTask: productMetricsTask,
+		CreatorMetricsTask: creatorMetricsTask,
+		ownsLimiter:        ownsLimiter,
 	}, nil
 }
 

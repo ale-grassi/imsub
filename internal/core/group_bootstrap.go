@@ -112,7 +112,7 @@ func (s *GroupBootstrapService) BootstrapGroup(ctx context.Context, group Manage
 			return sleepErr
 		}
 	}
-	s.emit(ctx, "failed", group, groupBootstrapCounts{}, len(s.retryDelays)+1)
+	s.emit(ctx, outcomeFailed, group, groupBootstrapCounts{}, len(s.retryDelays)+1)
 	return lastErr
 }
 
@@ -221,7 +221,7 @@ func classifyBootstrapError(err error) string {
 	if stage, ok := BootstrapStage(err); ok {
 		return stage
 	}
-	return "failed"
+	return outcomeFailed
 }
 
 func shouldSkipBootstrapMember(member TelegramMember, selfUserID int64) bool {

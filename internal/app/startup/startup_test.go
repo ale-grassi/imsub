@@ -1,6 +1,8 @@
 package startup
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"testing"
@@ -104,4 +106,25 @@ func TestRecorderNilSafe(t *testing.T) {
 		t.Errorf("nil Recorder Phase() error = %v, want %v", err, wantErr)
 	}
 	r.Ready("ok")
+}
+
+func TestRecorderReadyFailedEmitsStructuredLog(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	r := NewRecorderAt(logger, nil, time.Now().Add(-50*time.Millisecond))
+
+	r.Ready("failed")
+
+	var rec map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &rec); err != nil {
+		t.Fatalf("unmarshal json startup log %q: %v", buf.String(), err)
+	}
+	if rec["msg"] != "startup complete" {
+		t.Fatalf("log msg = %v, want \"startup complete\"", rec["msg"])
+	}
+	if rec["result"] != "failed" {
+		t.Fatalf("log result = %v, want \"failed\"", rec["result"])
+	}
 }
