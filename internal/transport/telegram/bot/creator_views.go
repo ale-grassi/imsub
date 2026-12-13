@@ -52,7 +52,7 @@ func buildCreatorPromptView(lang, authURL string, reconnect bool) sharedView {
 		opts: client.MessageOptions{
 			Markup: tu.InlineKeyboard(
 				tu.InlineKeyboardRow(ui.LinkButton(i18n.Translate(lang, openKey), authURL)),
-				tu.InlineKeyboardRow(ui.CopyLinkButton(i18n.Translate(lang, btnCopyLink), authURL)),
+				tu.InlineKeyboardRow(ui.CopyLinkButton(i18n.Translate(lang, btnCopyAuthLink), authURL)),
 			),
 		},
 	}
@@ -79,7 +79,7 @@ func buildCreatorReconnectFinalWarningView(lang, creatorLabel string, groupNames
 		opts: client.MessageOptions{
 			Markup: tu.InlineKeyboard(
 				tu.InlineKeyboardRow(ui.LinkButton(i18n.Translate(lang, btnReconnectCreator), authURL)),
-				tu.InlineKeyboardRow(ui.CopyLinkButton(i18n.Translate(lang, btnCopyLink), authURL)),
+				tu.InlineKeyboardRow(ui.CopyLinkButton(i18n.Translate(lang, btnCopyAuthLink), authURL)),
 			),
 		},
 	}
@@ -125,6 +125,31 @@ func buildCreatorLinkGroupPromptView(lang string) sharedView {
 	view := sharedScreenViewFromHTML(ui.TrustedHTML(i18n.Translate(lang, msgCreatorLinkGroupPromptHTML)), nil, nil, true)
 	view.opts.ReplyMarkup = keyboard
 	return view
+}
+
+func buildCreatorGroupPermissionsBlockedView(lang string, chatID int64, groupTitle string, issues []string) sharedView {
+	groupLabel := strings.TrimSpace(groupTitle)
+	if groupLabel == "" {
+		groupLabel = strconv.FormatInt(chatID, 10)
+	}
+	issuesText := strings.Join(issues, "\n")
+	text := fmt.Sprintf(
+		i18n.Translate(lang, msgCreatorLinkPermissionsBlocked),
+		html.EscapeString(groupLabel),
+		issuesText,
+	)
+	retryBtn := creatorIconActionItem(i18n.Translate(lang, btnTryAgain), creatorLinkGroupRetryCallback(chatID), iconRefresh)
+	retryBtn.Style = ui.StylePrimary
+	actions := []ui.ActionGroup{
+		{Items: []ui.ActionItem{retryBtn}},
+		{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChooseAnotherGroup), creatorLinkGroupOpenCallback(), iconGroupItem)}},
+	}
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(text),
+		actions,
+		[]ui.NavigationItem{{Label: i18n.Translate(lang, btnBack), Target: creatorMenuCallback()}},
+		true,
+	)
 }
 
 func buildCreatorLinkGroupPolicyPickerView(lang string, chatID int64, groupTitle string, estimatedMembers int) sharedView {
@@ -231,49 +256,34 @@ func creatorStatusDetailItems(lang string, creator core.Creator, status core.Sta
 	return items
 }
 
-func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, creator core.Creator, status core.Status, groups []core.ManagedGroup) sharedView {
+func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL, notice string, creator core.Creator, status core.Status, groups []core.ManagedGroup) sharedView {
 	requirements := creatorStatusRequirements(lang, status, groups)
 	isActive := len(groups) > 0
 	managedGroupsBody := CreatorGroupLines(lang, groups)
 	detailItems := creatorStatusDetailItems(lang, creator, status, isActive)
 
-	var primaryRow []ui.ActionItem
-	if len(groups) == 0 {
-		linkBtn := creatorIconActionItem(i18n.Translate(lang, btnLinkGroup), creatorLinkGroupOpenCallback(), iconGroupItem)
-		linkBtn.Style = ui.StylePrimary
-		primaryRow = append(primaryRow, linkBtn)
-	} else {
-		primaryRow = append(primaryRow, creatorIconActionItem(i18n.Translate(lang, "btn_manage_groups"), creatorManageGroupsCallback(), iconGroupItem))
-	}
-
-	menuItems := make([]ui.ActionItem, 0, 5)
+	actions := make([]ui.ActionGroup, 0, 5)
 	if strings.TrimSpace(reconnectURL) != "" {
-		menuItems = append(menuItems, ui.ActionItem{
+		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{{
 			Kind:        ui.ActionKindURL,
 			Label:       i18n.Translate(lang, "btn_reconnect_creator"),
 			Target:      reconnectURL,
 			IconEmojiID: iconExternalLink,
 			Style:       ui.StylePrimary,
 			Available:   true,
-		})
-	} else {
-		menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_refresh"), creatorRefreshCallback(), iconRefresh))
+		}}})
 	}
-	if len(groups) > 0 {
-		grace := creatorIconActionItem(i18n.Translate(lang, "btn_grace_period"), creatorGraceOpenCallback(), iconPolicyShield)
-		if creator.SubscriptionEndGrace.Enabled() {
-			grace.Style = ui.StyleSuccess
-		}
-		menuItems = append(menuItems, grace)
-		blocklist := creatorIconActionItem(i18n.Translate(lang, "btn_blocklist_sync"), creatorBlocklistToggleCallback(), iconBlocklist)
-		if creator.BlocklistSyncEnabled {
-			blocklist.Style = ui.StyleSuccess
-		}
-		menuItems = append(menuItems, blocklist)
-	}
-	menuItems = append(menuItems, creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage))
 
-	actions := []ui.ActionGroup{{Items: primaryRow}}
+	if len(groups) == 0 {
+		linkBtn := creatorIconActionItem(i18n.Translate(lang, btnLinkGroup), creatorLinkGroupOpenCallback(), iconGroupItem)
+		linkBtn.Style = ui.StylePrimary
+		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{linkBtn}})
+	} else {
+		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{
+			creatorIconActionItem(i18n.Translate(lang, "btn_manage_groups"), creatorManageGroupsCallback(), iconGroupItem),
+		}})
+	}
+
 	if target := strings.TrimSpace(webAppURL); target != "" {
 		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{{
 			Kind:      ui.ActionKindWebApp,
@@ -283,7 +293,23 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, c
 			Available: true,
 		}}})
 	}
-	actions = append(actions, ui.ActionGroup{Items: menuItems})
+
+	if len(groups) > 0 {
+		grace := creatorIconActionItem(i18n.Translate(lang, "btn_grace_period"), creatorGraceOpenCallback(), iconPolicyShield)
+		if creator.SubscriptionEndGrace.Enabled() {
+			grace.Style = ui.StyleSuccess
+		}
+		blocklist := creatorIconActionItem(i18n.Translate(lang, "btn_blocklist_sync"), creatorBlocklistToggleCallback(), iconBlocklist)
+		if creator.BlocklistSyncEnabled {
+			blocklist.Style = ui.StyleSuccess
+		}
+		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{grace, blocklist}})
+	}
+
+	actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{
+		creatorIconActionItem(i18n.Translate(lang, "btn_refresh"), creatorRefreshCallback(), iconRefresh),
+		creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage),
+	}})
 
 	bodySections := []ui.BodySection{{
 		Title:    plainTranslatedText(lang, msgCreatorSectionManagedGroups),
@@ -294,9 +320,10 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, c
 			Rich:           true,
 			DetailsAsTable: true,
 			Header: ui.HeaderSection{
-				Emoji:    "⚠️",
-				Title:    i18n.Translate(lang, msgCreatorRegisteredNoGroupTitle),
-				BodyHTML: ui.TrustedHTML(i18n.Translate(lang, msgCreatorRegisteredNoGroupBody)),
+				NoticeHTML: ui.TrustedHTML(notice),
+				Emoji:      "⚠️",
+				Title:      i18n.Translate(lang, msgCreatorRegisteredNoGroupTitle),
+				BodyHTML:   ui.TrustedHTML(i18n.Translate(lang, msgCreatorRegisteredNoGroupBody)),
 			},
 			Requirements:   ui.RequirementsSection{Title: plainTranslatedText(lang, "creator_dashboard_setup_status"), Items: requirements},
 			Details:        ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},
@@ -315,9 +342,10 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL string, c
 		Rich:           true,
 		DetailsAsTable: true,
 		Header: ui.HeaderSection{
-			Emoji:    "✅",
-			Title:    i18n.Translate(lang, msgCreatorRegisteredTitle),
-			BodyHTML: ui.TrustedHTML(i18n.Translate(lang, msgCreatorRegisteredBody)),
+			NoticeHTML: ui.TrustedHTML(notice),
+			Emoji:      "✅",
+			Title:      i18n.Translate(lang, msgCreatorRegisteredTitle),
+			BodyHTML:   ui.TrustedHTML(i18n.Translate(lang, msgCreatorRegisteredBody)),
 		},
 		Requirements:   ui.RequirementsSection{Title: plainTranslatedText(lang, "creator_dashboard_setup_status"), Items: requirements},
 		Details:        ui.DetailsSection{Title: plainTranslatedText(lang, "creator_dashboard_current_data"), Items: detailItems},

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -65,24 +66,25 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 			lang = oauthPageLanguage(previewPayload)
 		}
 	}
+	botUser := c.resolveBotUsername(ctx)
 	if errParam := r.URL.Query().Get("error"); errParam != "" {
 		loadPreview()
 		resultLabel = "denied"
-		pages.RenderOAuthError(w, oauthAuthIncompletePage(lang, role))
+		pages.RenderOAuthError(w, withOAuthErrorReturn(oauthAuthIncompletePage(lang, role), lang, role, botUser))
 		return
 	}
 
 	if state == "" || code == "" {
 		loadPreview()
 		resultLabel = oauthOutcomeMissingParams
-		pages.RenderOAuthError(w, oauthAuthIncompletePage(lang, role))
+		pages.RenderOAuthError(w, withOAuthErrorReturn(oauthAuthIncompletePage(lang, role), lang, role, botUser))
 		return
 	}
 
 	payload, err := c.store.DeleteOAuthState(ctx, state)
 	if err != nil {
 		resultLabel = "state_missing"
-		pages.RenderOAuthError(w, oauthInvalidLinkPage(lang, role))
+		pages.RenderOAuthError(w, withOAuthErrorReturn(oauthInvalidLinkPage(lang, role), lang, role, botUser))
 		return
 	}
 	lang = i18n.NormalizeLanguage(payload.Language)
@@ -98,17 +100,17 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 			if errors.As(flowErr, &fe) {
 				switch fe.Kind {
 				case core.KindTokenExchange, core.KindUserInfo, core.KindScopeMissing, core.KindStore, core.KindCreatorMismatch:
-					pages.RenderOAuthError(w, oauthTemporaryFailurePage(lang, role, http.StatusBadGateway))
+					pages.RenderOAuthError(w, withOAuthErrorReturn(oauthTemporaryFailurePage(lang, role, http.StatusBadGateway), lang, role, botUser))
 				case core.KindSave:
-					pages.RenderOAuthError(w, oauthTemporaryFailurePage(lang, role, http.StatusConflict))
+					pages.RenderOAuthError(w, withOAuthErrorReturn(oauthTemporaryFailurePage(lang, role, http.StatusConflict), lang, role, botUser))
 				}
 			} else {
-				pages.RenderOAuthError(w, oauthTemporaryFailurePage(lang, role, http.StatusBadGateway))
+				pages.RenderOAuthError(w, withOAuthErrorReturn(oauthTemporaryFailurePage(lang, role, http.StatusBadGateway), lang, role, botUser))
 			}
 			resultLabel = label
 			return
 		}
-		pages.RenderOAuthSuccess(w, oauthSuccessPage(lang, role, displayName))
+		pages.RenderOAuthSuccess(w, oauthSuccessPage(lang, role, displayName, botUser))
 		resultLabel = label
 	case core.OAuthModeCreator:
 		modeLabel = string(core.OAuthModeCreator)
@@ -119,23 +121,30 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 			if errors.As(flowErr, &fe) {
 				switch fe.Kind {
 				case core.KindScopeMissing:
-					pages.RenderOAuthError(w, oauthCreatorPermissionPage(lang, role))
+					pages.RenderOAuthError(w, withOAuthErrorReturn(oauthCreatorPermissionPage(lang, role), lang, role, botUser))
 				case core.KindCreatorMismatch:
-					pages.RenderOAuthError(w, oauthCreatorMismatchPage(lang))
+					pages.RenderOAuthError(w, withOAuthErrorReturn(oauthCreatorMismatchPage(lang), lang, role, botUser))
 				case core.KindTokenExchange, core.KindUserInfo, core.KindSave, core.KindStore:
-					pages.RenderOAuthError(w, oauthTemporaryFailurePage(lang, role, http.StatusBadGateway))
+					pages.RenderOAuthError(w, withOAuthErrorReturn(oauthTemporaryFailurePage(lang, role, http.StatusBadGateway), lang, role, botUser))
 				}
 			} else {
-				pages.RenderOAuthError(w, oauthTemporaryFailurePage(lang, role, http.StatusBadGateway))
+				pages.RenderOAuthError(w, withOAuthErrorReturn(oauthTemporaryFailurePage(lang, role, http.StatusBadGateway), lang, role, botUser))
 			}
 			resultLabel = label
 			return
 		}
-		pages.RenderOAuthSuccess(w, oauthSuccessPage(lang, role, creatorName))
+		pages.RenderOAuthSuccess(w, oauthSuccessPage(lang, role, creatorName, botUser))
 		resultLabel = label
 	default:
 		modeLabel = string(payload.Mode)
 		resultLabel = "unknown_mode"
-		pages.RenderOAuthError(w, oauthInvalidLinkPage(lang, oauthPageRoleUnknown))
+		pages.RenderOAuthError(w, withOAuthErrorReturn(oauthInvalidLinkPage(lang, oauthPageRoleUnknown), lang, oauthPageRoleUnknown, botUser))
 	}
+}
+
+func (c *Controller) resolveBotUsername(ctx context.Context) string {
+	if c == nil || c.botUsername == nil {
+		return ""
+	}
+	return c.botUsername(ctx)
 }

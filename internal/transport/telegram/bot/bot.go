@@ -199,7 +199,8 @@ func (c *Bot) createInviteLink(ctx context.Context, groupChatID int64, telegramU
 	return link, nil
 }
 
-func (c *Bot) botUsername(ctx context.Context) string {
+// BotUsername returns the cached Telegram username of the running bot.
+func (c *Bot) BotUsername(ctx context.Context) string {
 	if c == nil || c.tg == nil {
 		return ""
 	}

@@ -67,8 +67,21 @@ func buildGroupSetupPermissionsView(lang string) sharedView {
 	return sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, msgGroupSetupPermissions)), nil, nil, false)
 }
 
-func buildGroupPermissionsBlockedView(lang string, replyToMessageID int) sharedView {
-	view := sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, msgGroupPermissionsBlocked)), nil, nil, false)
+func buildGroupPermissionsBlockedView(lang string, replyToMessageID int, issues []string) sharedView {
+	issuesText := strings.Join(issues, "\n")
+	if strings.TrimSpace(issuesText) == "" {
+		issuesText = strings.Join([]string{
+			i18n.Translate(lang, msgGroupWarnBotNotAdmin),
+			i18n.Translate(lang, msgGroupWarnBotNoInvite),
+			i18n.Translate(lang, msgGroupWarnBotNoRestrict),
+		}, "\n")
+	}
+	view := sharedScreenViewFromHTML(
+		telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupPermissionsBlocked), issuesText)),
+		nil,
+		nil,
+		false,
+	)
 	view.opts.ReplyToMessageID = replyToMessageID
 	return view
 }

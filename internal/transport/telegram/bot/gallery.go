@@ -164,7 +164,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Creator",
 			Title: "Creator dashboard with no linked groups",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", sampleCreator(), core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", "", sampleCreator(), core.Status{
 					Auth:         core.CreatorAuthHealthy,
 					LastSyncAt:   sampleTime(0),
 					AuthStatusAt: sampleTime(-24 * time.Hour),
@@ -179,7 +179,7 @@ func PreviewScenarios() []PreviewScenario {
 				creator := sampleCreator()
 				creator.BlocklistSyncEnabled = true
 				creator.SubscriptionEndGrace = core.SubscriptionEndGrace48h
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", "", creator, core.Status{
 					EventSub:           core.EventSubActive,
 					Auth:               core.CreatorAuthHealthy,
 					LastSyncAt:         sampleTime(-2 * time.Hour),
@@ -196,7 +196,7 @@ func PreviewScenarios() []PreviewScenario {
 			Title: "Creator dashboard with multiple linked groups",
 			Render: func(lang string) PreviewView {
 				creator := sampleCreator()
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", "", creator, core.Status{
 					EventSub:           core.EventSubActive,
 					Auth:               core.CreatorAuthHealthy,
 					LastSyncAt:         sampleTime(-1 * time.Hour),
@@ -215,7 +215,7 @@ func PreviewScenarios() []PreviewScenario {
 			Render: func(lang string) PreviewView {
 				creator := sampleCreator()
 				creator.AuthStatus = core.CreatorAuthReconnectRequired
-				return previewFromShared(buildCreatorStatusView(lang, "https://example.com/oauth/creator/reconnect", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "https://example.com/oauth/creator/reconnect", "imsub_bot", "https://example.com/app/creator/", "", creator, core.Status{
 					EventSub:     core.EventSubInactive,
 					Auth:         core.CreatorAuthReconnectRequired,
 					AuthStatusAt: sampleTime(-30 * time.Minute),
@@ -321,6 +321,17 @@ func PreviewScenarios() []PreviewScenario {
 			Title: "Native RequestChat group picker prompt",
 			Render: func(lang string) PreviewView {
 				return previewFromShared(buildCreatorLinkGroupPromptView(lang))
+			},
+		},
+		{
+			ID:    "creator-link-group-permissions-blocked",
+			Group: "Creator",
+			Title: "DM missing permissions after chat_shared",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildCreatorGroupPermissionsBlockedView(lang, -1001, "VIP Lounge", []string{
+					i18n.Translate(lang, msgGroupWarnBotNoInvite),
+					i18n.Translate(lang, msgGroupWarnBotNoRestrict),
+				}))
 			},
 		},
 		{
@@ -488,9 +499,12 @@ func PreviewScenarios() []PreviewScenario {
 		{
 			ID:    "group-permissions-blocked",
 			Group: "Group/Admin",
-			Title: "Step 3 permissions blocked on /linkgroup",
+			Title: "Missing bot permissions on /linkgroup",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupPermissionsBlockedView(lang, 0))
+				return previewFromShared(buildGroupPermissionsBlockedView(lang, 0, []string{
+					i18n.Translate(lang, msgGroupWarnBotNoInvite),
+					i18n.Translate(lang, msgGroupWarnBotNoRestrict),
+				}))
 			},
 		},
 		{

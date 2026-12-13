@@ -174,7 +174,7 @@ func buildViewerPromptView(lang, userName, authURL string) sharedView {
 		opts: client.MessageOptions{
 			Markup: tu.InlineKeyboard(
 				tu.InlineKeyboardRow(ui.LinkButton(i18n.Translate(lang, btnLinkTwitch), authURL)),
-				tu.InlineKeyboardRow(ui.CopyLinkButton(i18n.Translate(lang, btnCopyLink), authURL)),
+				tu.InlineKeyboardRow(ui.CopyLinkButton(i18n.Translate(lang, btnCopyAuthLink), authURL)),
 			),
 		},
 	}

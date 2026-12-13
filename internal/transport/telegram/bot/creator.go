@@ -54,6 +54,7 @@ const (
 	msgCreatorRegisteredNoGroupBody   = "creator_registered_no_group_body"
 	msgCreatorLinkGroupPromptHTML     = "creator_link_group_prompt_html"
 	msgCreatorGroupLinkedDMNotice     = "creator_group_linked_dm_notice_html"
+	msgCreatorLinkPermissionsBlocked  = "creator_link_permissions_blocked_html"
 	msgCreatorManageGroupsTitle       = "creator_manage_groups_title"
 	msgCreatorManageGroupsBody        = "creator_manage_groups_body"
 	msgCreatorManageGroupsEmpty       = "creator_manage_groups_empty"
@@ -132,6 +133,8 @@ func (c *Bot) handleCreatorCallback(ctx context.Context, userID int64, editMsgID
 			return callbackNoAckAfterRender(c.replyCreatorManagedGroups(ctx, userID, editMsgID, lang, ""))
 		case creatorCallbackTargetLinkGroup:
 			return callbackNoAckAfterRender(c.handleCreatorLinkGroupPrompt(ctx, userID, 0, lang))
+		case creatorCallbackTargetLinkRetry:
+			return callbackNoAckAfterRender(c.retryCreatorLinkGroup(ctx, userID, editMsgID, lang, action.chatID))
 		case creatorCallbackTargetGrace:
 			return callbackNoAckAfterRender(c.replyCreatorGracePicker(ctx, userID, editMsgID, lang))
 		case creatorCallbackTargetGroupConfirm:
@@ -274,7 +277,7 @@ func (c *Bot) replyCreatorStatus(ctx context.Context, telegramUserID int64, edit
 		}
 	}
 	c.syncCreatorMenuButton(ctx, telegramUserID, true)
-	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), c.webAppURL(), res.Creator, res.Status, res.Groups)
+	view := buildCreatorStatusView(lang, reconnectURL, c.BotUsername(ctx), c.webAppURL(), "", res.Creator, res.Status, res.Groups)
 
 	if editMsgID != 0 {
 		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
@@ -624,10 +627,7 @@ func (c *Bot) replyCreatorStatusWithNotice(ctx context.Context, telegramUserID i
 			return view.text
 		}
 	}
-	view := buildCreatorStatusView(lang, reconnectURL, c.botUsername(ctx), c.webAppURL(), res.Creator, res.Status, res.Groups)
-	if strings.TrimSpace(notice) != "" {
-		view.text = notice + "\n\n" + view.text
-	}
+	view := buildCreatorStatusView(lang, reconnectURL, c.BotUsername(ctx), c.webAppURL(), notice, res.Creator, res.Status, res.Groups)
 	c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
 	return view.text
 }

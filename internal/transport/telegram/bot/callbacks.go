@@ -40,6 +40,7 @@ const (
 const (
 	creatorCallbackTargetGroups       = "groups"
 	creatorCallbackTargetLinkGroup    = "link_group"
+	creatorCallbackTargetLinkRetry    = "link_retry"
 	creatorCallbackTargetGroup        = "group"
 	creatorCallbackTargetGroupConfirm = "group_confirm"
 	creatorCallbackTargetBlocklist    = "blocklist"
@@ -106,6 +107,14 @@ var callbackRoutes = []callbackRoute{
 	},
 
 	// Creator per-group navigation & linking
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbOpen,
+		target: creatorCallbackTargetLinkRetry,
+		arity:  4,
+		decode: decodeChatID3,
+		encode: encodeChatID,
+	},
 	{
 		domain: callbackDomainCreator,
 		verb:   callbackVerbOpen,
@@ -506,6 +515,10 @@ func creatorManageGroupsCallback() string {
 
 func creatorLinkGroupOpenCallback() string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLinkGroup}.String()
+}
+
+func creatorLinkGroupRetryCallback(chatID int64) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLinkRetry, chatID: chatID}.String()
 }
 
 func creatorLinkGroupExecuteCallback(chatID int64, policy core.GroupPolicy) string {

@@ -293,6 +293,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		Logger:             logger,
 		Events:             eventSink,
 		TelegramUpdates:    ports.TelegramUpdates,
+		BotUsername:        flowController.BotUsername,
 		ViewerOAuth:        flowController.HandleViewerOAuthCallback,
 		CreatorOAuth:       flowController.HandleCreatorOAuthCallback,
 		SubscriptionStart:  flowController.HandleSubscriptionStart,

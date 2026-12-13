@@ -493,7 +493,7 @@ func TestRegisterTelegramHandlersGroupRegisterPolicyCallbackShowsWarningsInMessa
 	})
 
 	body := h.caller.lastEditMessageBody()
-	h.assertEditMessageTextContains(t, body, "Step 3 of 4")
+	h.assertEditMessageTextContains(t, body, "Missing bot permissions")
 	h.assertEditMessageTextContains(t, body, "Invite Users")
 	h.assertEditMessageTextContains(t, body, "Ban Users")
 
@@ -2079,4 +2079,100 @@ func TestRegisterTelegramHandlersMigrateFromChatIDDoesNotTriggerGroupMessage(t *
 	})
 	// Must NOT call banChatMember or sendMessage for the paired migration service message.
 	h.caller.assertExactMethods(t)
+}
+
+func TestRegisterTelegramHandlersCreatorLinkRetryFlow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("edits_in_place_to_policy_picker_when_permissions_granted", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setOwnedCreator(core.Creator{ID: "creator-1", TwitchLogin: "streamer", OwnerTelegramID: 77})
+		h.caller.setBotUserID()
+		h.caller.mu.Lock()
+		h.caller.getChatResult = json.RawMessage(`{"id":-10091,"type":"supergroup","title":"Retry VIP"}`)
+		h.caller.mu.Unlock()
+		h.caller.setChatMember(77, json.RawMessage(`{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}}`))
+		h.caller.setChatMember(999, json.RawMessage(`{"status":"administrator","user":{"id":999,"is_bot":true,"first_name":"ImSub"},"can_invite_users":true,"can_restrict_members":true}`))
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 140,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-retry-ok",
+				Data: creatorLinkGroupRetryCallback(-10091),
+				From: telego.User{ID: 77, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 88,
+					Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		if h.caller.lastSendMessageBody() != nil {
+			t.Fatalf("expected edit in place, got sendMessage: %s", h.caller.lastSendMessageBody())
+		}
+		editBody := string(h.caller.lastEditMessageBody())
+		if !strings.Contains(editBody, "Retry VIP") || !strings.Contains(editBody, "creator:exec:link_group:observe:-10091") {
+			t.Fatalf("editMessageText body = %s, want policy picker for Retry VIP", editBody)
+		}
+	})
+
+	t.Run("already_linked_redirects_to_group_settings_in_place", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setOwnedCreator(core.Creator{ID: "creator-1", TwitchLogin: "streamer", OwnerTelegramID: 77})
+		h.store.setManagedGroup(core.ManagedGroup{ChatID: -10092, CreatorID: "creator-1", GroupName: "Already VIP", Policy: core.GroupPolicyObserve})
+		h.caller.mu.Lock()
+		h.caller.getChatResult = json.RawMessage(`{"id":-10092,"type":"supergroup","title":"Already VIP"}`)
+		h.caller.mu.Unlock()
+		h.caller.setChatMember(77, json.RawMessage(`{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}}`))
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 141,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-retry-linked",
+				Data: creatorLinkGroupRetryCallback(-10092),
+				From: telego.User{ID: 77, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 89,
+					Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		if h.caller.lastSendMessageBody() != nil {
+			t.Fatalf("expected edit in place, got sendMessage: %s", h.caller.lastSendMessageBody())
+		}
+		if editBody := string(h.caller.lastEditMessageBody()); !strings.Contains(editBody, "Group already linked") {
+			t.Fatalf("editMessageText body = %s, want already-linked notice", editBody)
+		}
+	})
+
+	t.Run("taken_by_other_edits_in_place_with_notice", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setOwnedCreator(core.Creator{ID: "creator-1", TwitchLogin: "streamer", OwnerTelegramID: 77})
+		h.store.setManagedGroup(core.ManagedGroup{ChatID: -10093, CreatorID: "other-creator", GroupName: "Other VIP", Policy: core.GroupPolicyObserve})
+		h.caller.mu.Lock()
+		h.caller.getChatResult = json.RawMessage(`{"id":-10093,"type":"supergroup","title":"Other VIP"}`)
+		h.caller.mu.Unlock()
+		h.caller.setChatMember(77, json.RawMessage(`{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}}`))
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 142,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-retry-taken",
+				Data: creatorLinkGroupRetryCallback(-10093),
+				From: telego.User{ID: 77, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 90,
+					Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		if h.caller.lastSendMessageBody() != nil {
+			t.Fatalf("expected edit in place, got sendMessage: %s", h.caller.lastSendMessageBody())
+		}
+		if editBody := string(h.caller.lastEditMessageBody()); !strings.Contains(editBody, "linked to another creator") {
+			t.Fatalf("editMessageText body = %s, want taken-by-other notice", editBody)
+		}
+	})
 }

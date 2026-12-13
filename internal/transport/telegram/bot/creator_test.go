@@ -24,12 +24,15 @@ func TestBuildCreatorPromptView(t *testing.T) {
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorPromptView() = %+v, want non-empty text and markup", view)
 	}
+	if got, want := view.opts.Markup.InlineKeyboard[1][0].Text, i18n.Translate("en", btnCopyAuthLink); got != want {
+		t.Fatalf("buildCreatorPromptView() copy button label = %q, want %q", got, want)
+	}
 }
 
 func TestBuildCreatorStatusViewNoGroups(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{TwitchLogin: "creator"}, core.Status{}, nil)
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", "", core.Creator{TwitchLogin: "creator"}, core.Status{}, nil)
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorStatusView() = %+v, want non-empty text and markup", view)
 	}
@@ -51,7 +54,7 @@ func TestBuildCreatorStatusViewNoGroups(t *testing.T) {
 func TestBuildCreatorStatusViewWithSingleGroup(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{TwitchLogin: "creator"}, core.Status{HasBannedUserCount: true, BannedUserCount: 2}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", "", core.Creator{TwitchLogin: "creator"}, core.Status{HasBannedUserCount: true, BannedUserCount: 2}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorStatusView() = %+v, want non-empty text and markup", view)
 	}
@@ -63,12 +66,33 @@ func TestBuildCreatorStatusViewWithSingleGroup(t *testing.T) {
 	if !strings.Contains(view.text, "Synced banned users") {
 		t.Fatalf("buildCreatorStatusView() text = %q, want synced banned users line", view.text)
 	}
+	for i, row := range view.opts.Markup.InlineKeyboard {
+		if len(row) > 2 {
+			t.Fatalf("buildCreatorStatusView() row %d has %d buttons, want at most 2 for mobile legibility", i, len(row))
+		}
+	}
+}
+
+func TestBuildCreatorStatusViewNoticePropagatesToRichMessage(t *testing.T) {
+	t.Parallel()
+
+	notice := i18n.Translate("en", msgCreatorBlocklistOnNotice)
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", notice, core.Creator{
+		TwitchLogin:          "creator",
+		BlocklistSyncEnabled: true,
+	}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
+	if !strings.Contains(view.text, "Remove Twitch-banned users enabled") {
+		t.Fatalf("buildCreatorStatusView() text = %q, want notice", view.text)
+	}
+	if view.opts.RichMessage == nil || !strings.Contains(view.opts.RichMessage.HTML, "Remove Twitch-banned users enabled") {
+		t.Fatalf("buildCreatorStatusView() rich HTML = %+v, want notice propagated into RichMessage", view.opts.RichMessage)
+	}
 }
 
 func TestBuildCreatorStatusViewWithMultipleGroups(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{TwitchLogin: "creator"}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}, {ChatID: 2, GroupName: "Patrons"}})
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", "", core.Creator{TwitchLogin: "creator"}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}, {ChatID: 2, GroupName: "Patrons"}})
 	if view.text == "" || view.opts.Markup == nil {
 		t.Fatalf("buildCreatorStatusView() = %+v, want non-empty text and markup", view)
 	}
@@ -77,7 +101,7 @@ func TestBuildCreatorStatusViewWithMultipleGroups(t *testing.T) {
 func TestBuildCreatorStatusViewWithBlocklistEnabled(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", "", core.Creator{
 		TwitchLogin:          "creator",
 		BlocklistSyncEnabled: true,
 	}, core.Status{HasBannedUserCount: true, BannedUserCount: 4}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
@@ -108,7 +132,7 @@ func TestBuildCreatorStatusViewWithBlocklistEnabled(t *testing.T) {
 func TestBuildCreatorStatusViewWithGraceEnabled(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", "", core.Creator{
+	view := buildCreatorStatusView("en", "", "imsub_bot", "", "", core.Creator{
 		TwitchLogin:          "creator",
 		SubscriptionEndGrace: core.SubscriptionEndGrace48h,
 	}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
@@ -137,7 +161,7 @@ func TestBuildCreatorStatusViewWithGraceEnabled(t *testing.T) {
 func TestBuildCreatorStatusViewWithWebAppButton(t *testing.T) {
 	t.Parallel()
 
-	view := buildCreatorStatusView("en", "", "imsub_bot", "https://example.com/app/creator/", core.Creator{TwitchLogin: "creator"}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
+	view := buildCreatorStatusView("en", "", "imsub_bot", "https://example.com/app/creator/", "", core.Creator{TwitchLogin: "creator"}, core.Status{}, []core.ManagedGroup{{ChatID: 1, GroupName: "VIP"}})
 	found := false
 	for _, row := range view.opts.Markup.InlineKeyboard {
 		for _, button := range row {
@@ -151,6 +175,31 @@ func TestBuildCreatorStatusViewWithWebAppButton(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("buildCreatorStatusView() markup = %+v, want webapp button", view.opts.Markup.InlineKeyboard)
+	}
+}
+
+func TestBuildCreatorGroupPermissionsBlockedView(t *testing.T) {
+	t.Parallel()
+
+	issues := []string{
+		i18n.Translate("en", msgGroupWarnBotNoInvite),
+		i18n.Translate("en", msgGroupWarnBotNoRestrict),
+	}
+	view := buildCreatorGroupPermissionsBlockedView("en", -1001, "VIP <Lounge>", issues)
+	if !strings.Contains(view.text, "VIP &lt;Lounge&gt;") {
+		t.Fatalf("text = %q, want escaped group title", view.text)
+	}
+	if !strings.Contains(view.text, "Invite Users") || !strings.Contains(view.text, "Ban Users") {
+		t.Fatalf("text = %q, want specific missing permissions", view.text)
+	}
+	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 3 {
+		t.Fatalf("markup = %+v, want retry, choose another, and back rows", view.opts.Markup)
+	}
+	if got := view.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorLinkGroupRetryCallback(-1001) {
+		t.Fatalf("retry callback = %q, want %q", got, creatorLinkGroupRetryCallback(-1001))
+	}
+	if got := view.opts.Markup.InlineKeyboard[1][0].CallbackData; got != creatorLinkGroupOpenCallback() {
+		t.Fatalf("choose-another callback = %q, want %q", got, creatorLinkGroupOpenCallback())
 	}
 }
 

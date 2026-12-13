@@ -52,7 +52,31 @@ func buildMainMenuTextView(lang, key string) sharedView {
 }
 
 func buildHelpView(lang, key, privacyPolicyURL string) sharedView {
-	actions := viewerMainMenuActionGroups(lang)
+	var actions []ui.ActionGroup
+	switch key {
+	case msgCmdHelpCreator:
+		actions = []ui.ActionGroup{
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnOpenCreatorDashboard), creatorMenuCallback(), iconGroupItem)}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage)}},
+		}
+	case msgCmdHelpBoth:
+		actions = []ui.ActionGroup{
+			{Items: []ui.ActionItem{
+				creatorIconActionItem(i18n.Translate(lang, btnOpenViewerDashboard), viewerRefreshCallback(), iconRefresh),
+				creatorIconActionItem(i18n.Translate(lang, btnOpenCreatorDashboard), creatorMenuCallback(), iconGroupItem),
+			}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage)}},
+		}
+	case msgCmdHelpViewer:
+		actions = viewerMainMenuActionGroups(lang)
+	default:
+		connectBtn := creatorCallbackActionItem(i18n.Translate(lang, btnLinkTwitch), viewerRefreshCallback())
+		connectBtn.Style = ui.StylePrimary
+		actions = []ui.ActionGroup{
+			{Items: []ui.ActionItem{connectBtn}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnRegisterCreatorOpen), creatorMenuCallback(), iconGroupItem)}},
+		}
+	}
 	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
 		actions = append(actions, group)
 	}
@@ -60,7 +84,18 @@ func buildHelpView(lang, key, privacyPolicyURL string) sharedView {
 }
 
 func buildViewerErrorView(lang string) sharedView {
-	return buildTextView(lang, msgViewerError)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(i18n.Translate(lang, msgViewerError)),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{{
+			Kind:        ui.ActionKindCallback,
+			Label:       i18n.Translate(lang, "btn_refresh"),
+			Target:      viewerRefreshCallback(),
+			IconEmojiID: iconRefresh,
+			Available:   true,
+		}}}},
+		nil,
+		false,
+	)
 }
 
 func buildViewerGodView(lang string, targets core.JoinTargets) sharedView {
@@ -116,11 +151,25 @@ func privacyPolicyActionGroup(lang, rawURL string) (ui.ActionGroup, bool) {
 }
 
 func buildCreatorStatusErrorView(lang string) sharedView {
-	return buildTextView(lang, msgErrLoadStatus)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(i18n.Translate(lang, msgErrLoadStatus)),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{
+			creatorIconActionItem(i18n.Translate(lang, "btn_refresh"), creatorRefreshCallback(), iconRefresh),
+		}}},
+		nil,
+		false,
+	)
 }
 
 func buildCreatorLinkErrorView(lang string) sharedView {
-	return buildTextView(lang, msgErrCreatorLink)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(i18n.Translate(lang, msgErrCreatorLink)),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{
+			creatorIconActionItem(i18n.Translate(lang, btnTryAgain), creatorRefreshCallback(), iconRefresh),
+		}}},
+		nil,
+		false,
+	)
 }
 
 func buildSubscriptionEndView(lang, broadcasterLogin string) sharedView {

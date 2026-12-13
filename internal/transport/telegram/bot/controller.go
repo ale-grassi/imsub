@@ -83,6 +83,11 @@ const (
 	// Buttons.
 	btnBack                 = "btn_back"
 	btnCopyLink             = "btn_copy_link"
+	btnCopyAuthLink         = "btn_copy_auth_link"
+	btnTryAgain             = "btn_try_again"
+	btnChooseAnotherGroup   = "btn_choose_another_group"
+	btnOpenCreatorDashboard = "btn_open_creator_dashboard"
+	btnOpenViewerDashboard  = "btn_open_viewer_dashboard"
 	btnLinkGroup            = "btn_link_group"
 	btnPickGroupToLink      = "btn_pick_group_to_link"
 	btnVerifySubscription   = "btn_verify_subscription"

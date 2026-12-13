@@ -65,7 +65,7 @@ func TestBuildInfoAndHelpViewsPrivacyPolicyLink(t *testing.T) {
 	}
 }
 
-func TestBuildViewerErrorViewHasNoButtons(t *testing.T) {
+func TestBuildViewerErrorViewHasRefreshButton(t *testing.T) {
 	t.Parallel()
 	view := buildViewerErrorView("en")
 	if view.text != i18n.Translate("en", msgViewerError) {
@@ -77,22 +77,53 @@ func TestBuildViewerErrorViewHasNoButtons(t *testing.T) {
 	if !strings.Contains(view.text, "/reset") {
 		t.Fatalf("buildViewerErrorView() text = %q, want /reset guidance", view.text)
 	}
-	if view.opts.Markup != nil {
-		t.Fatalf("buildViewerErrorView() markup = %+v, want nil", view.opts.Markup)
+	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 1 || view.opts.Markup.InlineKeyboard[0][0].CallbackData != viewerRefreshCallback() {
+		t.Fatalf("buildViewerErrorView() markup = %+v, want viewer refresh button", view.opts.Markup)
 	}
 }
 
-func TestBuildCreatorLinkErrorView(t *testing.T) {
+func TestBuildCreatorErrorViewsHaveRetryButtons(t *testing.T) {
 	t.Parallel()
-	view := buildCreatorLinkErrorView("en")
-	if view.text == "" {
-		t.Fatalf("buildCreatorLinkErrorView() = %+v, want text", view)
+
+	statusErr := buildCreatorStatusErrorView("en")
+	if statusErr.opts.Markup == nil || statusErr.opts.Markup.InlineKeyboard[0][0].CallbackData != creatorRefreshCallback() {
+		t.Fatalf("buildCreatorStatusErrorView() markup = %+v, want creator refresh button", statusErr.opts.Markup)
 	}
-	if !strings.Contains(view.text, "/creator") {
-		t.Fatalf("buildCreatorLinkErrorView() text = %q, want /creator guidance", view.text)
+
+	linkErr := buildCreatorLinkErrorView("en")
+	if linkErr.text == "" {
+		t.Fatalf("buildCreatorLinkErrorView() = %+v, want text", linkErr)
 	}
-	if view.opts.Markup != nil {
-		t.Fatalf("buildCreatorLinkErrorView() markup = %+v, want nil", view.opts.Markup)
+	if !strings.Contains(linkErr.text, "/creator") {
+		t.Fatalf("buildCreatorLinkErrorView() text = %q, want /creator guidance", linkErr.text)
+	}
+	if linkErr.opts.Markup == nil || linkErr.opts.Markup.InlineKeyboard[0][0].CallbackData != creatorRefreshCallback() {
+		t.Fatalf("buildCreatorLinkErrorView() markup = %+v, want creator retry button", linkErr.opts.Markup)
+	}
+}
+
+func TestBuildHelpViewRoleAwareActions(t *testing.T) {
+	t.Parallel()
+
+	creatorHelp := buildHelpView("en", msgCmdHelpCreator, "")
+	if creatorHelp.opts.Markup == nil || creatorHelp.opts.Markup.InlineKeyboard[0][0].CallbackData != creatorMenuCallback() {
+		t.Fatalf("creator help markup = %+v, want creator menu button first", creatorHelp.opts.Markup)
+	}
+
+	bothHelp := buildHelpView("en", msgCmdHelpBoth, "")
+	if bothHelp.opts.Markup == nil || len(bothHelp.opts.Markup.InlineKeyboard[0]) != 2 ||
+		bothHelp.opts.Markup.InlineKeyboard[0][0].CallbackData != viewerRefreshCallback() ||
+		bothHelp.opts.Markup.InlineKeyboard[0][1].CallbackData != creatorMenuCallback() {
+		t.Fatalf("both help markup = %+v, want viewer + creator buttons", bothHelp.opts.Markup)
+	}
+
+	unlinkedHelp := buildHelpView("en", msgCmdHelp, "")
+	for _, row := range unlinkedHelp.opts.Markup.InlineKeyboard {
+		for _, btn := range row {
+			if btn.CallbackData == resetOpenCallback() {
+				t.Fatalf("unlinked help should not offer Delete my data button: %+v", unlinkedHelp.opts.Markup)
+			}
+		}
 	}
 }
 

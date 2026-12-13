@@ -523,7 +523,7 @@ func (c *Bot) sendGroupJoinEphemeralNotices(ctx context.Context, group core.Mana
 		dmView := buildGroupJoinNoticeUserKickDMView(lang, singleManagedGroupLabel(group))
 		c.sendMsg(ctx, telegramUserID, dmView.text, &dmView.opts)
 	} else {
-		userView := buildGroupJoinNoticeUserView(lang, group.Policy, c.botUsername(ctx))
+		userView := buildGroupJoinNoticeUserView(lang, group.Policy, c.BotUsername(ctx))
 		userView.opts.MessageThreadID = group.RegistrationThreadID
 		userView.opts.EphemeralUserID = telegramUserID
 		userView.opts.EphemeralStrict = true

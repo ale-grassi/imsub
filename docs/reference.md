@@ -68,6 +68,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 |---|---|---|
 | `creatorCallbackTargetGroups` | `groups` |  |
 | `creatorCallbackTargetLinkGroup` | `link_group` |  |
+| `creatorCallbackTargetLinkRetry` | `link_retry` |  |
 | `creatorCallbackTargetGroup` | `group` |  |
 | `creatorCallbackTargetGroupConfirm` | `group_confirm` |  |
 | `creatorCallbackTargetBlocklist` | `blocklist` |  |

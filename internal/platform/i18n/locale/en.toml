@@ -13,6 +13,21 @@ other = "Connect Twitch"
 [btn_copy_link]
 other = "Copy bot link"
 
+[btn_copy_auth_link]
+other = "Copy login link"
+
+[btn_try_again]
+other = "Try again"
+
+[btn_choose_another_group]
+other = "Choose another group"
+
+[btn_open_creator_dashboard]
+other = "Creator dashboard"
+
+[btn_open_viewer_dashboard]
+other = "Viewer dashboard"
+
 [btn_refresh]
 other = "Refresh"
 
@@ -304,6 +319,10 @@ other = "🔗 <b>Link a Telegram group</b>\n\nTap <b>Choose a Telegram group</b>
 description = "Success notice shown in creator DM after linking a group via RequestChat"
 other = "✅ <b>Group linked</b>\n\n<b>Group:</b> %s\n<b>Unverified members:</b> %s"
 
+[creator_link_permissions_blocked_html]
+description = "DM notice shown when a creator picks a group via RequestChat but ImSub is missing required admin permissions"
+other = "⚠️ <b>Missing bot permissions</b>\n\nImSub needs the following permissions in <b>%s</b> before linking:\n%s\n\nGrant the missing permissions in the group, then tap <b>Try again</b>."
+
 [creator_section_managed_groups]
 description = "Body section title listing the creator's managed groups"
 other = "Managed groups"
@@ -572,14 +591,14 @@ other = "I couldn't create the creator connection link right now. Use /creator t
 other = "I couldn't load your account status right now. Tap Refresh in a moment or try the command again."
 
 [err_viewer_generic]
-other = "‼️⚠️ Something went wrong.\n\nPlease try again in a moment. If this keeps happening, use /start to restart or /reset to delete your linked data."
+other = "⚠️ Something went wrong.\n\nPlease try again in a moment. If this keeps happening, use /start to restart or /reset to delete your linked data."
 
 [viewer_god_html]
 description = "Viewer status message shown for global-access accounts that can join every managed group without linking Twitch"
 other = "👑 <b>Global access enabled</b>\n\nYou can join every managed group without linking Twitch.\n\n<b>Active creators</b>\n%s"
 
 [err_reset]
-other = "‼️⚠️ Something went wrong while updating your reset request. Use the buttons below to try again."
+other = "⚠️ Something went wrong while updating your reset request. Use the buttons below to try again."
 
 [export_sent_html]
 description = "Confirmation message shown after a personal-data export file has been sent to the user in chat"
@@ -625,6 +644,10 @@ other = "If Twitch does not open, copy the link and paste it into a browser or o
 [web_oauth_launch_copy_done]
 description = "Short confirmation text shown after the OAuth launch link has been copied"
 other = "Link copied."
+
+[web_oauth_open_telegram]
+description = "Primary button label on OAuth result pages to return directly to the Telegram bot"
+other = "Open Telegram"
 
 [web_oauth_success_viewer_title]
 description = "Web page title shown after a viewer successfully links Twitch"
@@ -740,12 +763,12 @@ description = "Follow-up line after a group is linked, explaining which bot comm
 other = "Subscribers can now use the bot to connect to this group through <b>%s</b> or <b>%s</b>."
 
 [group_setup_permissions_html]
-description = "Step 3 setup message telling a creator which Telegram admin permissions the bot must receive before the group can be linked"
-other = "➡️ <b>Step 3 of 4</b>\nGive the bot the permissions it needs before linking this group.\n\n<b>Required permissions</b>\n• Administrator\n• Invite Users\n• Ban Users\n\nAfter that, run <code>/linkgroup</code> to continue with Step 4."
+description = "Setup message shown when ImSub is added to a group, listing the admin permissions required before linking"
+other = "⚙️ <b>Almost ready to link this group</b>\n\nGrant ImSub these admin permissions before linking:\n• Administrator\n• Invite Users\n• Ban Users\n\nAfter that, run <code>/linkgroup</code> here (or tap <b>Link a group</b> in private chat)."
 
 [group_permissions_blocked_html]
-description = "Step 3 blocking message shown when the bot is missing required Telegram admin permissions in the group"
-other = "➡️ <b>Step 3 of 4</b>\nThis group is missing the required bot permissions.\n\n<b>Required permissions</b>\n• Administrator\n• Invite Users\n• Ban Users\n\nGrant the missing permissions, then retry <code>/linkgroup</code> to continue with Step 4."
+description = "Blocking message shown in a group when /linkgroup is run while the bot is missing required admin permissions"
+other = "⚠️ <b>Missing bot permissions</b>\n\nImSub needs these permissions in this group before linking:\n%s\n\nGrant the missing permissions, then run <code>/linkgroup</code> again."
 
 [group_functionality_compromised_html]
 description = "Warning sent in the Telegram group when required bot permissions were lost and subscription-based access control may no longer work correctly"
