@@ -492,10 +492,10 @@
     },
     {
       "datasource": {
-        "type": "victoriametrics-logs-datasource",
-        "uid": "${logs_datasource}"
+        "type": "prometheus",
+        "uid": "${datasource}"
       },
-      "description": "Unique Telegram users with direct bot activity over the selected dashboard time range (distinct user_id from telegram_command events).",
+      "description": "Rolling 24-hour unique Telegram users who interacted with the bot via commands or callbacks (tracked in Redis and exported via Prometheus; works across any time range).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -538,14 +538,18 @@
       },
       "targets": [
         {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
           "editorMode": "code",
-          "expr": "fly.app.name:\"$app\" event_name:\"telegram_command\" | unpack_json from _msg | stats count_uniq(user_id) as active_users",
-          "query": "fly.app.name:\"$app\" event_name:\"telegram_command\" | unpack_json from _msg | stats count_uniq(user_id) as active_users",
-          "queryType": "instant",
+          "expr": "max(imsub_telegram_daily_active_users) or vector(0)",
+          "instant": false,
+          "range": true,
           "refId": "A"
         }
       ],
-      "title": "Active Users",
+      "title": "Active Users (24h)",
       "type": "stat"
     },
     {
@@ -5476,7 +5480,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Process starts that completed their readiness step in the last 24h. A rising number means restarts.",
+      "description": "Process starts that completed readiness in the last 24h (counted via changes in imsub_startup_ready_timestamp_seconds).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -5526,7 +5530,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(increase(imsub_startup_count_total[24h])) or vector(0)",
+          "expr": "sum(changes(imsub_startup_ready_timestamp_seconds[24h])) or vector(0)",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -5540,7 +5544,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Startups whose readiness step reported a non-ok result.",
+      "description": "Startups whose readiness step reported a non-ok result in the last 24h.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -5598,7 +5602,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(increase(imsub_startup_count_total{result!=\"ok\"}[24h])) or vector(0)",
+          "expr": "sum(max_over_time(imsub_startup_count_total{result!=\"ok\"}[24h])) or vector(0)",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -5750,7 +5754,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Count of startup completions bucketed by result. Taller bars = more restarts in that window; red = failed starts.",
+      "description": "Startup completions bucketed over time (ok counted from readiness timestamp changes; non-ok from startup failure counters).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -5831,10 +5835,21 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_startup_count_total[$__rate_interval]))",
-          "legendFormat": "{{result}}",
+          "expr": "sum(changes(imsub_startup_ready_timestamp_seconds[$__rate_interval]))",
+          "legendFormat": "ok",
           "range": true,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (result) (increase(imsub_startup_count_total{result!=\"ok\"}[$__rate_interval]))",
+          "legendFormat": "{{result}}",
+          "range": true,
+          "refId": "B"
         }
       ],
       "title": "Startup Events (count by result)",
@@ -7984,6 +7999,6 @@
   "timezone": "",
   "title": "ImSub Canonical",
   "uid": "imsub-canonical",
-  "version": 16,
+  "version": 17,
   "weekStart": ""
 }

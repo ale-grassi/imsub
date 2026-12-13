@@ -361,6 +361,11 @@ func (c *Client) RevokeToken(ctx context.Context, token string) error {
 	if readErr != nil {
 		return fmt.Errorf("%w: status %d: read body: %w", errTokenRevoke, resp.StatusCode, readErr)
 	}
+	// Twitch returns HTTP 400 with "Invalid token" when the access or refresh
+	// token is already expired or revoked — the desired postcondition already holds.
+	if resp.StatusCode == http.StatusBadRequest && strings.Contains(strings.ToLower(body), "invalid token") {
+		return nil
+	}
 	return fmt.Errorf("%w: status %d: %s", errTokenRevoke, resp.StatusCode, body)
 }
 

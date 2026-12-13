@@ -10,6 +10,9 @@ import (
 const (
 	// TTL for auxiliary single-value and bounded lookup caches.
 	auxCacheTTL = 6 * time.Hour
+	// Shorter TTL for negative twitch_to_tg lookups (unlinked Twitch users);
+	// writes to imsub:twitch_to_tg:<id> still invalidate immediately.
+	twitchToTgNegativeCacheTTL = 10 * time.Minute
 
 	maxCachedGraceDueEntries   = 20_000
 	maxCachedTwitchToTgEntries = 10_000
@@ -17,6 +20,7 @@ const (
 
 type cachedTwitchToTgEntry struct {
 	telegramUserID int64
+	found          bool
 	at             time.Time
 }
 
@@ -319,18 +323,25 @@ func (c *readCache) invalidateGraceDue() {
 	c.graceDueOversizedAt = time.Time{}
 }
 
-func (c *readCache) cachedTwitchToTg(twitchUserID string) (telegramUserID int64, gen uint64, ok bool) {
+func twitchToTgEntryTTL(entry cachedTwitchToTgEntry) time.Duration {
+	if !entry.found {
+		return twitchToTgNegativeCacheTTL
+	}
+	return auxCacheTTL
+}
+
+func (c *readCache) cachedTwitchToTg(twitchUserID string) (telegramUserID int64, found bool, gen uint64, cached bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.twitchToTg != nil {
 		if entry, exists := c.twitchToTg[twitchUserID]; exists {
-			if c.clock().Sub(entry.at) < auxCacheTTL {
-				return entry.telegramUserID, c.twitchToTgGen, true
+			if c.clock().Sub(entry.at) < twitchToTgEntryTTL(entry) {
+				return entry.telegramUserID, entry.found, c.twitchToTgGen, true
 			}
 			delete(c.twitchToTg, twitchUserID)
 		}
 	}
-	return 0, c.twitchToTgGen, false
+	return 0, false, c.twitchToTgGen, false
 }
 
 func (c *readCache) twitchToTgLoadGen() uint64 {
@@ -339,7 +350,7 @@ func (c *readCache) twitchToTgLoadGen() uint64 {
 	return c.twitchToTgGen
 }
 
-func (c *readCache) storeTwitchToTg(gen uint64, twitchUserID string, telegramUserID int64) {
+func (c *readCache) storeTwitchToTg(gen uint64, twitchUserID string, telegramUserID int64, found bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.twitchToTgGen != gen {
@@ -352,7 +363,7 @@ func (c *readCache) storeTwitchToTg(gen uint64, twitchUserID string, telegramUse
 	if _, exists := c.twitchToTg[twitchUserID]; !exists && len(c.twitchToTg) >= maxCachedTwitchToTgEntries {
 		if c.twitchToTgSweptAt.IsZero() || now.Sub(c.twitchToTgSweptAt) >= cacheSweepMinInterval {
 			for id, entry := range c.twitchToTg {
-				if now.Sub(entry.at) >= auxCacheTTL {
+				if now.Sub(entry.at) >= twitchToTgEntryTTL(entry) {
 					delete(c.twitchToTg, id)
 				}
 			}
@@ -364,6 +375,7 @@ func (c *readCache) storeTwitchToTg(gen uint64, twitchUserID string, telegramUse
 	}
 	c.twitchToTg[twitchUserID] = cachedTwitchToTgEntry{
 		telegramUserID: telegramUserID,
+		found:          found,
 		at:             now,
 	}
 }
