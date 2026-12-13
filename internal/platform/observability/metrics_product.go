@@ -58,6 +58,22 @@ func (m *Metrics) ManagedGroups(count int) {
 	m.managedGroups.Set(float64(count))
 }
 
+// OpenFeedbackReports sets the current open feedback-reports gauge.
+func (m *Metrics) OpenFeedbackReports(count int) {
+	if m == nil {
+		return
+	}
+	m.openFeedbackReports.Set(float64(count))
+}
+
+// FeedbackReport increments the feedback submission counter by role and outcome.
+func (m *Metrics) FeedbackReport(role, outcome string) {
+	if m == nil {
+		return
+	}
+	m.feedbackReportsTotal.WithLabelValues(httputil.LabelOrUnknown(role), httputil.LabelOrUnknown(outcome)).Inc()
+}
+
 // CreatorInfo records creator identity metadata for dashboard selection.
 func (m *Metrics) CreatorInfo(creatorID, displayName, login string) {
 	if m == nil || creatorID == "" {

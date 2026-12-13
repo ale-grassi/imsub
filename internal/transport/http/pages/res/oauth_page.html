@@ -206,6 +206,13 @@
 
     .btn:hover { background: var(--button-hover); }
 
+    .btn.btn-telegram {
+      background: #2481cc;
+      color: #ffffff;
+    }
+
+    .btn.btn-telegram:hover { background: #1c6fb2; }
+
     .copy-btn {
       width: 100%;
       min-width: 0;
@@ -254,6 +261,11 @@
     {{if .CopyIdleParts}}<p id="copy-status" class="copy-status">{{range .CopyIdleParts}}{{if .IsCommand}}<code class="inline-command">{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}
     {{end}}
     {{if .NextStepParts}}<p class="next-step">{{range .NextStepParts}}{{if .IsCommand}}<code class="inline-command">{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}
+    {{if .ReturnURL}}
+    <div class="actions">
+      <a id="open-telegram" class="btn btn-telegram" href="{{.ReturnURL}}">{{.ReturnLabel}}</a>
+    </div>
+    {{end}}
   </div>
   {{if .PrimaryLabel}}
   <script>
@@ -304,6 +316,13 @@
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(function () {
               if (copyStatus) {
+                copyStatus.textContent = copiedText;
+              }
+            }).catch(function () {
+              if (copyURL) {
+                selectUrl(copyURL);
+              }
+              if (document.execCommand('copy') && copyStatus) {
                 copyStatus.textContent = copiedText;
               }
             });

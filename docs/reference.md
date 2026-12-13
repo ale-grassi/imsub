@@ -18,6 +18,7 @@ For interactive state diagrams and end-to-end sequences, see [docs/flows.md](flo
 | `/creator` | `private` | private only | `c.onCreatorCommand` |
 | `/reset` | `private` | private only | `c.onResetCommand` |
 | `/info` | `private` | private only | `c.onInfoCommand` |
+| `/report` | `private` | private only | `c.onReportCommand` |
 
 ### Advertised via `SetMyCommands`
 
@@ -27,10 +28,12 @@ For interactive state diagrams and end-to-end sequences, see [docs/flows.md](flo
 | `/creator` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | Manage creator setup & groups |
 | `/reset` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | Delete your linked data |
 | `/info` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | About ImSub & export data |
+| `/report` | `BotCommandScopeAllPrivateChats` | `default (en)` | no | Send feedback or report an issue |
 | `/start` | `BotCommandScopeAllPrivateChats` | `it` | no | Apri dashboard viewer |
 | `/creator` | `BotCommandScopeAllPrivateChats` | `it` | no | Gestisci setup creator e gruppi |
 | `/reset` | `BotCommandScopeAllPrivateChats` | `it` | no | Elimina i tuoi dati collegati |
 | `/info` | `BotCommandScopeAllPrivateChats` | `it` | no | Info su ImSub ed esporta dati |
+| `/report` | `BotCommandScopeAllPrivateChats` | `it` | no | Invia feedback o segnala un problema |
 | `/linkgroup` | `BotCommandScopeAllChatAdministrators` | `default (en)` | no | Link this group or topic to creator |
 | `/unlinkgroup` | `BotCommandScopeAllChatAdministrators` | `default (en)` | yes | Unlink this group from creator |
 | `/linkgroup` | `BotCommandScopeAllChatAdministrators` | `it` | no | Collega questo gruppo o topic |
@@ -48,6 +51,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `callbackDomainCreator` | `creator` |  |
 | `callbackDomainGroup` | `group` |  |
 | `callbackDomainReset` | `reset` |  |
+| `callbackDomainReport` | `report` |  |
 
 ### Verbs
 
@@ -61,6 +65,8 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `callbackVerbMenu` | `menu` |  |
 | `callbackVerbExecute` | `exec` |  |
 | `callbackVerbExport` | `export` |  |
+| `callbackVerbVerify` | `verify` |  |
+| `callbackVerbCancel` | `cancel` |  |
 
 ### Creator Targets
 
@@ -68,6 +74,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 |---|---|---|
 | `creatorCallbackTargetGroups` | `groups` |  |
 | `creatorCallbackTargetLinkGroup` | `link_group` |  |
+| `creatorCallbackTargetLinkRetry` | `link_retry` |  |
 | `creatorCallbackTargetGroup` | `group` |  |
 | `creatorCallbackTargetGroupConfirm` | `group_confirm` |  |
 | `creatorCallbackTargetBlocklist` | `blocklist` |  |
@@ -75,6 +82,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `creatorCallbackTargetPolicy` | `policy` |  |
 | `creatorCallbackTargetLanguage` | `language` |  |
 | `creatorCallbackTargetMemberTags` | `member_tags` |  |
+| `creatorCallbackTargetJoinAlerts` | `join_alerts` |  |
 | `creatorCallbackTargetGroupGrace` | `group_grace` |  |
 
 ### Reset Scopes
@@ -84,6 +92,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `resetScopeViewer` | `viewer` |  |
 | `resetScopeCreator` | `creator` |  |
 | `resetScopeBoth` | `both` |  |
+| `resetScopeFeedback` | `feedback` |  |
 
 ## Domain Enums
 
@@ -201,6 +210,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `PUT {WebAppPath}/api/groups/{chatID}/policy` | yes (public limiter) | WebAppGroupPolicy |
 | `PUT {WebAppPath}/api/groups/{chatID}/language` | yes (public limiter) | WebAppGroupLanguage |
 | `PUT {WebAppPath}/api/groups/{chatID}/member-tags` | yes (public limiter) | WebAppGroupMemberTags |
+| `PUT {WebAppPath}/api/groups/{chatID}/join-alerts` | yes (public limiter) | WebAppGroupJoinAlerts |
 | `PUT {WebAppPath}/api/groups/{chatID}/grace` | yes (public limiter) | WebAppGroupGrace |
 | `DELETE {WebAppPath}/api/groups/{chatID}` | yes (public limiter) | WebAppGroupUnregister |
 | `PUT {WebAppPath}/api/grace` | yes (public limiter) | WebAppGrace |
@@ -238,12 +248,20 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `imsub:privacy:oauth_states:{telegramUserID}` | `keyPrivacyOAuthStates` |
 | `imsub:privacy:receipt:{telegramUserID}:{receiptID}` | `keyPrivacyReceipt` |
 | `imsub:privacy:receipts:{telegramUserID}` | `keyPrivacyReceipts` |
+| `imsub:report:{reportID}` | `keyFeedbackReport` |
+| `imsub:report_pending:{telegramUserID}` | `keyFeedbackPending` |
+| `imsub:report_rate:{telegramUserID}` | `keyFeedbackRateLimit` |
+| `imsub:reports` | `keyFeedbackReportsIndex` |
+| `imsub:reports:open` | `keyFeedbackReportsOpen` |
+| `imsub:reports:resolved` | `keyFeedbackReportsResolved` |
+| `imsub:reports:seq` | `keyFeedbackReportSeq` |
 | `imsub:schema_version` | `keySchemaVersion` |
 | `imsub:sub_end_grace:due` | `keySubscriptionEndGraceDue` |
 | `imsub:sub_end_grace:{jobID}` | `keySubscriptionEndGraceJob` |
 | `imsub:sub_end_grace_lock:{jobID}` | `keySubscriptionEndGraceLock` |
 | `imsub:twitch_to_tg:{twitchUserID}` | `keyTwitchToTelegram` |
 | `imsub:user:groups:tracked:{telegramUserID}` | `keyUserTrackedGroups` |
+| `imsub:user:reports:{telegramUserID}` | `keyUserFeedbackReports` |
 | `imsub:user:{telegramUserID}` | `keyUserIdentity` |
 | `imsub:users` | `keyUsersSet` |
 

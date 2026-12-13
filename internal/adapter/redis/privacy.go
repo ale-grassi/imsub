@@ -240,6 +240,11 @@ func (s *Store) PurgeExpiredPrivacyData(ctx context.Context, untrackedRetention,
 	if err != nil {
 		return counts, err
 	}
+	purgedFeedback, err := s.PurgeResolvedFeedbackReportsBefore(ctx, now.Add(-core.FeedbackResolvedRetention))
+	counts.ResolvedFeedbackReports = purgedFeedback
+	if err != nil {
+		return counts, err
+	}
 	return counts, nil
 }
 

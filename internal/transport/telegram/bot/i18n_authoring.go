@@ -43,6 +43,7 @@ var dmSlashCommands = map[string]struct{}{
 	"/creator": {},
 	"/reset":   {},
 	"/info":    {},
+	"/report":  {},
 }
 
 // groupSlashCommands lists the slash-commands that are handled only in group

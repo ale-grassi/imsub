@@ -41,7 +41,6 @@ const (
 	msgGroupNotCreator            = "group_not_creator"
 	msgGroupRegistered            = "group_registered"
 	msgGroupAlreadyLinked         = "group_already_linked"
-	msgGroupDifferentLinked       = "group_different_linked"
 	msgGroupTakenByOther          = "group_taken_by_other"
 	msgGroupWarnPublic            = "group_warn_public"          //nolint:gosec // i18n key, not a credential
 	msgGroupWarnJoinByReq         = "group_warn_join_by_request" //nolint:gosec // i18n key, not a credential
@@ -83,6 +82,16 @@ const (
 	// Buttons.
 	btnBack                 = "btn_back"
 	btnCopyLink             = "btn_copy_link"
+	btnCopyAuthLink         = "btn_copy_auth_link"
+	btnTryAgain             = "btn_try_again"
+	btnChooseAnotherGroup   = "btn_choose_another_group"
+	btnOpenCreatorDashboard = "btn_open_creator_dashboard"
+	btnOpenViewerDashboard  = "btn_open_viewer_dashboard"
+	btnMenuSettings         = "btn_menu_settings"
+	btnOpenGroupSettings    = "btn_open_group_settings"
+	btnCheckAgain           = "btn_check_again"
+	btnWrongAccount         = "btn_wrong_account"
+	btnSubscribeCreator     = "btn_subscribe_creator"
 	btnLinkGroup            = "btn_link_group"
 	btnPickGroupToLink      = "btn_pick_group_to_link"
 	btnVerifySubscription   = "btn_verify_subscription"
@@ -92,6 +101,8 @@ const (
 	btnGroupPolicyGrace     = "btn_group_policy_grace"
 	btnMemberTagSyncEnable  = "btn_member_tag_sync_enable"
 	btnMemberTagSyncDisable = "btn_member_tag_sync_disable"
+	btnJoinAlertsEnable     = "btn_join_alerts_enable"
+	btnJoinAlertsDisable    = "btn_join_alerts_disable"
 	btnPrivacyPolicy        = "btn_privacy_policy"
 )
 
@@ -118,12 +129,14 @@ type Dependencies struct {
 	GroupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
 	GroupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
 	GroupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	GroupJoinAlertsUpdate  *usecase.GroupJoinAlertsUpdateUseCase
 	GroupGraceUpdate       *usecase.GroupGraceUpdateUseCase
 	GroupBootstrap         *core.GroupBootstrapService
 	CreatorActivation      *usecase.CreatorActivationUseCase
 	SubscriptionEnd        *usecase.SubscriptionEndUseCase
 	Reset                  *usecase.ResetUseCase
 	Privacy                *usecase.PrivacyUseCase
+	Feedback               *usecase.FeedbackUseCase
 	MemberTagSync          *core.MemberTagSyncService
 	Events                 events.EventSink
 }
@@ -180,12 +193,14 @@ type Bot struct {
 	groupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
 	groupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
 	groupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	groupJoinAlertsUpdate  *usecase.GroupJoinAlertsUpdateUseCase
 	groupGraceUpdate       *usecase.GroupGraceUpdateUseCase
 	groupBootstrap         *core.GroupBootstrapService
 	creatorActivation      *usecase.CreatorActivationUseCase
 	subscriptionEnd        *usecase.SubscriptionEndUseCase
 	reset                  *usecase.ResetUseCase
 	privacy                *usecase.PrivacyUseCase
+	feedback               *usecase.FeedbackUseCase
 	memberTagSync          *core.MemberTagSyncService
 	events                 events.EventSink
 
@@ -236,12 +251,14 @@ func New(deps Dependencies) *Bot {
 		groupPolicyUpdate:      deps.GroupPolicyUpdate,
 		groupLanguageUpdate:    deps.GroupLanguageUpdate,
 		groupMemberTagSync:     deps.GroupMemberTagSync,
+		groupJoinAlertsUpdate:  deps.GroupJoinAlertsUpdate,
 		groupGraceUpdate:       deps.GroupGraceUpdate,
 		groupBootstrap:         deps.GroupBootstrap,
 		creatorActivation:      deps.CreatorActivation,
 		subscriptionEnd:        deps.SubscriptionEnd,
 		reset:                  deps.Reset,
 		privacy:                deps.Privacy,
+		feedback:               deps.Feedback,
 		memberTagSync:          deps.MemberTagSync,
 		events:                 events.EnsureSink(deps.Events),
 	}

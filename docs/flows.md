@@ -48,10 +48,10 @@ sequenceDiagram
 
 | Field | Details |
 |---|---|
-| **Triggers** | `/start`, `viewer:refresh`, `GET /auth/callback` (`mode=viewer`), `chat_join_request`, `channel.subscribe` EventSub |
+| **Triggers** | `/start`, `/start verify_<chat>_<sig>`, `viewer:refresh`, `viewer:open`, `viewer:verify:<chat>:<sig>`, `GET /auth/callback` (`mode=viewer`), `chat_join_request`, `channel.subscribe` EventSub |
 | **Preconditions** | Viewer identity linked (or god-listed); creator active (at least one managed group); viewer subscribed and not blocked |
 | **Side Effects** | Writes `imsub:oauth:{state}`, `imsub:user:{uid}`, `imsub:twitch_to_tg:{tid}`, `imsub:group:tracked:{chat}` (including invited-not-yet-joined), `imsub:user:groups:tracked:{uid}`; calls `createChatInviteLink`, `approveChatJoinRequest` / `declineChatJoinRequest`, `setChatMemberTag` |
-| **Gallery Views** | `gallery:viewer-onboarding`, `gallery:viewer-linked-no-subs`, `gallery:viewer-linked-with-groups`, `gallery:viewer-linked-no-groups-yet`, `gallery:viewer-error`, `gallery:subscription-start` |
+| **Gallery Views** | `gallery:viewer-onboarding`, `gallery:viewer-linked-no-subs`, `gallery:viewer-linked-with-groups`, `gallery:viewer-linked-no-groups-yet`, `gallery:viewer-verify-not-subscribed`, `gallery:viewer-error`, `gallery:subscription-start` |
 | **Entry Points** | `internal/transport/telegram/bot/viewer.go`, `internal/transport/telegram/bot/bot.go` (`onChatJoinRequest`), `internal/core/viewer.go`, `internal/usecase/viewer_oauth.go` |
 
 ---
@@ -79,7 +79,7 @@ flowchart TD
 
 | Field | Details |
 |---|---|
-| **Triggers** | `/creator`, `/start creator`, `/start link`, `/start group_<chat>`, callbacks `creator:refresh`, `creator:menu`, `creator:reconnect`, `creator:open:{groups,link_group,grace,policy,language,group_confirm}`, `creator:pick:{group,policy}`, `creator:exec:{link_group,policy,language,member_tags,group,blocklist,grace}`, `creator:back:groups`, `GET /auth/callback` (`mode=creator`) |
+| **Triggers** | `/creator`, `/start creator`, `/start link`, `/start group_<chat>`, callbacks `creator:refresh`, `creator:menu`, `creator:reconnect`, `creator:open:{groups,link_group,link_retry,grace,group_grace,policy,language,group_confirm}`, `creator:pick:{group,policy}`, `creator:exec:{link_group,policy,language,member_tags,join_alerts,group_grace,group,blocklist,grace}`, `creator:back:groups`, `GET /auth/callback` (`mode=creator`) |
 | **Preconditions** | Broadcaster grants all 3 Twitch scopes; reconnect must match existing `Creator.ID` (preserving `BlocklistSyncEnabled`, `SubscriptionEndGrace`, and `LastBanSyncAt`) |
 | **Side Effects** | Writes `imsub:creator:{cid}`, `imsub:creators`, `imsub:creator:by_owner:{uid}`; toggles `blocklist_sync_enabled` / `subscription_end_grace` (`off`, `24h`, `48h`, `72h`) |
 | **Gallery Views** | `gallery:creator-onboarding`, `gallery:creator-reconnect-prompt`, `gallery:creator-status-no-groups`, `gallery:creator-status-active-single-group`, `gallery:creator-reconnect-mismatch`, `gallery:creator-link-group-prompt`, `gallery:creator-link-group-policy-picker`, `gallery:creator-manage-groups`, `gallery:creator-group-settings`, `gallery:creator-group-policy-picker`, `gallery:creator-group-policy-confirm`, `gallery:creator-group-policy-updated`, `gallery:creator-group-language-picker`, `gallery:creator-group-language-updated`, `gallery:creator-grace-picker`, `gallery:creator-grace-updated`, `gallery:creator-blocklist-on`, `gallery:creator-blocklist-off`, `gallery:creator-group-unregister-confirm`, `gallery:creator-group-unregistered` |
@@ -289,7 +289,7 @@ flowchart TD
 |---|---|
 | **Triggers** | `/reset`, `/info`, `/unlinkgroup`, `/start unlink_<chat>`, callbacks `reset:{open,pick,back,menu,exec,export}`, `creator:exec:group:<keep\|kick>:<chat>`, job `process_member_cleanup_jobs` (3m) |
 | **Side Effects** | Deletes viewer/creator/group keys; revokes Twitch tokens & EventSubs (keeping EventSubs intact when other managed groups remain); creates `imsub:cleanup_job:{id}` & `imsub:privacy:receipt:{uid}:{rid}`; sends JSON export document on `reset:export` |
-| **Gallery Views** | `gallery:reset-empty`, `gallery:reset-scope-picker`, `gallery:reset-confirm-viewer`, `gallery:reset-confirm-viewer-no-groups`, `gallery:reset-confirm-creator`, `gallery:reset-confirm-creator-no-groups`, `gallery:reset-confirm-both`, `gallery:reset-done-viewer`, `gallery:reset-done-creator`, `gallery:reset-done-both`, `gallery:reset-error`, `gallery:cleanup-reset-warning`, `gallery:group-unregister-prompt`, `gallery:info` |
+| **Gallery Views** | `gallery:reset-empty`, `gallery:reset-scope-picker`, `gallery:reset-confirm-viewer`, `gallery:reset-confirm-viewer-no-groups`, `gallery:reset-confirm-creator`, `gallery:reset-confirm-creator-no-groups`, `gallery:reset-confirm-both`, `gallery:reset-confirm-feedback`, `gallery:reset-done-viewer`, `gallery:reset-done-creator`, `gallery:reset-done-both`, `gallery:reset-done-feedback`, `gallery:reset-error`, `gallery:cleanup-reset-warning`, `gallery:group-unregister-prompt`, `gallery:info` |
 | **Entry Points** | `internal/transport/telegram/bot/reset.go`, `internal/transport/telegram/bot/privacy.go`, `internal/transport/telegram/bot/member_cleanup.go`, `internal/core/reset.go`, `internal/usecase/reset.go`, `internal/usecase/group_unregistration.go` |
 
 ---
@@ -317,3 +317,31 @@ flowchart TD
 | **Side Effects** | Sends group/owner DM warnings; on bot removal, calls `GroupUnregistration.UnregisterGroup(..., CreatorResetKeepMembers)` and notifies owner |
 | **Gallery Views** | `gallery:group-setup-permissions`, `gallery:group-functionality-compromised`, `gallery:group-functionality-compromised-owner-dm`, `gallery:group-settings-warnings`, `gallery:group-removed-owner-dm` |
 | **Entry Points** | `internal/transport/telegram/bot/groups_membership.go` (`onMyChatMemberUpdated`), `internal/transport/telegram/bot/groups_capabilities.go` |
+
+---
+
+## 11. User & Creator Feedback (`/report`)
+
+Both viewers and creators can submit feedback inline (`/report <message>`) or interactively (`/report` or tapping **Send feedback** from `/info`). Submissions are validated, rate-limited per user, tagged with the submitter's role, persisted in Redis, exported via `/info`, permanently deleted on `/reset` (including for feedback-only users), purged automatically 90 days after resolution, and inspected periodically by operators via `imsub admin reports`.
+
+```mermaid
+flowchart TD
+    Cmd["/report [message] or report:open"] --> HasMsg{"Inline message?"}
+    HasMsg -->|Yes| Submit["FeedbackUseCase.Submit"]
+    HasMsg -->|No| RateCheck{"Already rate-limited?"}
+    RateCheck -->|Yes| Limit["gallery:report-rate-limited"]
+    RateCheck -->|No| Arm["Set 10m pending key -> gallery:report-prompt"]
+    Arm -->|Cancel| Cancel["report:cancel -> gallery:report-cancelled"]
+    Arm -->|Next DM text| Consume["ConsumePending -> FeedbackUseCase.Submit"]
+    Submit -->|submitted| Saved["Persist imsub:report:<id> -> gallery:report-saved"]
+    Submit -->|empty| Empty["Re-arm -> gallery:report-empty"]
+    Submit -->|too_long| TooLong["Re-arm -> gallery:report-too-long"]
+    Submit -->|rate_limited| Limit
+```
+
+| Field | Details |
+|---|---|
+| **Triggers** | `/report`, callbacks `report:open`, `report:cancel`, next private message while pending |
+| **Side Effects** | Writes `imsub:reports:seq`, `imsub:report:<id>`, `imsub:reports`, `imsub:reports:open`, `imsub:reports:resolved`, `imsub:user:reports:<uid>`; ephemeral TTL keys `imsub:report_pending:<uid>` and `imsub:report_rate:<uid>`; increments `imsub_feedback_reports_total` and updates `imsub_feedback_reports_open` |
+| **Gallery Views** | `gallery:report-prompt`, `gallery:report-saved`, `gallery:report-cancelled`, `gallery:report-empty`, `gallery:report-too-long`, `gallery:report-rate-limited`, `gallery:report-error` |
+| **Entry Points** | `internal/transport/telegram/bot/report.go`, `internal/usecase/feedback.go`, `internal/adapter/redis/feedback.go`, `internal/app/admin.go` (`imsub admin reports`) |

@@ -14,6 +14,7 @@ const (
 	callbackDomainCreator callbackDomain = "creator"
 	callbackDomainGroup   callbackDomain = "group"
 	callbackDomainReset   callbackDomain = "reset"
+	callbackDomainReport  callbackDomain = "report"
 )
 
 type callbackVerb string
@@ -27,19 +28,23 @@ const (
 	callbackVerbMenu      callbackVerb = "menu"
 	callbackVerbExecute   callbackVerb = "exec"
 	callbackVerbExport    callbackVerb = "export"
+	callbackVerbVerify    callbackVerb = "verify"
+	callbackVerbCancel    callbackVerb = "cancel"
 )
 
 type resetScope string
 
 const (
-	resetScopeViewer  resetScope = "viewer"
-	resetScopeCreator resetScope = "creator"
-	resetScopeBoth    resetScope = "both"
+	resetScopeViewer   resetScope = "viewer"
+	resetScopeCreator  resetScope = "creator"
+	resetScopeBoth     resetScope = "both"
+	resetScopeFeedback resetScope = "feedback"
 )
 
 const (
 	creatorCallbackTargetGroups       = "groups"
 	creatorCallbackTargetLinkGroup    = "link_group"
+	creatorCallbackTargetLinkRetry    = "link_retry"
 	creatorCallbackTargetGroup        = "group"
 	creatorCallbackTargetGroupConfirm = "group_confirm"
 	creatorCallbackTargetBlocklist    = "blocklist"
@@ -47,6 +52,7 @@ const (
 	creatorCallbackTargetPolicy       = "policy"
 	creatorCallbackTargetLanguage     = "language"
 	creatorCallbackTargetMemberTags   = "member_tags"
+	creatorCallbackTargetJoinAlerts   = "join_alerts"
 	creatorCallbackTargetGroupGrace   = "group_grace"
 
 	groupGraceInheritToken = "inherit"
@@ -79,6 +85,14 @@ type callbackRoute struct {
 var callbackRoutes = []callbackRoute{
 	// Viewer
 	{domain: callbackDomainViewer, verb: callbackVerbRefresh, arity: 2},
+	{domain: callbackDomainViewer, verb: callbackVerbOpen, arity: 2},
+	{
+		domain: callbackDomainViewer,
+		verb:   callbackVerbVerify,
+		arity:  4,
+		decode: decodeChatIDAndVerifySig,
+		encode: encodeChatIDAndVerifySig,
+	},
 
 	// Creator dashboard & top-level flows
 	{domain: callbackDomainCreator, verb: callbackVerbRefresh, arity: 2},
@@ -106,6 +120,14 @@ var callbackRoutes = []callbackRoute{
 	},
 
 	// Creator per-group navigation & linking
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbOpen,
+		target: creatorCallbackTargetLinkRetry,
+		arity:  4,
+		decode: decodeChatID3,
+		encode: encodeChatID,
+	},
 	{
 		domain: callbackDomainCreator,
 		verb:   callbackVerbOpen,
@@ -215,19 +237,16 @@ var callbackRoutes = []callbackRoute{
 		verb:   callbackVerbExecute,
 		target: creatorCallbackTargetMemberTags,
 		arity:  5,
-		decode: func(parts []string, a *callbackAction) bool {
-			if !validMemberTagToggle(parts[3]) {
-				return false
-			}
-			chatID, ok := parseNonZeroInt64(parts[4])
-			if !ok {
-				return false
-			}
-			a.toggle = parts[3]
-			a.chatID = chatID
-			return true
-		},
-		encode: func(a callbackAction) []string { return []string{a.toggle, strconv.FormatInt(a.chatID, 10)} },
+		decode: decodeOnOffToggleAndChatID,
+		encode: encodeToggleAndChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetJoinAlerts,
+		arity:  5,
+		decode: decodeOnOffToggleAndChatID,
+		encode: encodeToggleAndChatID,
 	},
 	{
 		domain: callbackDomainCreator,
@@ -319,7 +338,7 @@ var callbackRoutes = []callbackRoute{
 		arity:  4,
 		match:  func(a callbackAction) bool { return a.resetAction != "" },
 		decode: func(parts []string, a *callbackAction) bool {
-			if !decodeResetScopeAt(2)(parts, a) {
+			if !decodeResetScopeAt(2)(parts, a) || a.scope == resetScopeFeedback {
 				return false
 			}
 			act := core.CreatorResetGroupAction(parts[3])
@@ -331,6 +350,10 @@ var callbackRoutes = []callbackRoute{
 		},
 		encode: func(a callbackAction) []string { return []string{string(a.scope), string(a.resetAction)} },
 	},
+
+	// Report feedback flow
+	{domain: callbackDomainReport, verb: callbackVerbOpen, arity: 2},
+	{domain: callbackDomainReport, verb: callbackVerbCancel, arity: 2},
 }
 
 func (a callbackAction) String() string {
@@ -388,6 +411,33 @@ func parseNonZeroInt64(raw string) (int64, bool) {
 	return v, true
 }
 
+func decodeChatIDAndVerifySig(parts []string, a *callbackAction) bool {
+	chatID, ok := parseNonZeroInt64(parts[2])
+	if !ok || !validVerifySigHex(parts[3]) {
+		return false
+	}
+	a.chatID = chatID
+	a.toggle = parts[3]
+	return true
+}
+
+func encodeChatIDAndVerifySig(a callbackAction) []string {
+	return []string{strconv.FormatInt(a.chatID, 10), a.toggle}
+}
+
+func validVerifySigHex(sig string) bool {
+	if len(sig) != 16 {
+		return false
+	}
+	for i := range len(sig) {
+		c := sig[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeChatID3(parts []string, a *callbackAction) bool {
 	chatID, ok := parseNonZeroInt64(parts[3])
 	if !ok {
@@ -421,6 +471,23 @@ func encodePolicyAndChatID(a callbackAction) []string {
 	return []string{string(a.policy), strconv.FormatInt(a.chatID, 10)}
 }
 
+func decodeOnOffToggleAndChatID(parts []string, a *callbackAction) bool {
+	if !validOnOffToggle(parts[3]) {
+		return false
+	}
+	chatID, ok := parseNonZeroInt64(parts[4])
+	if !ok {
+		return false
+	}
+	a.toggle = parts[3]
+	a.chatID = chatID
+	return true
+}
+
+func encodeToggleAndChatID(a callbackAction) []string {
+	return []string{a.toggle, strconv.FormatInt(a.chatID, 10)}
+}
+
 func decodeResetScopeAt(idx int) func([]string, *callbackAction) bool {
 	return func(parts []string, a *callbackAction) bool {
 		scope := resetScope(parts[idx])
@@ -434,7 +501,7 @@ func decodeResetScopeAt(idx int) func([]string, *callbackAction) bool {
 
 func (s resetScope) valid() bool {
 	switch s {
-	case resetScopeViewer, resetScopeCreator, resetScopeBoth:
+	case resetScopeViewer, resetScopeCreator, resetScopeBoth, resetScopeFeedback:
 		return true
 	default:
 		return false
@@ -477,7 +544,7 @@ func validGroupLanguage(lang string) bool {
 	}
 }
 
-func validMemberTagToggle(toggle string) bool {
+func validOnOffToggle(toggle string) bool {
 	return toggle == "on" || toggle == "off"
 }
 
@@ -490,6 +557,14 @@ func validGroupGraceToggle(toggle string) bool {
 
 func viewerRefreshCallback() string {
 	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbRefresh}.String()
+}
+
+func viewerOpenCallback() string {
+	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbOpen}.String()
+}
+
+func viewerVerifyCallback(chatID int64, sig string) string {
+	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbVerify, chatID: chatID, toggle: sig}.String()
 }
 
 func creatorRefreshCallback() string {
@@ -506,6 +581,10 @@ func creatorManageGroupsCallback() string {
 
 func creatorLinkGroupOpenCallback() string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLinkGroup}.String()
+}
+
+func creatorLinkGroupRetryCallback(chatID int64) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbOpen, target: creatorCallbackTargetLinkRetry, chatID: chatID}.String()
 }
 
 func creatorLinkGroupExecuteCallback(chatID int64, policy core.GroupPolicy) string {
@@ -576,6 +655,10 @@ func creatorGroupMemberTagsExecuteCallback(chatID int64, toggle string) string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetMemberTags, toggle: toggle, chatID: chatID}.String()
 }
 
+func creatorGroupJoinAlertsExecuteCallback(chatID int64, toggle string) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetJoinAlerts, toggle: toggle, chatID: chatID}.String()
+}
+
 func groupRegisterPolicyCallback(chatID int64, threadID int, policy core.GroupPolicy) string {
 	return callbackAction{domain: callbackDomainGroup, verb: callbackVerbPick, policy: policy, chatID: chatID, threadID: threadID}.String()
 }
@@ -606,4 +689,12 @@ func resetExecuteWithActionCallback(scope resetScope, action core.CreatorResetGr
 
 func resetExportCallback() string {
 	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExport}.String()
+}
+
+func reportOpenCallback() string {
+	return callbackAction{domain: callbackDomainReport, verb: callbackVerbOpen}.String()
+}
+
+func reportCancelCallback() string {
+	return callbackAction{domain: callbackDomainReport, verb: callbackVerbCancel}.String()
 }

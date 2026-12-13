@@ -42,6 +42,45 @@ body {
   margin: 2px 0 8px;
 }
 
+.page-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.header-sub {
+  margin: 3px 0 0;
+  font-size: 13px;
+  color: var(--subtitle);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: var(--section-bg);
+  color: var(--accent);
+  font-size: 18px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+.icon-btn:active { opacity: 0.7; }
+.icon-btn:disabled { opacity: 0.5; pointer-events: none; }
+.icon-btn.spinning {
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 h1 {
   font-size: 20px;
   font-weight: 700;
@@ -142,12 +181,99 @@ h1 {
   min-width: 0;
 }
 
+.list-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .list-title {
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.attention-slot {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.attention-badge {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.link-row {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: none;
+  border-top: 0.5px solid var(--separator);
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.link-row:active { background: var(--secondary-bg); }
+.link-row:disabled { opacity: 0.55; pointer-events: none; }
+
+.onboarding-box {
+  padding: 14px;
+}
+
+.onboarding-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.onboarding-steps {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+  color: var(--subtitle);
+}
+.onboarding-steps li {
+  margin: 4px 0;
+}
+
+.share-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.share-url {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-copy-btn {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 999px;
+  background: var(--button);
+  color: var(--button-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.share-copy-btn:active { opacity: 0.8; }
+.share-copy-btn:disabled { opacity: 0.55; pointer-events: none; }
 
 .list-sub {
   font-size: 12.5px;
@@ -315,6 +441,45 @@ h1 {
   color: var(--warn-fg);
 }
 
+.health-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin: 12px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.health-loading {
+  background: var(--section-bg);
+  color: var(--hint);
+}
+.health-ok {
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+}
+.health-error {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.inline-action-btn {
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: var(--section-bg);
+  color: var(--link);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.inline-action-btn:active { opacity: 0.75; }
+.inline-action-btn:disabled { opacity: 0.55; pointer-events: none; }
+
 .warning-card {
   background: var(--warn-bg);
   border-radius: 14px;
@@ -322,11 +487,24 @@ h1 {
   margin: 12px 0 4px;
 }
 
+.warning-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .warning-title {
   font-size: 13px;
   font-weight: 700;
   color: var(--warn-fg);
-  margin-bottom: 6px;
+}
+
+.warning-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--subtitle);
 }
 
 .warning-list {
@@ -479,4 +657,21 @@ h1 {
 }
 .toast-error {
   background: var(--destructive);
+}
+
+.is-saving {
+  opacity: 0.75 !important;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn.spinning,
+  .skeleton {
+    animation: none;
+  }
 }

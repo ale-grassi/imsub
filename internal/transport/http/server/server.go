@@ -42,6 +42,7 @@ type Handlers struct {
 	WebAppGroupPolicy     http.HandlerFunc
 	WebAppGroupLanguage   http.HandlerFunc
 	WebAppGroupMemberTags http.HandlerFunc
+	WebAppGroupJoinAlerts http.HandlerFunc
 	WebAppGroupGrace      http.HandlerFunc
 	WebAppGroupUnregister http.HandlerFunc
 	WebAppGrace           http.HandlerFunc
@@ -149,6 +150,9 @@ func registerWebAppRoutes(mux *http.ServeMux, deps Dependencies, limiter *httpha
 	}
 	if deps.Handlers.WebAppGroupMemberTags != nil {
 		mux.Handle("PUT "+base+"/api/groups/{chatID}/member-tags", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_member_tags", deps.Handlers.WebAppGroupMemberTags)))
+	}
+	if deps.Handlers.WebAppGroupJoinAlerts != nil {
+		mux.Handle("PUT "+base+"/api/groups/{chatID}/join-alerts", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_join_alerts", deps.Handlers.WebAppGroupJoinAlerts)))
 	}
 	if deps.Handlers.WebAppGroupGrace != nil {
 		mux.Handle("PUT "+base+"/api/groups/{chatID}/grace", httphandlers.RateLimitJSON(limiter, withForegroundOperation("http_webapp_group_grace", deps.Handlers.WebAppGroupGrace)))

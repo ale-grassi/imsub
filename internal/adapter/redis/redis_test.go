@@ -1067,3 +1067,53 @@ func TestDeleteManagedGroupChunksMoreThan500Keys(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedGroupAdminJoinAlertsRoundTripAndMigrate(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := t.Context()
+
+	orig := core.ManagedGroup{
+		ChatID:                  -10088,
+		CreatorID:               "c1",
+		GroupName:               "Quiet VIP",
+		Policy:                  core.GroupPolicyObserve,
+		Language:                "en",
+		AdminJoinAlertsDisabled: true,
+	}
+	if err := s.UpsertManagedGroup(ctx, orig); err != nil {
+		t.Fatalf("UpsertManagedGroup failed: %v", err)
+	}
+	loaded, ok, err := s.ManagedGroupByChatID(ctx, orig.ChatID)
+	if err != nil || !ok {
+		t.Fatalf("ManagedGroupByChatID = (%+v, %t, %v), want found", loaded, ok, err)
+	}
+	if !loaded.AdminJoinAlertsDisabled || loaded.AdminJoinAlertsEnabled() {
+		t.Fatalf("loaded AdminJoinAlertsDisabled = %t, want true", loaded.AdminJoinAlertsDisabled)
+	}
+
+	migrated, ok, err := s.MigrateManagedGroup(ctx, orig.ChatID, -10089)
+	if err != nil || !ok {
+		t.Fatalf("MigrateManagedGroup = (%+v, %t, %v), want found", migrated, ok, err)
+	}
+	if !migrated.AdminJoinAlertsDisabled {
+		t.Fatalf("migrated AdminJoinAlertsDisabled = false, want true")
+	}
+
+	// Single-field update must preserve concurrent changes to other fields like policy.
+	migrated.Policy = core.GroupPolicyKick
+	if err := s.UpsertManagedGroup(ctx, migrated); err != nil {
+		t.Fatalf("UpsertManagedGroup(kick) failed: %v", err)
+	}
+	if err := s.UpdateManagedGroupAdminJoinAlertsDisabled(ctx, -10089, false); err != nil {
+		t.Fatalf("UpdateManagedGroupAdminJoinAlertsDisabled failed: %v", err)
+	}
+	after, ok, err := s.ManagedGroupByChatID(ctx, -10089)
+	if err != nil || !ok {
+		t.Fatalf("ManagedGroupByChatID after single-field update = (%+v, %t, %v)", after, ok, err)
+	}
+	if after.AdminJoinAlertsDisabled || after.Policy != core.GroupPolicyKick {
+		t.Fatalf("after = %+v, want AdminJoinAlertsDisabled=false and Policy=kick", after)
+	}
+}

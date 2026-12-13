@@ -1,11 +1,28 @@
-import { api, ApiError, getCachedStatus, invalidateCachedStatus, patchCachedStatus } from "../api.js";
-import { hasNativeBackButton } from "../app.js";
+import {
+  api,
+  ApiError,
+  beginMutation,
+  endMutation,
+  getCachedGroupHealth,
+  getCachedStatus,
+  invalidateCachedStatus,
+  invalidateGroupHealth,
+  patchCachedStatus,
+} from "../api.js";
+import { bindRadioGroupKeys, canCloseWebApp, closeWebApp, hasNativeBackButton } from "../app.js";
 import { showApiError } from "../errors.js";
 import { hapticNotify, hapticSelection } from "../haptics.js";
 import { initLanguage, t } from "../i18n.js";
 import { showToast } from "../toast.js";
 import { confirm } from "./confirm-dialog.js";
-import { escapeHTML, GRACE_KEYS, graceLabel, renderSkeleton } from "./dashboard.js";
+import {
+  escapeHTML,
+  GRACE_KEYS,
+  graceLabel,
+  groupMembersMeta,
+  healthWarnings,
+  renderSkeleton,
+} from "./dashboard.js";
 
 const POLICY_OPTIONS = [
   ["observe", "policy_observe", "policy_observe_desc"],
@@ -18,34 +35,33 @@ const LANGUAGE_OPTIONS = [
   ["it", "Italiano"],
 ];
 
-function healthWarnings(health) {
-  if (!health) return [];
-  const warnings = [];
-  if (!health.is_admin) {
-    warnings.push(t("health_not_admin"));
-  } else {
-    if (!health.can_invite_users) warnings.push(t("health_no_invite"));
-    if (!health.can_restrict_members) warnings.push(t("health_no_restrict"));
-  }
-  if (health.is_public) warnings.push(t("health_public"));
-  if (!health.join_by_request) warnings.push(t("health_no_join_request"));
-  return warnings;
-}
-
 function backLinkHTML() {
   if (hasNativeBackButton()) return "";
   return `<a class="back" href="#/">‹ ${escapeHTML(t("back"))}</a>`;
 }
 
-export async function renderGroupDetail(app, chatID, isCurrent = () => true) {
-  let status = getCachedStatus();
+function isGroupGoneError(err) {
+  return err instanceof ApiError && (err.code === "not_managed" || err.code === "not_owner");
+}
+
+export async function renderGroupDetail(
+  app,
+  chatID,
+  isCurrent = () => true,
+  { force = false, silent = false } = {}
+) {
+  let status = !force ? getCachedStatus() : null;
+  const hasVisibleContent = Boolean(app.querySelector(".page"));
   if (!status) {
-    renderSkeleton(app);
+    if (!(silent && hasVisibleContent)) {
+      renderSkeleton(app);
+    }
     try {
-      status = await api.status();
+      status = await api.status({ force });
       if (!isCurrent()) return;
     } catch (err) {
       if (!isCurrent()) return;
+      if (silent && hasVisibleContent) return;
       renderGroupError(app, err, chatID, isCurrent);
       return;
     }
@@ -62,33 +78,62 @@ export async function renderGroupDetail(app, chatID, isCurrent = () => true) {
     return;
   }
 
-  let liveHealth = null;
-  const rerender = () => {
+  const cachedHealth = !force ? getCachedGroupHealth(chatID) : null;
+  const viewState = {
+    health: cachedHealth,
+    healthStatus: cachedHealth ? "ok" : "loading",
+    inFlight: false,
+    activeSelector: null,
+  };
+
+  const rerender = (focusSelector = null) => {
     const latestStatus = getCachedStatus() || status;
     const latestGroup = (latestStatus.groups || []).find((g) => g.chat_id === chatID);
     if (!latestGroup) return;
-    renderLoaded(app, latestGroup, latestStatus.creator, liveHealth, rerender, isCurrent);
+    renderLoaded(app, latestGroup, latestStatus.creator, viewState, { rerender, reloadHealth }, isCurrent, focusSelector);
   };
 
-  renderLoaded(app, group, status.creator, liveHealth, rerender, isCurrent);
+  async function reloadHealth(forceCheck = false) {
+    if (forceCheck) invalidateGroupHealth(chatID);
+    viewState.healthStatus = "loading";
+    if (isCurrent()) rerender();
+    try {
+      const fetched = await api.groupHealth(chatID, { force: forceCheck });
+      if (!isCurrent()) return;
+      viewState.health = fetched;
+      viewState.healthStatus = "ok";
+      rerender();
+    } catch (err) {
+      if (!isCurrent()) return;
+      if (isGroupGoneError(err)) {
+        invalidateCachedStatus();
+        showApiError(err, "err_not_managed");
+        window.location.hash = "#/";
+        return;
+      }
+      viewState.health = null;
+      viewState.healthStatus = "error";
+      rerender();
+    }
+  }
 
-  // Fetch live Telegram permissions/privacy health asynchronously without blocking initial render.
-  try {
-    const fetched = await api.groupHealth(chatID);
-    if (!isCurrent()) return;
-    liveHealth = fetched;
-    rerender();
-  } catch {
-    // Non-fatal: settings still work even if live Telegram health check is unavailable.
+  renderLoaded(app, group, status.creator, viewState, { rerender, reloadHealth }, isCurrent);
+
+  if (!cachedHealth) {
+    reloadHealth(force);
   }
 }
 
 function renderGroupError(app, err, chatID, isCurrent) {
   if (err instanceof ApiError && err.code === "invalid_init_data") {
+    const showClose = canCloseWebApp();
     app.innerHTML = `
       <div class="empty-state error-state">
         <p class="empty-title">${escapeHTML(t("session_expired"))}</p>
+        ${showClose ? `<button class="btn primary retry" type="button" data-action="close-app">${escapeHTML(t("close"))}</button>` : ""}
       </div>`;
+    const closeBtn = app.querySelector('[data-action="close-app"]');
+    if (closeBtn) closeBtn.addEventListener("click", closeWebApp);
     return;
   }
   app.innerHTML = `
@@ -101,16 +146,53 @@ function renderGroupError(app, err, chatID, isCurrent) {
     </div>`;
   app.querySelector(".retry").addEventListener("click", () => {
     invalidateCachedStatus();
-    renderGroupDetail(app, chatID, isCurrent);
+    renderGroupDetail(app, chatID, isCurrent, { force: true });
   });
 }
 
-function renderLoaded(app, group, creator, health, rerender, isCurrent) {
+function renderHealthBlock(healthStatus, health) {
+  if (healthStatus === "loading") {
+    return `
+      <div class="health-bar health-loading" role="status">
+        <span>${escapeHTML(t("health_checking"))}</span>
+      </div>`;
+  }
+  if (healthStatus === "error") {
+    return `
+      <div class="health-bar health-error" role="status">
+        <span>⚠️ ${escapeHTML(t("health_failed"))}</span>
+        <button class="inline-action-btn" type="button" data-action="recheck-health">${escapeHTML(t("retry"))}</button>
+      </div>`;
+  }
+  const warnings = healthWarnings(health);
+  if (warnings.length === 0) {
+    return `
+      <div class="health-bar health-ok" role="status">
+        <span>✓ ${escapeHTML(t("health_ok"))}</span>
+        <button class="inline-action-btn" type="button" data-action="recheck-health">${escapeHTML(t("btn_recheck"))}</button>
+      </div>`;
+  }
+  return `
+    <div class="warning-card" role="alert">
+      <div class="warning-header">
+        <div class="warning-title">⚠️ ${escapeHTML(t("section_health"))}</div>
+        <button class="inline-action-btn" type="button" data-action="recheck-health">${escapeHTML(t("btn_recheck"))}</button>
+      </div>
+      <ul class="warning-list">
+        ${warnings.map((w) => `<li>${escapeHTML(w)}</li>`).join("")}
+      </ul>
+      <p class="warning-hint">${escapeHTML(t("health_fix_hint"))}</p>
+    </div>`;
+}
+
+function renderLoaded(app, group, creator, viewState, { rerender, reloadHealth }, isCurrent, focusSelector = null) {
   const scrollY = window.scrollY;
   const creatorDefaultLabel = graceLabel(creator ? creator.subscription_end_grace : "off");
-  const warnings = healthWarnings(health);
-  const missingTagPerm = Boolean(health && !health.can_manage_tags);
+  const missingTagPerm = Boolean(viewState.health && !viewState.health.can_manage_tags);
   const currentPolicy = group.policy === "observe_warn" ? "observe" : group.policy;
+  const membersMeta = groupMembersMeta(group);
+  const disableTagSwitch = missingTagPerm && !group.member_tag_sync_enabled;
+  const joinAlertsEnabled = group.admin_join_alerts_enabled !== false;
 
   const el = document.createElement("div");
   el.className = "page";
@@ -118,19 +200,10 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
     ${backLinkHTML()}
     <header class="page-header">
       <h1>${escapeHTML(group.group_name || String(group.chat_id))}</h1>
+      ${membersMeta ? `<p class="header-sub">${escapeHTML(membersMeta)}</p>` : ""}
     </header>
 
-    ${
-      warnings.length > 0
-        ? `
-      <div class="warning-card" role="alert">
-        <div class="warning-title">⚠️ ${escapeHTML(t("section_health"))}</div>
-        <ul class="warning-list">
-          ${warnings.map((w) => `<li>${escapeHTML(w)}</li>`).join("")}
-        </ul>
-      </div>`
-        : ""
-    }
+    ${renderHealthBlock(viewState.healthStatus, viewState.health)}
 
     <h2 class="section-title">${escapeHTML(t("section_policy"))}</h2>
     <div class="card option-card" role="radiogroup" aria-label="${escapeHTML(t("section_policy"))}">
@@ -138,10 +211,10 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
         const active = currentPolicy === val;
         return `
           <button class="option-row${active ? " active" : ""}" type="button" role="radio" aria-checked="${active}" data-policy="${val}">
-            <div class="option-text">
+            <span class="option-text">
               <span class="option-label">${escapeHTML(t(labelKey))}</span>
               <span class="option-desc">${escapeHTML(t(descKey))}</span>
-            </div>
+            </span>
             <span class="check" aria-hidden="true">${active ? "✓" : ""}</span>
           </button>`;
       }).join("")}
@@ -168,6 +241,7 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
           aria-checked="${group.member_tag_sync_enabled}"
           aria-labelledby="tags-label"
           data-member-tags="${!group.member_tag_sync_enabled}"
+          ${disableTagSwitch ? 'disabled aria-disabled="true" data-perm-locked="true"' : ""}
         ><span class="switch-thumb"></span></button>
       </div>
       ${
@@ -177,6 +251,22 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
       }
     </div>
     <p class="section-caption">${escapeHTML(t("member_tags_caption"))}</p>
+
+    <h2 class="section-title">${escapeHTML(t("section_join_alerts"))}</h2>
+    <div class="card">
+      <div class="toggle-row">
+        <span class="toggle-label" id="join-alerts-label">${escapeHTML(t("join_alerts_label"))}</span>
+        <button
+          class="switch${joinAlertsEnabled ? " on" : ""}"
+          type="button"
+          role="switch"
+          aria-checked="${joinAlertsEnabled}"
+          aria-labelledby="join-alerts-label"
+          data-join-alerts="${!joinAlertsEnabled}"
+        ><span class="switch-thumb"></span></button>
+      </div>
+    </div>
+    <p class="section-caption">${escapeHTML(t("join_alerts_caption"))}</p>
 
     <h2 class="section-title">${escapeHTML(t("section_group_grace"))}</h2>
     <div class="card option-card" role="radiogroup" aria-label="${escapeHTML(t("section_group_grace"))}">
@@ -203,13 +293,41 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
   `;
   app.innerHTML = "";
   app.appendChild(el);
+  bindRadioGroupKeys(el);
   if (scrollY > 0) window.scrollTo(0, scrollY);
+  if (focusSelector) {
+    const focusEl = el.querySelector(focusSelector);
+    if (focusEl && !focusEl.disabled) focusEl.focus({ preventScroll: true });
+  }
 
-  const setBusy = (busy) => {
-    el.querySelectorAll("button").forEach((b) => {
+  const applyBusyState = (busy, activeSelector = null) => {
+    viewState.inFlight = busy;
+    viewState.activeSelector = busy ? activeSelector : null;
+    const root = app.querySelector(".page") || el;
+    const activeBtn = busy && activeSelector ? root.querySelector(activeSelector) : null;
+    root.querySelectorAll("button").forEach((b) => {
+      if (b.dataset.permLocked === "true") {
+        b.disabled = true;
+        return;
+      }
       b.disabled = busy;
+      b.classList.toggle("is-saving", busy && b === activeBtn);
     });
   };
+
+  // Preserve in-flight lock and active button indicator if an async health check completes mid-mutation.
+  if (viewState.inFlight) {
+    applyBusyState(true, viewState.activeSelector);
+  }
+
+  const recheckBtn = el.querySelector('[data-action="recheck-health"]');
+  if (recheckBtn) {
+    recheckBtn.addEventListener("click", () => {
+      if (viewState.inFlight) return;
+      hapticSelection();
+      reloadHealth(true);
+    });
+  }
 
   const updateCachedGroup = (mutator) => {
     patchCachedStatus((s) => {
@@ -218,28 +336,51 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
     });
   };
 
+  const handleMutationError = (err, fallbackKey) => {
+    viewState.inFlight = false;
+    viewState.activeSelector = null;
+    hapticNotify("error");
+    showApiError(err, fallbackKey);
+    if (isGroupGoneError(err)) {
+      invalidateCachedStatus();
+      window.location.hash = "#/";
+      return;
+    }
+    if (isCurrent()) rerender();
+  };
+
   el.querySelectorAll("[data-policy]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const nextPolicy = btn.dataset.policy;
-      if (nextPolicy === currentPolicy) return;
+      if (viewState.inFlight || nextPolicy === currentPolicy) return;
       if (nextPolicy === "kick" || nextPolicy === "grace_7d") {
-        const msg = nextPolicy === "kick" ? t("confirm_policy_kick") : t("confirm_policy_grace");
+        const untracked = typeof group.untracked_count === "number" ? group.untracked_count : 0;
+        let msg;
+        if (nextPolicy === "kick") {
+          msg = untracked > 0 ? t("confirm_policy_kick_count", { count: untracked }) : t("confirm_policy_kick");
+        } else {
+          msg = untracked > 0 ? t("confirm_policy_grace_count", { count: untracked }) : t("confirm_policy_grace");
+        }
         const ok = await confirm(msg);
-        if (!ok) return;
+        if (!ok || !isCurrent()) return;
       }
-      setBusy(true);
+      const sel = `[data-policy="${nextPolicy}"]`;
+      applyBusyState(true, sel);
+      beginMutation();
       try {
         await api.updateGroupPolicy(group.chat_id, nextPolicy);
         updateCachedGroup((g) => {
           g.policy = nextPolicy;
         });
+        viewState.inFlight = false;
+        viewState.activeSelector = null;
         hapticSelection();
         showToast(t("saved"));
-        if (isCurrent()) rerender();
+        if (isCurrent()) rerender(sel);
       } catch (err) {
-        hapticNotify("error");
-        showApiError(err, "err_update_policy");
-        if (isCurrent()) setBusy(false);
+        handleMutationError(err, "err_update_policy");
+      } finally {
+        endMutation();
       }
     });
   });
@@ -247,20 +388,24 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
   el.querySelectorAll("[data-language]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const nextLang = btn.dataset.language;
-      if (nextLang === group.language) return;
-      setBusy(true);
+      if (viewState.inFlight || nextLang === group.language) return;
+      const sel = `[data-language="${nextLang}"]`;
+      applyBusyState(true, sel);
+      beginMutation();
       try {
         await api.updateGroupLanguage(group.chat_id, nextLang);
         updateCachedGroup((g) => {
           g.language = nextLang;
         });
+        viewState.inFlight = false;
+        viewState.activeSelector = null;
         hapticSelection();
         showToast(t("saved"));
-        if (isCurrent()) rerender();
+        if (isCurrent()) rerender(sel);
       } catch (err) {
-        hapticNotify("error");
-        showApiError(err, "err_update_language");
-        if (isCurrent()) setBusy(false);
+        handleMutationError(err, "err_update_language");
+      } finally {
+        endMutation();
       }
     });
   });
@@ -268,20 +413,24 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
   el.querySelectorAll("[data-grace]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const nextGrace = btn.dataset.grace;
-      if (nextGrace === (group.subscription_end_grace || "")) return;
-      setBusy(true);
+      if (viewState.inFlight || nextGrace === (group.subscription_end_grace || "")) return;
+      const sel = `[data-grace="${nextGrace}"]`;
+      applyBusyState(true, sel);
+      beginMutation();
       try {
         await api.updateGroupGrace(group.chat_id, nextGrace);
         updateCachedGroup((g) => {
           g.subscription_end_grace = nextGrace;
         });
+        viewState.inFlight = false;
+        viewState.activeSelector = null;
         hapticSelection();
         showToast(t("saved"));
-        if (isCurrent()) rerender();
+        if (isCurrent()) rerender(sel);
       } catch (err) {
-        hapticNotify("error");
-        showApiError(err, "err_update_grace");
-        if (isCurrent()) setBusy(false);
+        handleMutationError(err, "err_update_grace");
+      } finally {
+        endMutation();
       }
     });
   });
@@ -289,42 +438,83 @@ function renderLoaded(app, group, creator, health, rerender, isCurrent) {
   const memberTagsBtn = el.querySelector("[data-member-tags]");
   if (memberTagsBtn) {
     memberTagsBtn.addEventListener("click", async () => {
+      if (viewState.inFlight || memberTagsBtn.disabled) return;
       const nextEnabled = memberTagsBtn.dataset.memberTags === "true";
-      setBusy(true);
+      const sel = "[data-member-tags]";
+      applyBusyState(true, sel);
+      beginMutation();
       try {
         await api.updateGroupMemberTags(group.chat_id, nextEnabled);
         updateCachedGroup((g) => {
           g.member_tag_sync_enabled = nextEnabled;
         });
+        viewState.inFlight = false;
+        viewState.activeSelector = null;
         hapticNotify("success");
         showToast(t("saved"));
-        if (isCurrent()) rerender();
+        if (isCurrent()) rerender(sel);
       } catch (err) {
-        hapticNotify("error");
-        showApiError(err, "err_update_tags");
-        if (isCurrent()) setBusy(false);
+        handleMutationError(err, "err_update_tags");
+      } finally {
+        endMutation();
+      }
+    });
+  }
+
+  const joinAlertsBtn = el.querySelector("[data-join-alerts]");
+  if (joinAlertsBtn) {
+    joinAlertsBtn.addEventListener("click", async () => {
+      if (viewState.inFlight) return;
+      const nextEnabled = joinAlertsBtn.dataset.joinAlerts === "true";
+      const sel = "[data-join-alerts]";
+      applyBusyState(true, sel);
+      beginMutation();
+      try {
+        await api.updateGroupJoinAlerts(group.chat_id, nextEnabled);
+        updateCachedGroup((g) => {
+          g.admin_join_alerts_enabled = nextEnabled;
+        });
+        viewState.inFlight = false;
+        viewState.activeSelector = null;
+        hapticNotify("success");
+        showToast(t("saved"));
+        if (isCurrent()) rerender(sel);
+      } catch (err) {
+        handleMutationError(err, "err_update_join_alerts");
+      } finally {
+        endMutation();
       }
     });
   }
 
   el.querySelectorAll("[data-unregister]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (viewState.inFlight) return;
       const action = btn.dataset.unregister;
-      const message =
-        action === "kick_tracked_members" ? t("confirm_unlink_kick") : t("confirm_unlink_keep");
+      let message;
+      if (action === "kick_tracked_members") {
+        const tracked = typeof group.tracked_count === "number" ? group.tracked_count : 0;
+        message =
+          tracked > 0 ? t("confirm_unlink_kick_count", { count: tracked }) : t("confirm_unlink_kick");
+      } else {
+        message = t("confirm_unlink_keep");
+      }
       const ok = await confirm(message);
-      if (!ok) return;
-      setBusy(true);
+      if (!ok || !isCurrent()) return;
+      applyBusyState(true, `[data-unregister="${action}"]`);
+      beginMutation();
       try {
         await api.unregisterGroup(group.chat_id, action);
+        viewState.inFlight = false;
+        viewState.activeSelector = null;
         invalidateCachedStatus();
         hapticNotify("success");
         showToast(t("toast_unlinked"));
         window.location.hash = "#/";
       } catch (err) {
-        hapticNotify("error");
-        showApiError(err, "err_unlink");
-        if (isCurrent()) setBusy(false);
+        handleMutationError(err, "err_unlink");
+      } finally {
+        endMutation();
       }
     });
   });

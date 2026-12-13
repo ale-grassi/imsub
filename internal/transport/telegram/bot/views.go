@@ -3,9 +3,9 @@ package bot
 import (
 	"fmt"
 	"html"
-	"imsub/internal/platform/clock"
 	"math"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,7 +52,31 @@ func buildMainMenuTextView(lang, key string) sharedView {
 }
 
 func buildHelpView(lang, key, privacyPolicyURL string) sharedView {
-	actions := viewerMainMenuActionGroups(lang)
+	var actions []ui.ActionGroup
+	switch key {
+	case msgCmdHelpCreator:
+		actions = []ui.ActionGroup{
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnOpenCreatorDashboard), creatorMenuCallback(), iconGroupItem)}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage)}},
+		}
+	case msgCmdHelpBoth:
+		actions = []ui.ActionGroup{
+			{Items: []ui.ActionItem{
+				creatorIconActionItem(i18n.Translate(lang, btnOpenViewerDashboard), viewerRefreshCallback(), iconRefresh),
+				creatorIconActionItem(i18n.Translate(lang, btnOpenCreatorDashboard), creatorMenuCallback(), iconGroupItem),
+			}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, "btn_reset"), resetOpenCallback(), iconManage)}},
+		}
+	case msgCmdHelpViewer:
+		actions = viewerMainMenuActionGroups(lang)
+	default:
+		connectBtn := creatorCallbackActionItem(i18n.Translate(lang, btnLinkTwitch), viewerRefreshCallback())
+		connectBtn.Style = ui.StylePrimary
+		actions = []ui.ActionGroup{
+			{Items: []ui.ActionItem{connectBtn}},
+			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnRegisterCreatorOpen), creatorMenuCallback(), iconGroupItem)}},
+		}
+	}
 	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
 		actions = append(actions, group)
 	}
@@ -60,7 +84,18 @@ func buildHelpView(lang, key, privacyPolicyURL string) sharedView {
 }
 
 func buildViewerErrorView(lang string) sharedView {
-	return buildTextView(lang, msgViewerError)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(i18n.Translate(lang, msgViewerError)),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{{
+			Kind:        ui.ActionKindCallback,
+			Label:       i18n.Translate(lang, "btn_refresh"),
+			Target:      viewerRefreshCallback(),
+			IconEmojiID: iconRefresh,
+			Available:   true,
+		}}}},
+		nil,
+		false,
+	)
 }
 
 func buildViewerGodView(lang string, targets core.JoinTargets) sharedView {
@@ -74,13 +109,16 @@ func buildViewerGodView(lang string, targets core.JoinTargets) sharedView {
 
 func buildInfoView(lang, privacyPolicyURL string) sharedView {
 	actions := []ui.ActionGroup{
-		{Items: []ui.ActionItem{{
-			Kind:        ui.ActionKindCallback,
-			Label:       i18n.Translate(lang, btnExportData),
-			Target:      resetExportCallback(),
-			IconEmojiID: iconExportData,
-			Available:   true,
-		}}},
+		{Items: []ui.ActionItem{
+			{
+				Kind:        ui.ActionKindCallback,
+				Label:       i18n.Translate(lang, btnExportData),
+				Target:      resetExportCallback(),
+				IconEmojiID: iconExportData,
+				Available:   true,
+			},
+			callbackActionItem(i18n.Translate(lang, btnSendFeedback), reportOpenCallback()),
+		}},
 	}
 	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
 		actions = append(actions, group)
@@ -116,26 +154,49 @@ func privacyPolicyActionGroup(lang, rawURL string) (ui.ActionGroup, bool) {
 }
 
 func buildCreatorStatusErrorView(lang string) sharedView {
-	return buildTextView(lang, msgErrLoadStatus)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(i18n.Translate(lang, msgErrLoadStatus)),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{
+			creatorIconActionItem(i18n.Translate(lang, "btn_refresh"), creatorRefreshCallback(), iconRefresh),
+		}}},
+		nil,
+		false,
+	)
 }
 
 func buildCreatorLinkErrorView(lang string) sharedView {
-	return buildTextView(lang, msgErrCreatorLink)
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(i18n.Translate(lang, msgErrCreatorLink)),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{
+			creatorIconActionItem(i18n.Translate(lang, btnTryAgain), creatorRefreshCallback(), iconRefresh),
+		}}},
+		nil,
+		false,
+	)
 }
 
-func buildSubscriptionEndView(lang, broadcasterLogin string) sharedView {
+const (
+	labelAffectedGroups     = "label_affected_groups"
+	labelRemovedImmediately = "label_removed_immediately"
+	labelGraceBucket        = "label_grace_bucket"
+
+	maxDisplayedAffectedGroups = 5
+)
+
+func buildSubscriptionEndView(lang, broadcasterLogin string, groupNames []string) sharedView {
 	return buildSubscriptionNoticeView(
 		fmt.Sprintf(i18n.Translate(lang, msgSubEndPartial), html.EscapeString(broadcasterLogin)),
 		lang,
 		broadcasterLogin,
+		affectedGroupsDetailItems(lang, groupNames),
 	)
 }
 
-func buildSubscriptionGraceStartView(lang, broadcasterLogin string, dueAt time.Time) sharedView {
-	return buildSubscriptionGraceStartViewAt(lang, broadcasterLogin, dueAt, clock.Now())
+func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now time.Time, groupNames []string) sharedView {
+	return buildSubscriptionGraceStartViewWithDetails(lang, broadcasterLogin, dueAt, now, affectedGroupsDetailItems(lang, groupNames))
 }
 
-func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now time.Time) sharedView {
+func buildSubscriptionGraceStartViewWithDetails(lang, broadcasterLogin string, dueAt, now time.Time, details []ui.DetailItem) sharedView {
 	remainingHours := graceRemainingHours(dueAt, now)
 	return buildSubscriptionNoticeView(
 		fmt.Sprintf(
@@ -145,23 +206,42 @@ func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now
 		),
 		lang,
 		broadcasterLogin,
+		details,
 	)
 }
 
-func buildSubscriptionGraceExpiredView(lang, broadcasterLogin string) sharedView {
-	return buildSubscriptionEndView(lang, broadcasterLogin)
+func affectedGroupsDetailItems(lang string, groupNames []string) []ui.DetailItem {
+	formatted := formatAffectedGroupNames(groupNames)
+	if formatted == "" {
+		return nil
+	}
+	return []ui.DetailItem{{
+		Label:     i18n.Translate(lang, labelAffectedGroups) + ":",
+		ValueHTML: ui.EscapeHTML(formatted),
+	}}
+}
+
+func buildSubscriptionGraceExpiredView(lang, broadcasterLogin string, groupNames []string) sharedView {
+	return buildSubscriptionEndView(lang, broadcasterLogin, groupNames)
 }
 
 func buildSubscriptionStartView(lang string, identity core.UserIdentity, broadcasterLogin string, targets core.JoinTargets) sharedView {
 	joinActions := viewerJoinActionGroups(targets, lang)
 	emoji, title, _ := splitScreenText(i18n.Translate(lang, msgSubStartHeading))
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji: emoji,
 			Title: title,
 		},
+		Details: ui.DetailsSection{
+			Items: []ui.DetailItem{{
+				Label:     i18n.Translate(lang, labelAccount) + ":",
+				ValueHTML: ui.TrustedHTML(ui.TwitchProfileHTML(identity.TwitchLogin, identity.TwitchDisplayName)),
+			}},
+		},
 		Body: []ui.BodySection{
-			{TextHTML: ui.TrustedHTML(ui.LinkedStatusAccountHTML(lang, identity.TwitchLogin, identity.TwitchDisplayName))},
 			{TextHTML: ui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgSubStartBodyHTML), html.EscapeString(broadcasterLogin)))},
 			{TextHTML: ui.TrustedHTML(ui.LinkedStatusDetailsHTML(lang, targets.ActiveCreatorNames, len(joinActions) > 0))},
 		},
@@ -170,16 +250,53 @@ func buildSubscriptionStartView(lang string, identity core.UserIdentity, broadca
 	}))
 }
 
-func buildSubscriptionNoticeView(textHTML, lang, broadcasterLogin string) sharedView {
+func buildSubscriptionNoticeView(textHTML, lang, broadcasterLogin string, details []ui.DetailItem) sharedView {
 	emoji, title, bodyHTML := splitScreenText(textHTML)
+	actions := make([]ui.ActionGroup, 0, 2)
+	if subGroup := subscribeActionGroup(lang, broadcasterLogin); len(subGroup.Items) > 0 {
+		actions = append(actions, subGroup)
+	}
+	actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{
+		creatorIconActionItem(i18n.Translate(lang, btnOpenViewerDashboard), viewerOpenCallback(), iconRefresh),
+	}})
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji:    emoji,
 			Title:    title,
 			BodyHTML: ui.TrustedHTML(bodyHTML),
 		},
-		Actions: []ui.ActionGroup{subscribeActionGroup(lang, broadcasterLogin)},
+		Details: ui.DetailsSection{Items: details},
+		Actions: actions,
 	}))
+}
+
+func formatAffectedGroupNames(groupNames []string) string {
+	if len(groupNames) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(groupNames))
+	cleaned := make([]string, 0, len(groupNames))
+	for _, name := range groupNames {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	slices.Sort(cleaned)
+	if len(cleaned) > maxDisplayedAffectedGroups {
+		return fmt.Sprintf("%s +%d", strings.Join(cleaned[:maxDisplayedAffectedGroups], ", "), len(cleaned)-maxDisplayedAffectedGroups)
+	}
+	return strings.Join(cleaned, ", ")
 }
 
 func subscribeActionGroup(lang, broadcasterLogin string) ui.ActionGroup {
@@ -197,7 +314,14 @@ func subscribeActionGroup(lang, broadcasterLogin string) ui.ActionGroup {
 }
 
 func buildGroupBotRemovedOwnerView(lang, groupName string) sharedView {
-	return sharedScreenViewFromHTML(ui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupBotRemovedOwnerDM), html.EscapeString(groupName))), nil, nil, false)
+	linkBtn := creatorIconActionItem(i18n.Translate(lang, btnLinkGroup), creatorLinkGroupOpenCallback(), iconGroupItem)
+	linkBtn.Style = ui.StylePrimary
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupBotRemovedOwnerDM), html.EscapeString(groupName))),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{linkBtn}}},
+		nil,
+		true,
+	)
 }
 
 func joinNonEmptyLines(lines ...string) string {
@@ -258,6 +382,10 @@ func renderCreatorNames(names []string) string {
 		return "• -"
 	}
 	return strings.Join(lines, "\n")
+}
+
+func callbackActionItem(label, callback string) ui.ActionItem {
+	return ui.ActionItem{Kind: ui.ActionKindCallback, Label: label, Target: callback, Available: true}
 }
 
 func botEntryLinks(botUsername string) (handle string, link string) {

@@ -415,6 +415,7 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 							{Command: "creator", Description: "Manage creator setup & groups"},
 							{Command: "reset", Description: "Delete your linked data"},
 							{Command: "info", Description: "About ImSub & export data"},
+							{Command: "report", Description: "Send feedback or report an issue"},
 						},
 					},
 					{
@@ -425,6 +426,7 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 							{Command: "creator", Description: "Gestisci setup creator e gruppi"},
 							{Command: "reset", Description: "Elimina i tuoi dati collegati"},
 							{Command: "info", Description: "Info su ImSub ed esporta dati"},
+							{Command: "report", Description: "Invia feedback o segnala un problema"},
 						},
 					},
 					{
@@ -475,7 +477,7 @@ func configureBotCommands(ctx context.Context, bot *telego.Bot, tgLimiter *ratel
 					return fmt.Errorf("limiter wait for bot description: %w", err)
 				}
 				if err := bot.SetMyDescription(stepCtx, &telego.SetMyDescriptionParams{
-					Description: "ImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\nHow it works\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\nCommands\n/start — connect Twitch and see available groups\n/creator — set up a creator account\n/reset — delete your linked data\n/info — about this bot\n\nProject: github.com/ale-grassi/imsub\nLicense: MIT",
+					Description: "ImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\nHow it works\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\nCommands\n/start — connect Twitch and see available groups\n/creator — set up a creator account\n/reset — delete your linked data\n/report — send feedback or report an issue\n/info — about this bot\n\nProject: github.com/ale-grassi/imsub\nLicense: MIT",
 				}); err != nil {
 					return fmt.Errorf("set my description: %w", err)
 				}

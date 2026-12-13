@@ -105,9 +105,9 @@ func (c *Bot) onRegisterGroup(ctx *tghandler.Context, msg telego.Message) error 
 		c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 		return nil
 	}
-	if eval := c.evaluateBotGroupCapabilities(ctx, msg.Chat.ID); len(eval.issues(lang)) > 0 {
+	if issues := c.evaluateBotGroupCapabilities(ctx, msg.Chat.ID).issues(lang); len(issues) > 0 {
 		setTelegramCommandResponseResult(ctx, "capability_warning")
-		view := buildGroupPermissionsBlockedView(lang, msg.MessageID)
+		view := buildGroupPermissionsBlockedView(lang, msg.MessageID, issues)
 		view.opts.MessageThreadID = threadID
 		view.opts.EphemeralUserID = ephemeralReplyUserID(msg)
 		view.opts.ReplyToEphemeralMessageID = msg.EphemeralMessageID
@@ -164,9 +164,9 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 			return noCallbackFeedback()
 		}
 		c.log().Info("group registration callback received", "chat_id", chatID, "owner_telegram_id", userID, "policy", action.policy, "thread_id", action.threadID)
-		if eval := c.evaluateBotGroupCapabilities(ctx, chatID); len(eval.issues(lang)) > 0 {
+		if issues := c.evaluateBotGroupCapabilities(ctx, chatID).issues(lang); len(issues) > 0 {
 			setTelegramCallbackResponseResult(ctx, "capability_warning")
-			view := buildGroupPermissionsBlockedView(lang, editMsgID)
+			view := buildGroupPermissionsBlockedView(lang, editMsgID, issues)
 			c.reply(ctx, chatID, editMsgID, view.text, &view.opts)
 			return noCallbackFeedback()
 		}
@@ -191,7 +191,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 		default:
 			setTelegramCallbackResponseResult(ctx, "unsupported")
 		}
-		view, ok := buildGroupRegistrationView(lang, editMsgID, c.botUsername(ctx), regRes)
+		view, ok := buildGroupRegistrationView(lang, editMsgID, c.BotUsername(ctx), regRes)
 		if !ok {
 			switch regRes.Outcome {
 			case usecase.RegisterGroupOutcomeAlreadyLinked, usecase.RegisterGroupOutcomeTakenByOther:
@@ -209,7 +209,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 			c.dispatchGroupRegistrationFollowUp(ctx, lang, regRes)
 		}
 		return callbackAck(i18n.Translate(lang, msgCbGroupRegistered))
-	case callbackVerbRefresh, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbExecute, callbackVerbExport:
+	case callbackVerbRefresh, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbExecute, callbackVerbExport, callbackVerbVerify, callbackVerbCancel:
 		setTelegramCallbackResponseResult(ctx, "unsupported")
 		c.log().Warn("known but unsupported group callback verb", "telegram_user_id", userID, "verb", action.verb, "chat_id", action.chatID)
 		return noCallbackFeedback()
@@ -291,7 +291,7 @@ func (c *Bot) onUnregisterCommand(ctx *tghandler.Context, msg telego.Message) er
 		return nil
 	}
 
-	prompt := buildGroupUnlinkDMPromptView(lang, msg.MessageID, msg.Chat.ID, singleManagedGroupLabel(group), c.botUsername(ctx))
+	prompt := buildGroupUnlinkDMPromptView(lang, msg.MessageID, msg.Chat.ID, singleManagedGroupLabel(group), c.BotUsername(ctx))
 	prompt.opts.MessageThreadID = threadID
 	prompt.opts.EphemeralUserID = ephemeralUID
 	prompt.opts.EphemeralStrict = true

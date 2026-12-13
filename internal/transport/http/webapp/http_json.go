@@ -13,7 +13,8 @@ const maxJSONBodyBytes = 64 << 10
 var errTrailingJSON = errors.New("trailing data after json body")
 
 type apiErrorBody struct {
-	Error string `json:"error"`
+	Error       string `json:"error"`
+	BotUsername string `json:"bot_username,omitempty"`
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -25,6 +26,10 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 
 func writeAPIError(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, apiErrorBody{Error: code})
+}
+
+func writeAPIErrorWithBot(w http.ResponseWriter, status int, code, botUsername string) {
+	writeJSON(w, status, apiErrorBody{Error: code, BotUsername: botUsername})
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {

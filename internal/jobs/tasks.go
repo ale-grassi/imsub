@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"imsub/internal/platform/clock"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -75,6 +76,7 @@ type productMetricsSnapshotStore interface {
 	CountLinkedViewerAccounts(ctx context.Context) (int, error)
 	CountLinkedCreatorAccounts(ctx context.Context) (int, error)
 	CountManagedGroups(ctx context.Context) (int, error)
+	CountOpenFeedbackReports(ctx context.Context) (int, error)
 }
 
 type privacyRetentionStore interface {
@@ -90,6 +92,7 @@ type productMetricsSink interface {
 	LinkedViewerAccounts(count int)
 	LinkedCreatorAccounts(count int)
 	ManagedGroups(count int)
+	OpenFeedbackReports(count int)
 }
 
 type subscriberTask struct {
@@ -399,6 +402,7 @@ func (t privacyRetentionTask) Run(ctx context.Context) error {
 	t.counts.add("untracked_purged", counts.UntrackedMembers)
 	t.counts.add("orphan_consents_purged", counts.OrphanedConsents)
 	t.counts.add("stale_receipt_refs_purged", counts.StaleReceiptRefs)
+	t.counts.add("resolved_feedback_purged", counts.ResolvedFeedbackReports)
 	if err != nil {
 		return fmt.Errorf("purge expired privacy data: %w", err)
 	}
@@ -683,11 +687,16 @@ func (t productMetricsSnapshotTask) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("count managed groups: %w", err)
 	}
+	openReports, err := t.store.CountOpenFeedbackReports(ctx)
+	if err != nil {
+		return fmt.Errorf("count open feedback reports: %w", err)
+	}
 
 	t.sink.TelegramDailyActiveUsers(dau)
 	t.sink.LinkedViewerAccounts(viewers)
 	t.sink.LinkedCreatorAccounts(creators)
 	t.sink.ManagedGroups(groups)
+	t.sink.OpenFeedbackReports(openReports)
 	return nil
 }
 
@@ -855,16 +864,38 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 	for _, cid := range job.CompletedChatIDs {
 		completed[cid] = struct{}{}
 	}
+	var trackedSet map[int64]struct{}
+	if job.TelegramUserID != 0 {
+		if tracker, ok := t.store.(interface {
+			ListTrackedGroupIDsForUser(ctx context.Context, telegramUserID int64) ([]int64, error)
+		}); ok {
+			if trackedIDs, trackErr := tracker.ListTrackedGroupIDsForUser(ctx, job.TelegramUserID); trackErr == nil {
+				trackedSet = make(map[int64]struct{}, len(trackedIDs))
+				for _, id := range trackedIDs {
+					trackedSet[id] = struct{}{}
+				}
+			}
+		}
+	}
 	// Recompute each group's effective grace fresh so mid-window config changes
 	// are honored. Legacy pre-bucket jobs (job.Grace == "") match all groups.
 	matched := 0
 	var kickErrs []error
+	groupNames := make([]string, 0, len(groups))
 	for _, group := range groups {
 		if job.Grace != "" && group.EffectiveSubscriptionEndGrace(creator) != job.Grace {
 			continue
 		}
 		matched++
-		if _, done := completed[group.ChatID]; done {
+		_, wasDone := completed[group.ChatID]
+		if name := strings.TrimSpace(group.GroupName); name != "" {
+			if trackedSet == nil || wasDone {
+				groupNames = append(groupNames, name)
+			} else if _, inGroup := trackedSet[group.ChatID]; inGroup {
+				groupNames = append(groupNames, name)
+			}
+		}
+		if wasDone {
 			continue
 		}
 		if err := t.kicker.KickFromGroup(ctx, group.ChatID, job.TelegramUserID, core.KickReasonSubscriptionGrace); err != nil {
@@ -911,6 +942,7 @@ func (t subscriptionGraceTask) processJob(ctx context.Context, job core.PendingS
 			Language:         lang,
 			ViewerLogin:      job.ViewerLogin,
 			BroadcasterLogin: job.CreatorLogin,
+			GroupNames:       groupNames,
 		}); err != nil {
 			t.logger.Warn("subscription grace expired notification failed", "creator_id", job.CreatorID, "telegram_user_id", job.TelegramUserID, "error", err)
 		} else {

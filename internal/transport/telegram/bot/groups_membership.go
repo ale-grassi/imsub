@@ -176,24 +176,37 @@ func (c *Bot) notifyOwnerGroupAutoUnregistered(ctx context.Context, creator core
 }
 
 func (c *Bot) notifyManagedGroupPermissionsCompromised(ctx context.Context, group core.ManagedGroup, lang string, caps membershipCapabilitySnapshot) {
+	ownerDMSent := false
+	creator, ok, err := c.store.Creator(ctx, group.CreatorID)
+	if err != nil {
+		c.log().Warn("load creator for compromised group notification failed", "creator_id", group.CreatorID, "chat_id", group.ChatID, "error", err)
+	} else if ok {
+		ownerLang := lang
+		if identity, found, identityErr := c.store.UserIdentity(ctx, creator.OwnerTelegramID); identityErr == nil && found && identity.Language != "" {
+			ownerLang = identity.Language
+		}
+		dmView := buildGroupCompromisedOwnerView(ownerLang, group.ChatID, group.GroupName, formatMissingRequiredPermissions(ownerLang, caps), c.webAppURL())
+		ownerDMSent = c.sendMsg(ctx, creator.OwnerTelegramID, dmView.text, &dmView.opts) != 0
+	}
+
 	missing := formatMissingRequiredPermissions(lang, caps)
 	view := buildGroupCompromisedView(lang, missing)
-	view.opts.MessageThreadID = group.RegistrationThreadID
-	c.sendMsg(ctx, group.ChatID, view.text, &view.opts)
-
-	creator, ok, err := c.store.Creator(ctx, group.CreatorID)
-	if err != nil || !ok {
-		if err != nil {
-			c.log().Warn("load creator for compromised group notification failed", "creator_id", group.CreatorID, "chat_id", group.ChatID, "error", err)
+	if adminIDs := c.humanGroupAdminIDs(ctx, group.ChatID, 0); len(adminIDs) > 0 {
+		for _, adminID := range adminIDs {
+			opts := view.opts
+			opts.MessageThreadID = group.RegistrationThreadID
+			opts.EphemeralUserID = adminID
+			opts.EphemeralStrict = true
+			c.sendMsg(ctx, group.ChatID, view.text, &opts)
 		}
 		return
 	}
-	ownerLang := lang
-	if identity, found, identityErr := c.store.UserIdentity(ctx, creator.OwnerTelegramID); identityErr == nil && found && identity.Language != "" {
-		ownerLang = identity.Language
+	c.log().Warn("compromised group permissions: no human admins resolved for ephemeral notice", "chat_id", group.ChatID, "owner_dm_sent", ownerDMSent)
+	if !ownerDMSent {
+		opts := view.opts
+		opts.MessageThreadID = group.RegistrationThreadID
+		c.sendMsg(ctx, group.ChatID, view.text, &opts)
 	}
-	dmView := buildGroupCompromisedOwnerView(ownerLang, group.GroupName, formatMissingRequiredPermissions(ownerLang, caps))
-	c.sendMsg(ctx, creator.OwnerTelegramID, dmView.text, &dmView.opts)
 }
 
 func (c *Bot) onChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMemberUpdated) error {
@@ -519,17 +532,22 @@ func (c *Bot) dispatchGroupJoinEphemeralNotices(ctx context.Context, group core.
 //     strict-ephemeral in-group notice to each human admin.
 func (c *Bot) sendGroupJoinEphemeralNotices(ctx context.Context, group core.ManagedGroup, telegramUserID int64, memberLabel string, kicked bool) {
 	lang := c.groupChatLanguage(ctx, group.ChatID, group.Language)
+	botUsername := c.BotUsername(ctx)
+	verifyToken := c.verifyGroupToken(group.ChatID, telegramUserID)
 	if kicked {
-		dmView := buildGroupJoinNoticeUserKickDMView(lang, singleManagedGroupLabel(group))
+		dmView := buildGroupJoinNoticeUserKickDMView(lang, group.ChatID, singleManagedGroupLabel(group), botUsername, verifyToken)
 		c.sendMsg(ctx, telegramUserID, dmView.text, &dmView.opts)
 	} else {
-		userView := buildGroupJoinNoticeUserView(lang, group.Policy, c.botUsername(ctx))
+		userView := buildGroupJoinNoticeUserView(lang, group.ChatID, group.Policy, botUsername, verifyToken)
 		userView.opts.MessageThreadID = group.RegistrationThreadID
 		userView.opts.EphemeralUserID = telegramUserID
 		userView.opts.EphemeralStrict = true
 		c.sendMsg(ctx, group.ChatID, userView.text, &userView.opts)
 	}
 
+	if !group.AdminJoinAlertsEnabled() {
+		return
+	}
 	adminIDs := c.humanGroupAdminIDs(ctx, group.ChatID, telegramUserID)
 	if len(adminIDs) == 0 {
 		return

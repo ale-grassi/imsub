@@ -17,11 +17,13 @@ func TestRenderOAuthPageSuccess(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	RenderOAuthSuccess(rec, OAuthSuccessPage{
-		Lang:     "en",
-		Title:    "Title",
-		Message:  "Message",
-		Username: "alice",
-		NextStep: "Return to Telegram.",
+		Lang:        "en",
+		Title:       "Title",
+		Message:     "Message",
+		Username:    "alice",
+		NextStep:    "Return to Telegram.",
+		ReturnLabel: "Open Telegram",
+		ReturnURL:   "https://t.me/imsub_bot",
 	})
 
 	if rec.Code != http.StatusOK {
@@ -30,6 +32,12 @@ func TestRenderOAuthPageSuccess(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "Title") || !strings.Contains(body, "Message") || !strings.Contains(body, "alice") || !strings.Contains(body, "Return to Telegram.") {
 		t.Errorf("RenderOAuthSuccess(...).Body = %q, want body containing title, message, username, and next step", body)
+	}
+	if !strings.Contains(body, `id="open-telegram"`) || !strings.Contains(body, `href="https://t.me/imsub_bot"`) || !strings.Contains(body, "Open Telegram") {
+		t.Errorf("RenderOAuthSuccess(...).Body = %q, want Open Telegram button", body)
+	}
+	if !strings.Contains(body, ".btn,\n    .copy-btn {") {
+		t.Errorf("RenderOAuthSuccess(...).Body missing shared .btn, .copy-btn CSS rule")
 	}
 }
 

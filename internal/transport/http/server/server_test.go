@@ -48,6 +48,7 @@ func testDeps(store healthStore) Dependencies {
 			WebAppGroupPolicy:     noContentHandler,
 			WebAppGroupLanguage:   noContentHandler,
 			WebAppGroupMemberTags: noContentHandler,
+			WebAppGroupJoinAlerts: noContentHandler,
 			WebAppGroupGrace:      noContentHandler,
 			WebAppGroupUnregister: noContentHandler,
 			WebAppGrace:           noContentHandler,

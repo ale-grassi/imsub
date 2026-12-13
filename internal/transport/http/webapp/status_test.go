@@ -59,7 +59,10 @@ func TestHandleStatusNotRegistered(t *testing.T) {
 		groupsFn:       func(context.Context, string) ([]core.ManagedGroup, error) { return nil, nil },
 		statusFn:       func(context.Context, core.Creator) (core.Status, error) { return core.Status{}, nil },
 	}, nil)
-	ctrl := newController(t, Dependencies{CreatorStatus: uc})
+	ctrl := newController(t, Dependencies{
+		CreatorStatus: uc,
+		BotUsername:   func(context.Context) string { return "@imsub_bot" },
+	})
 
 	req := authedRequest(t, http.MethodGet, "/app/creator/api/status", nil)
 	rec := httptest.NewRecorder()
@@ -67,6 +70,13 @@ func TestHandleStatusNotRegistered(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+	var errResp apiErrorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("unmarshal 404 body: %v", err)
+	}
+	if errResp.Error != "not_registered" || errResp.BotUsername != "imsub_bot" {
+		t.Fatalf("404 body = %+v, want error=not_registered bot_username=imsub_bot", errResp)
 	}
 }
 
@@ -190,6 +200,7 @@ func TestHandleStatusIncludesMemberCountsSyncAndLanguage(t *testing.T) {
 	}, nil)
 	ctrl := newController(t, Dependencies{
 		CreatorStatus: uc,
+		BotUsername:   func(context.Context) string { return " @imsub_bot " },
 		GroupMemberCounter: fakeGroupMemberCounter{
 			tracked:   map[int64]int{-100: 9},
 			untracked: map[int64]int{-100: 2},
@@ -209,6 +220,9 @@ func TestHandleStatusIncludesMemberCountsSyncAndLanguage(t *testing.T) {
 	}
 	if resp.Language == "" {
 		t.Fatal("Language = empty, want normalized language")
+	}
+	if resp.BotUsername != "imsub_bot" {
+		t.Fatalf("BotUsername = %q, want %q", resp.BotUsername, "imsub_bot")
 	}
 	if resp.BannedUserCount == nil || *resp.BannedUserCount != 3 {
 		t.Fatalf("BannedUserCount = %v, want 3", resp.BannedUserCount)

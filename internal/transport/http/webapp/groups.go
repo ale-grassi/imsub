@@ -265,6 +265,48 @@ func (c *Controller) handleGroupMemberTags(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+type joinAlertsRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+func (c *Controller) handleGroupJoinAlerts(w http.ResponseWriter, r *http.Request) {
+	userID, ok := telegramUserIDFromContext(r.Context())
+	if !ok {
+		writeAPIError(w, http.StatusUnauthorized, "invalid_init_data")
+		return
+	}
+	chatID, ok := chatIDFromPath(r)
+	if !ok {
+		writeAPIError(w, http.StatusBadRequest, "invalid_chat_id")
+		return
+	}
+	var req joinAlertsRequest
+	if err := decodeJSONBody(w, r, &req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_body")
+		return
+	}
+	if c.groupJoinAlertsUC == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "update_failed")
+		return
+	}
+
+	result, err := c.groupJoinAlertsUC.UpdateGroupJoinAlerts(r.Context(), userID, chatID, req.Enabled)
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "update_failed")
+		return
+	}
+	switch result.Outcome {
+	case usecase.UpdateGroupJoinAlertsOutcomeNotManaged:
+		writeAPIError(w, http.StatusNotFound, "not_managed")
+	case usecase.UpdateGroupJoinAlertsOutcomeNotOwner:
+		writeAPIError(w, http.StatusForbidden, "not_owner")
+	case usecase.UpdateGroupJoinAlertsOutcomeUnchanged, usecase.UpdateGroupJoinAlertsOutcomeUpdated:
+		writeJSON(w, http.StatusOK, outcomeResponse{Outcome: string(result.Outcome)})
+	default:
+		writeAPIError(w, http.StatusInternalServerError, "unexpected_outcome")
+	}
+}
+
 func (c *Controller) handleGroupGrace(w http.ResponseWriter, r *http.Request) {
 	userID, ok := telegramUserIDFromContext(r.Context())
 	if !ok {

@@ -2,9 +2,13 @@ package bot
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +19,7 @@ import (
 	"imsub/internal/events"
 	"imsub/internal/platform/i18n"
 	"imsub/internal/transport/telegram/client"
+	"imsub/internal/transport/telegram/ui"
 	"imsub/internal/usecase"
 
 	"github.com/mymmrac/telego"
@@ -104,14 +109,14 @@ func (c *Bot) webAppURL() string {
 // ResetCreatorMenuButton restores a private chat's menu button back to the
 // standard Commands menu after a creator setup is deleted.
 func (c *Bot) ResetCreatorMenuButton(ctx context.Context, telegramUserID int64) {
-	c.syncCreatorMenuButton(ctx, telegramUserID, false)
+	c.syncCreatorMenuButton(ctx, telegramUserID, "", false)
 }
 
 // syncCreatorMenuButton sets the private-chat menu button to the Creator
 // Settings Mini App for registered creators, or restores the default Commands
 // menu button when a creator unlinks via /reset. Global viewers keep the
 // standard Commands menu button.
-func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, enabled bool) {
+func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, lang string, enabled bool) {
 	if c == nil || c.tg == nil || telegramUserID <= 0 {
 		return
 	}
@@ -119,6 +124,7 @@ func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, e
 	if enabled && webAppURL == "" {
 		return
 	}
+	menuLabel := i18n.Translate(lang, btnMenuSettings)
 	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
 		menuCtx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
 		defer cancel()
@@ -131,7 +137,7 @@ func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, e
 		if enabled {
 			button = &telego.MenuButtonWebApp{
 				Type: telego.ButtonTypeWebApp,
-				Text: "Settings",
+				Text: menuLabel,
 				WebApp: telego.WebAppInfo{
 					URL: webAppURL,
 				},
@@ -199,7 +205,8 @@ func (c *Bot) createInviteLink(ctx context.Context, groupChatID int64, telegramU
 	return link, nil
 }
 
-func (c *Bot) botUsername(ctx context.Context) string {
+// BotUsername returns the cached Telegram username of the running bot.
+func (c *Bot) BotUsername(ctx context.Context) string {
 	if c == nil || c.tg == nil {
 		return ""
 	}
@@ -494,6 +501,7 @@ func (c *Bot) RegisterTelegramHandlers() {
 	c.tgHandler.HandleMessage(trackedCommand("creator", "private", c.onCreatorCommand), tghandler.And(tghandler.CommandEqual("creator"), privateOnly))
 	c.tgHandler.HandleMessage(trackedCommand("reset", "private", c.onResetCommand), tghandler.And(tghandler.CommandEqual("reset"), privateOnly))
 	c.tgHandler.HandleMessage(trackedCommand("info", "private", c.onInfoCommand), tghandler.And(tghandler.CommandEqual("info"), privateOnly))
+	c.tgHandler.HandleMessage(trackedCommand("report", "private", c.onReportCommand), tghandler.And(tghandler.CommandEqual("report"), privateOnly))
 	c.tgHandler.HandleCallbackQuery(func(ctx *tghandler.Context, query telego.CallbackQuery) error {
 		c.onCallbackQuery(ctx, query)
 		return nil
@@ -547,11 +555,14 @@ func (c *Bot) onCallbackQuery(ctx context.Context, q telego.CallbackQuery) {
 	}
 
 	exec.action = action
+	if action.domain != callbackDomainReport {
+		c.clearPendingReport(ctx, q.From.ID)
+	}
 	ctx = events.WithForegroundOperationContext(ctx, "telegram_callback_"+string(action.domain)+"_"+string(action.verb))
 	ctx = withTelegramCallbackResponse(ctx, string(action.domain), string(action.verb), time.Now()) //nolint:forbidigo // Wall-clock latency measurement.
 	c.recordTelegramCallback(ctx, q.From.ID, action)
 	feedback := c.dispatchCallbackAction(ctx, exec)
-	if feedback.ackText == "" && action.verb == callbackVerbRefresh {
+	if feedback.ackText == "" && (action.verb == callbackVerbRefresh || action.verb == callbackVerbVerify) {
 		feedback = callbackAck(i18n.Translate(exec.lang, msgCbRefreshed))
 	}
 	if feedback.ackText != "" {
@@ -576,13 +587,25 @@ type callbackExecution struct {
 func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution) callbackFeedback {
 	switch exec.action.domain {
 	case callbackDomainViewer:
-		return callbackNoAckAfterRender(c.handleViewerStart(ctx, exec.userID, exec.editMsgID, exec.lang))
+		if exec.action.verb == callbackVerbVerify {
+			if c.validVerifyGroupToken(exec.action.chatID, exec.userID, exec.action.toggle) {
+				return callbackNoAckAfterRender(c.handleViewerVerifyGroup(ctx, exec.userID, exec.editMsgID, exec.lang, "", exec.action.chatID))
+			}
+			return callbackNoAckAfterRender(c.handleViewerStart(ctx, exec.userID, exec.editMsgID, exec.lang))
+		}
+		editMsgID := exec.editMsgID
+		if exec.action.verb == callbackVerbOpen {
+			editMsgID = 0
+		}
+		return callbackNoAckAfterRender(c.handleViewerStart(ctx, exec.userID, editMsgID, exec.lang))
 	case callbackDomainCreator:
 		return c.handleCreatorCallback(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
 	case callbackDomainGroup:
 		return c.handleGroupCallback(ctx, exec.userID, exec.editChatID, exec.editChatTitle, exec.editMsgID, exec.lang, exec.action)
 	case callbackDomainReset:
 		return c.handleResetAction(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
+	case callbackDomainReport:
+		return c.handleReportCallback(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
 	}
 	c.log().Warn("unsupported callback action", "telegram_user_id", exec.userID, "data", exec.action.String())
 	return noCallbackFeedback()
@@ -590,6 +613,7 @@ func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution
 
 func (c *Bot) onInfoCommand(ctx *tghandler.Context, msg telego.Message) error {
 	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
+	c.clearPendingReport(ctx, msg.From.ID)
 	view := buildInfoView(lang, c.cfg.PrivacyPolicyURL)
 	c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 	return nil
@@ -597,6 +621,9 @@ func (c *Bot) onInfoCommand(ctx *tghandler.Context, msg telego.Message) error {
 
 func (c *Bot) onUnknownMessage(ctx *tghandler.Context, message telego.Message) error {
 	lang := i18n.NormalizeLanguage(message.From.LanguageCode)
+	if c.handlePendingReportMessage(ctx, message, lang) {
+		return nil
+	}
 	key := msgCmdHelp
 	if message.From != nil {
 		var err error
@@ -865,6 +892,15 @@ func (c *Bot) runSubscriptionEnd(ctx context.Context, broadcasterID, broadcaster
 	}
 
 	prepared := res.Prepared
+	var trackedSet map[int64]struct{}
+	if c.store != nil && prepared.TelegramUserID != 0 {
+		if trackedIDs, trackErr := c.store.ListTrackedGroupIDsForUser(ctx, prepared.TelegramUserID); trackErr == nil {
+			trackedSet = make(map[int64]struct{}, len(trackedIDs))
+			for _, id := range trackedIDs {
+				trackedSet[id] = struct{}{}
+			}
+		}
+	}
 	if len(prepared.ImmediateGroupChatIDs) > 0 {
 		var kickErrs []error
 		for _, groupChatID := range prepared.ImmediateGroupChatIDs {
@@ -899,24 +935,133 @@ func (c *Bot) runSubscriptionEnd(ctx context.Context, broadcasterID, broadcaster
 	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
 		followCtx, cancel := context.WithTimeout(bgCtx, telegramEventSubFollowUpTimeout)
 		defer cancel()
-		c.sendSubscriptionEndDM(followCtx, prepared)
+		c.sendSubscriptionEndDM(followCtx, prepared, trackedSet)
 	})
 	return nil
 }
 
-func (c *Bot) sendSubscriptionEndDM(ctx context.Context, prepared core.PreparedEnd) {
+func (c *Bot) sendSubscriptionEndDM(ctx context.Context, prepared core.PreparedEnd, trackedSet map[int64]struct{}) {
+	now := c.clock()
 	if len(prepared.GraceBuckets) > 0 {
-		graceUntil := prepared.GraceBuckets[0].DueAt
-		for _, bucket := range prepared.GraceBuckets[1:] {
-			if bucket.DueAt.Before(graceUntil) {
-				graceUntil = bucket.DueAt
+		buckets := append([]core.GraceBucket(nil), prepared.GraceBuckets...)
+		slices.SortFunc(buckets, func(a, b core.GraceBucket) int {
+			if a.DueAt.Before(b.DueAt) {
+				return -1
+			}
+			if a.DueAt.After(b.DueAt) {
+				return 1
+			}
+			return strings.Compare(string(a.Grace), string(b.Grace))
+		})
+		graceUntil := buckets[0].DueAt
+
+		type bucketDisplay struct {
+			dueAt time.Time
+			names []string
+		}
+		var activeBuckets []bucketDisplay
+		for _, bucket := range buckets {
+			names := c.resolveManagedGroupNames(ctx, filterTrackedChatIDs(bucket.ChatIDs, trackedSet))
+			if len(names) > 0 {
+				activeBuckets = append(activeBuckets, bucketDisplay{dueAt: bucket.DueAt, names: names})
 			}
 		}
-		view := buildSubscriptionGraceStartView(prepared.Language, prepared.BroadcasterLogin, graceUntil)
+		var details []ui.DetailItem
+		if removedNames := c.resolveManagedGroupNames(ctx, filterTrackedChatIDs(prepared.ImmediateGroupChatIDs, trackedSet)); len(removedNames) > 0 {
+			details = append(details, ui.DetailItem{
+				Label:     i18n.Translate(prepared.Language, labelRemovedImmediately) + ":",
+				ValueHTML: ui.EscapeHTML(formatAffectedGroupNames(removedNames)),
+			})
+		}
+		if len(activeBuckets) == 1 {
+			details = append(details, ui.DetailItem{
+				Label:     i18n.Translate(prepared.Language, labelAffectedGroups) + ":",
+				ValueHTML: ui.EscapeHTML(formatAffectedGroupNames(activeBuckets[0].names)),
+			})
+		} else {
+			for _, b := range activeBuckets {
+				details = append(details, ui.DetailItem{
+					Label:     fmt.Sprintf(i18n.Translate(prepared.Language, labelGraceBucket), graceRemainingHours(b.dueAt, now)) + ":",
+					ValueHTML: ui.EscapeHTML(formatAffectedGroupNames(b.names)),
+				})
+			}
+		}
+		view := buildSubscriptionGraceStartViewWithDetails(prepared.Language, prepared.BroadcasterLogin, graceUntil, now, details)
 		c.sendMsg(ctx, prepared.TelegramUserID, view.text, &view.opts)
 		return
 	}
 
-	view := buildSubscriptionEndView(prepared.Language, prepared.BroadcasterLogin)
+	groupNames := c.resolveManagedGroupNames(ctx, filterTrackedChatIDs(prepared.ImmediateGroupChatIDs, trackedSet))
+	view := buildSubscriptionEndView(prepared.Language, prepared.BroadcasterLogin, groupNames)
 	c.sendMsg(ctx, prepared.TelegramUserID, view.text, &view.opts)
+}
+
+func filterTrackedChatIDs(chatIDs []int64, trackedSet map[int64]struct{}) []int64 {
+	if len(chatIDs) == 0 || trackedSet == nil {
+		return chatIDs
+	}
+	out := make([]int64, 0, len(chatIDs))
+	for _, id := range chatIDs {
+		if _, ok := trackedSet[id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func (c *Bot) verifyTokenSecret() string {
+	if c == nil {
+		return ""
+	}
+	if tok := strings.TrimSpace(c.cfg.TelegramBotToken); tok != "" {
+		return tok
+	}
+	if c.tg != nil {
+		return strings.TrimSpace(c.tg.Token())
+	}
+	return ""
+}
+
+func (c *Bot) verifyGroupToken(chatID, telegramUserID int64) string {
+	secret := c.verifyTokenSecret()
+	if secret == "" || chatID == 0 || telegramUserID == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "imsub:verify:%d:%d", chatID, telegramUserID)
+	return hex.EncodeToString(mac.Sum(nil)[:8])
+}
+
+func (c *Bot) validVerifyGroupToken(chatID, telegramUserID int64, sig string) bool {
+	expected := c.verifyGroupToken(chatID, telegramUserID)
+	if expected == "" || len(sig) != len(expected) {
+		return false
+	}
+	return hmac.Equal([]byte(sig), []byte(expected))
+}
+
+func (c *Bot) resolveManagedGroupNames(ctx context.Context, chatIDs []int64) []string {
+	if c == nil || c.store == nil || len(chatIDs) == 0 {
+		return nil
+	}
+	seen := make(map[int64]struct{}, len(chatIDs))
+	names := make([]string, 0, len(chatIDs))
+	for _, chatID := range chatIDs {
+		if chatID == 0 {
+			continue
+		}
+		if _, dup := seen[chatID]; dup {
+			continue
+		}
+		seen[chatID] = struct{}{}
+		group, ok, err := c.store.ManagedGroupByChatID(ctx, chatID)
+		if err != nil || !ok {
+			continue
+		}
+		if name := strings.TrimSpace(group.GroupName); name != "" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }

@@ -84,6 +84,18 @@ func PreviewScenarios() []PreviewScenario {
 			},
 		},
 		{
+			ID:    "viewer-verify-not-subscribed",
+			Group: "Viewer",
+			Title: "Group verification deep link when not subscribed",
+			Notes: "Privacy-safe subscribe prompt shown for /start verify_<chatID>_<sig> when the viewer is not subscribed to that group's creator.",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildViewerVerifyNotSubscribedView(lang, core.UserIdentity{
+					TwitchLogin:       "viewer_name",
+					TwitchDisplayName: "Viewer Name",
+				}, core.JoinTargets{}, sampleCreator(), "VIP Lounge", -1001, "0123456789abcdef"))
+			},
+		},
+		{
 			ID:    "viewer-god",
 			Group: "Viewer",
 			Title: "God-listed user dashboard",
@@ -124,7 +136,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Viewer",
 			Title: "Grace period active",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildSubscriptionGraceStartViewAt(lang, "streamer_one", sampleTime(72*time.Hour), sampleTime(0)))
+				return previewFromShared(buildSubscriptionGraceStartViewAt(lang, "streamer_one", sampleTime(72*time.Hour), sampleTime(0), []string{"VIP Lounge"}))
 			},
 		},
 		{
@@ -132,7 +144,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Viewer",
 			Title: "Grace period expired",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildSubscriptionGraceExpiredView(lang, "streamer_one"))
+				return previewFromShared(buildSubscriptionGraceExpiredView(lang, "streamer_one", []string{"VIP Lounge"}))
 			},
 		},
 		{
@@ -140,7 +152,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Viewer",
 			Title: "Subscription expired",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildSubscriptionEndView(lang, "streamer_one"))
+				return previewFromShared(buildSubscriptionEndView(lang, "streamer_one", []string{"VIP Lounge"}))
 			},
 		},
 		{
@@ -164,7 +176,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Creator",
 			Title: "Creator dashboard with no linked groups",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", sampleCreator(), core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", "", sampleCreator(), core.Status{
 					Auth:         core.CreatorAuthHealthy,
 					LastSyncAt:   sampleTime(0),
 					AuthStatusAt: sampleTime(-24 * time.Hour),
@@ -179,7 +191,7 @@ func PreviewScenarios() []PreviewScenario {
 				creator := sampleCreator()
 				creator.BlocklistSyncEnabled = true
 				creator.SubscriptionEndGrace = core.SubscriptionEndGrace48h
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", "", creator, core.Status{
 					EventSub:           core.EventSubActive,
 					Auth:               core.CreatorAuthHealthy,
 					LastSyncAt:         sampleTime(-2 * time.Hour),
@@ -196,7 +208,7 @@ func PreviewScenarios() []PreviewScenario {
 			Title: "Creator dashboard with multiple linked groups",
 			Render: func(lang string) PreviewView {
 				creator := sampleCreator()
-				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "", "imsub_bot", "https://example.com/app/creator/", "", creator, core.Status{
 					EventSub:           core.EventSubActive,
 					Auth:               core.CreatorAuthHealthy,
 					LastSyncAt:         sampleTime(-1 * time.Hour),
@@ -215,7 +227,7 @@ func PreviewScenarios() []PreviewScenario {
 			Render: func(lang string) PreviewView {
 				creator := sampleCreator()
 				creator.AuthStatus = core.CreatorAuthReconnectRequired
-				return previewFromShared(buildCreatorStatusView(lang, "https://example.com/oauth/creator/reconnect", "imsub_bot", "https://example.com/app/creator/", creator, core.Status{
+				return previewFromShared(buildCreatorStatusView(lang, "https://example.com/oauth/creator/reconnect", "imsub_bot", "https://example.com/app/creator/", "", creator, core.Status{
 					EventSub:     core.EventSubInactive,
 					Auth:         core.CreatorAuthReconnectRequired,
 					AuthStatusAt: sampleTime(-30 * time.Minute),
@@ -321,6 +333,17 @@ func PreviewScenarios() []PreviewScenario {
 			Title: "Native RequestChat group picker prompt",
 			Render: func(lang string) PreviewView {
 				return previewFromShared(buildCreatorLinkGroupPromptView(lang))
+			},
+		},
+		{
+			ID:    "creator-link-group-permissions-blocked",
+			Group: "Creator",
+			Title: "DM missing permissions after chat_shared",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildCreatorGroupPermissionsBlockedView(lang, -1001, "VIP Lounge", []string{
+					i18n.Translate(lang, msgGroupWarnBotNoInvite),
+					i18n.Translate(lang, msgGroupWarnBotNoRestrict),
+				}))
 			},
 		},
 		{
@@ -488,9 +511,12 @@ func PreviewScenarios() []PreviewScenario {
 		{
 			ID:    "group-permissions-blocked",
 			Group: "Group/Admin",
-			Title: "Step 3 permissions blocked on /linkgroup",
+			Title: "Missing bot permissions on /linkgroup",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupPermissionsBlockedView(lang, 0))
+				return previewFromShared(buildGroupPermissionsBlockedView(lang, 0, []string{
+					i18n.Translate(lang, msgGroupWarnBotNoInvite),
+					i18n.Translate(lang, msgGroupWarnBotNoRestrict),
+				}))
 			},
 		},
 		{
@@ -506,7 +532,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "Owner DM for compromised group permissions",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupCompromisedOwnerView(lang, "VIP Lounge", formatMissingRequiredPermissions(lang, membershipCapabilitySnapshot{isAdmin: true, canInviteUsers: true, canRestrictMembers: false})))
+				return previewFromShared(buildGroupCompromisedOwnerView(lang, -1001, "VIP Lounge", formatMissingRequiredPermissions(lang, membershipCapabilitySnapshot{isAdmin: true, canInviteUsers: true, canRestrictMembers: false}), "https://example.com/app/creator/"))
 			},
 		},
 		{
@@ -538,7 +564,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "User ephemeral notice on unverified join (Allow)",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserView(lang, core.GroupPolicyObserve, "imsub_bot"))
+				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyObserve, "imsub_bot", "0123456789abcdef"))
 			},
 		},
 		{
@@ -546,7 +572,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "User ephemeral notice on unverified join (Remove after 7 days)",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserView(lang, core.GroupPolicyGraceWeek, "imsub_bot"))
+				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyGraceWeek, "imsub_bot", "0123456789abcdef"))
 			},
 		},
 		{
@@ -554,7 +580,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "Best-effort DM after immediate unverified kick",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserKickDMView(lang, "VIP Lounge"))
+				return previewFromShared(buildGroupJoinNoticeUserKickDMView(lang, -1001, "VIP Lounge", "imsub_bot", "0123456789abcdef"))
 			},
 		},
 		{
@@ -715,6 +741,22 @@ func PreviewScenarios() []PreviewScenario {
 			},
 		},
 		{
+			ID:    "reset-confirm-feedback",
+			Group: "Reset",
+			Title: "Confirm feedback-only data deletion",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildResetConfirmFeedbackView(lang, 2))
+			},
+		},
+		{
+			ID:    "reset-done-feedback",
+			Group: "Reset",
+			Title: "Feedback-only data deleted",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildResetFeedbackDoneView(lang, 2, core.PrivacyReceipt{ID: "1700000000-abcdef01"}))
+			},
+		},
+		{
 			ID:    "reset-error",
 			Group: "Reset",
 			Title: "Reset error",
@@ -752,6 +794,62 @@ func PreviewScenarios() []PreviewScenario {
 			Title: "GDPR privacy export rich document",
 			Render: func(lang string) PreviewView {
 				return previewFromShared(buildPrivacyExportView(lang, "imsub-export-42-20260311T100000Z.json", []byte(`{"telegram_user_id":42}`)))
+			},
+		},
+		{
+			ID:    "report-prompt",
+			Group: "Feedback",
+			Title: "Interactive /report feedback prompt",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildReportPromptView(lang))
+			},
+		},
+		{
+			ID:    "report-saved",
+			Group: "Feedback",
+			Title: "Feedback report saved confirmation",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildReportSavedView(lang, "rpt-12"))
+			},
+		},
+		{
+			ID:    "report-cancelled",
+			Group: "Feedback",
+			Title: "Interactive /report cancelled",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildReportCancelledView(lang))
+			},
+		},
+		{
+			ID:    "report-empty",
+			Group: "Feedback",
+			Title: "Empty /report text validation",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildReportEmptyView(lang))
+			},
+		},
+		{
+			ID:    "report-too-long",
+			Group: "Feedback",
+			Title: "Too-long /report validation",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildReportTooLongView(lang, true))
+			},
+		},
+		{
+			ID:    "report-rate-limited",
+			Group: "Feedback",
+			Title: "Rate-limited /report notice",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildReportRateLimitedView(lang))
+			},
+		},
+		{
+			ID:    "report-error",
+			Group: "Feedback",
+			Title: "Feedback save error",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildReportErrorView(lang))
 			},
 		},
 		{

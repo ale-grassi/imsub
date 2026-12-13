@@ -413,6 +413,9 @@ func isBackupExportedKey(key string) bool {
 		// EventSub message deduplication markers are short-lived and not worth
 		// persisting in backups.
 		!strings.HasPrefix(key, "imsub:eventmsg:") &&
+		// Interactive /report prompts and per-user rate limits are short-lived TTL keys.
+		!strings.HasPrefix(key, "imsub:report_pending:") &&
+		!strings.HasPrefix(key, "imsub:report_rate:") &&
 		!isTemporaryDumpKey(key)
 }
 
@@ -424,6 +427,7 @@ var persistentBackupKeyPrefixes = []string{
 	"imsub:group:",
 	"imsub:sub_end_grace:",
 	"imsub:privacy:consent:",
+	"imsub:report:",
 }
 
 // keyMayHaveTTL reports whether key might carry a Redis expiration and thus
@@ -437,7 +441,11 @@ func keyMayHaveTTL(key string) bool {
 		keyManagedGroupsSet(),
 		keyTelegramActiveUsers(),
 		keyPendingMemberCleanupJobs(),
-		keyMemberCleanupJobSeq():
+		keyMemberCleanupJobSeq(),
+		keyFeedbackReportSeq(),
+		keyFeedbackReportsIndex(),
+		keyFeedbackReportsOpen(),
+		keyFeedbackReportsResolved():
 		return false
 	}
 	for _, prefix := range persistentBackupKeyPrefixes {

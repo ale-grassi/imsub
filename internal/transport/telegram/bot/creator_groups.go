@@ -55,56 +55,65 @@ func (c *Bot) onCreatorChatShared(ctx *tghandler.Context, msg telego.Message) er
 		defer c.deleteMessage(ctx, userID, checkingMsgID)
 	}
 
+	c.checkAndPromptCreatorLinkGroup(ctx, userID, 0, lang, chatID, groupTitle)
+	return nil
+}
+
+func (c *Bot) retryCreatorLinkGroup(ctx context.Context, userID int64, editMsgID int, lang string, chatID int64) string {
+	c.checkAndPromptCreatorLinkGroup(ctx, userID, editMsgID, lang, chatID, "")
+	return ""
+}
+
+func (c *Bot) checkAndPromptCreatorLinkGroup(ctx context.Context, userID int64, editMsgID int, lang string, chatID int64, groupTitle string) {
 	creator, ok, err := c.creatorStatus.LoadOwnedCreator(ctx, userID)
 	if err != nil {
 		c.log().Warn("LoadOwnedCreator for chat_shared failed", "telegram_user_id", userID, "chat_id", chatID, "error", err)
 		view := buildCreatorStatusErrorView(lang)
-		c.sendMsg(ctx, userID, view.text, &view.opts)
-		return nil
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return
 	}
 	if !ok {
-		c.replyCreatorOAuthPrompt(ctx, userID, 0, lang, false)
-		return nil
+		c.replyCreatorOAuthPrompt(ctx, userID, editMsgID, lang, false)
+		return
 	}
 	lookedUpTitle, chatType, chatFound := c.lookupGroupChat(ctx, chatID)
 	if !chatFound || !isLinkableGroupChatType(chatType) {
 		view := buildTextView(lang, msgGroupNotGroup)
-		c.sendMsg(ctx, userID, view.text, &view.opts)
-		return nil
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return
 	}
 	if groupTitle == "" {
 		groupTitle = lookedUpTitle
 	}
 	if !c.userCanRegisterGroup(ctx, userID, chatID) {
 		view := buildTextView(lang, msgGroupNotAdmin)
-		c.sendMsg(ctx, userID, view.text, &view.opts)
-		return nil
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return
 	}
 	existing, managed, managedErr := c.store.ManagedGroupByChatID(ctx, chatID)
 	if managedErr != nil {
 		c.log().Warn("ManagedGroupByChatID for chat_shared failed", "telegram_user_id", userID, "chat_id", chatID, "error", managedErr)
 		view := buildCreatorStatusErrorView(lang)
-		c.sendMsg(ctx, userID, view.text, &view.opts)
-		return nil
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return
 	}
 	if managed {
 		if existing.CreatorID == creator.ID {
-			c.replyCreatorGroupSettings(ctx, userID, 0, lang, chatID, i18n.Translate(lang, msgCbGroupAlreadyLinked))
-			return nil
+			c.replyCreatorGroupSettings(ctx, userID, editMsgID, lang, chatID, i18n.Translate(lang, msgCbGroupAlreadyLinked))
+			return
 		}
 		view := buildTextView(lang, msgCbGroupTakenByOther)
-		c.sendMsg(ctx, userID, view.text, &view.opts)
-		return nil
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return
 	}
-	if eval := c.evaluateBotGroupCapabilities(ctx, chatID); len(eval.issues(lang)) > 0 {
-		view := buildGroupPermissionsBlockedView(lang, 0)
-		c.sendMsg(ctx, userID, view.text, &view.opts)
-		return nil
+	if issues := c.evaluateBotGroupCapabilities(ctx, chatID).issues(lang); len(issues) > 0 {
+		view := buildCreatorGroupPermissionsBlockedView(lang, chatID, groupTitle, issues)
+		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
+		return
 	}
 	estimatedMembers := c.estimateExistingNonAdminMembers(ctx, chatID)
 	view := buildCreatorLinkGroupPolicyPickerView(lang, chatID, groupTitle, estimatedMembers)
-	c.sendMsg(ctx, userID, view.text, &view.opts)
-	return nil
+	c.reply(ctx, userID, editMsgID, view.text, &view.opts)
 }
 
 func (c *Bot) executeCreatorLinkGroup(ctx context.Context, userID int64, editMsgID int, lang string, groupChatID int64, policy core.GroupPolicy) callbackFeedback {
@@ -118,8 +127,8 @@ func (c *Bot) executeCreatorLinkGroup(ctx context.Context, userID int64, editMsg
 	if !c.userCanRegisterGroup(ctx, userID, groupChatID) {
 		return callbackAlert(i18n.Translate(lang, msgGroupNotAdmin))
 	}
-	if eval := c.evaluateBotGroupCapabilities(ctx, groupChatID); len(eval.issues(lang)) > 0 {
-		view := buildGroupPermissionsBlockedView(lang, 0)
+	if issues := c.evaluateBotGroupCapabilities(ctx, groupChatID).issues(lang); len(issues) > 0 {
+		view := buildCreatorGroupPermissionsBlockedView(lang, groupChatID, groupTitle, issues)
 		c.reply(ctx, userID, editMsgID, view.text, &view.opts)
 		return noCallbackFeedback()
 	}
@@ -474,6 +483,32 @@ func (c *Bot) executeCreatorGroupMemberTagsUpdate(ctx context.Context, telegramU
 			noticeKey = msgCreatorGroupMemberTagsEnableNotice
 		}
 		c.DispatchMemberTagChange(ctx, res.Group.ChatID, res.Group.MemberTagSyncEnabled)
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, i18n.Translate(lang, noticeKey))
+	default:
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
+	}
+}
+
+func (c *Bot) executeCreatorGroupJoinAlertsUpdate(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, toggle string) string {
+	if c.groupJoinAlertsUpdate == nil {
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
+	}
+	enable := toggle == toggleOn
+	res, err := c.groupJoinAlertsUpdate.UpdateGroupJoinAlerts(ctx, telegramUserID, groupChatID, enable)
+	if err != nil {
+		c.log().Warn("UpdateGroupJoinAlerts from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "toggle", toggle, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+	switch res.Outcome {
+	case usecase.UpdateGroupJoinAlertsOutcomeNotManaged, usecase.UpdateGroupJoinAlertsOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupJoinAlertsOutcomeUnchanged, usecase.UpdateGroupJoinAlertsOutcomeUpdated:
+		noticeKey := msgCreatorGroupJoinAlertsOffNotice
+		if res.Group.AdminJoinAlertsEnabled() {
+			noticeKey = msgCreatorGroupJoinAlertsOnNotice
+		}
 		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, i18n.Translate(lang, noticeKey))
 	default:
 		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")

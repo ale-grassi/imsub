@@ -31,6 +31,8 @@ type Metrics struct {
 	linkedViewers           prometheus.Gauge
 	linkedCreators          prometheus.Gauge
 	managedGroups           prometheus.Gauge
+	openFeedbackReports     prometheus.Gauge
+	feedbackReportsTotal    *prometheus.CounterVec
 	creatorInfo             *prometheus.GaugeVec
 	creatorManagedGroups    *prometheus.GaugeVec
 	creatorGroupPolicy      *prometheus.GaugeVec
@@ -138,6 +140,17 @@ func New() *Metrics {
 			Name: "imsub_managed_groups",
 			Help: "Current count of managed Telegram groups.",
 		}),
+		openFeedbackReports: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "imsub_feedback_reports_open",
+			Help: "Current count of open user/creator feedback reports.",
+		}),
+		feedbackReportsTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "imsub_feedback_reports_total",
+				Help: "Total user/creator feedback report submissions by role and outcome.",
+			},
+			[]string{"role", "outcome"},
+		),
 		creatorInfo: prometheus.NewGaugeVec(
 			prometheus.GaugeOpts{
 				Name: "imsub_creator_info",
@@ -660,6 +673,8 @@ func New() *Metrics {
 		m.startupPhaseLast,
 		m.startupTotalLast,
 		m.startupCount,
+		m.openFeedbackReports,
+		m.feedbackReportsTotal,
 	)
 
 	return m

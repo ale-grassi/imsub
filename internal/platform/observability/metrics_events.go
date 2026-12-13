@@ -91,9 +91,15 @@ func (m *Metrics) Emit(_ context.Context, evt events.Event) {
 		m.RedisReadCache(evt.Fields["cache"], evt.Outcome, evt.Count)
 	case events.NameDumpJournalReplay:
 		m.DumpJournalReplay(evt.Fields["set"], evt.Outcome, evt.Count)
+	case events.NameFeedbackReport:
+		m.FeedbackReport(evt.Fields["role"], evt.Outcome)
+		if evt.Count >= 0 && evt.Outcome == "submitted" {
+			m.OpenFeedbackReports(evt.Count)
+		}
 	case events.NameGroupPolicyUpdate,
 		events.NameGroupLanguageUpdate,
 		events.NameGroupMemberTagUpdate,
+		events.NameGroupJoinAlertsUpdate,
 		events.NameGroupGraceUpdate,
 		events.NameCreatorGraceUpdate,
 		events.NameCreatorBlocklistUpdate:

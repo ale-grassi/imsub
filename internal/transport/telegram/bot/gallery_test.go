@@ -49,9 +49,8 @@ func TestGalleryCoversAllViewBuilders(t *testing.T) {
 
 	// Internal composition helpers that are only invoked by other build*View builders.
 	excluded := map[string]struct{}{
-		"buildSubscriptionNoticeView":     {},
-		"buildSubscriptionGraceStartView": {}, // Covered deterministically via buildSubscriptionGraceStartViewAt.
-		"buildTextViewWithArgs":           {},
+		"buildSubscriptionNoticeView": {},
+		"buildTextViewWithArgs":       {},
 	}
 
 	fset := token.NewFileSet()

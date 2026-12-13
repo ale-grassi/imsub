@@ -1,10 +1,17 @@
+import { beginMutation, endMutation } from "../api.js";
+
 export function confirm(message) {
+  beginMutation();
   return new Promise((resolve) => {
+    const finish = (ok) => {
+      endMutation();
+      resolve(Boolean(ok));
+    };
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg && typeof tg.showConfirm === "function") {
-      tg.showConfirm(message, (ok) => resolve(!!ok));
+      tg.showConfirm(message, finish);
       return;
     }
-    resolve(window.confirm(message));
+    finish(window.confirm(message));
   });
 }

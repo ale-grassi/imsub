@@ -47,6 +47,7 @@ func (s *Store) parseManagedGroup(vals map[string]string, chatID int64) core.Man
 		Language:                     i18n.NormalizeLanguage(vals["language"]),
 		Policy:                       core.GroupPolicy(vals["policy"]),
 		MemberTagSyncEnabled:         vals["member_tag_sync_enabled"] == "1",
+		AdminJoinAlertsDisabled:      vals["admin_join_alerts_disabled"] == "1",
 		SubscriptionEndGraceOverride: parseSubscriptionEndGraceOverride(vals["subscription_end_grace_override"]),
 		RegisteredAt:                 parseGroupTime(vals["registered_at"]),
 		UpdatedAt:                    parseGroupTime(vals["updated_at"]),
@@ -241,12 +242,16 @@ func (s *Store) UpsertManagedGroup(ctx context.Context, group core.ManagedGroup)
 		"language":                        group.Language,
 		"policy":                          string(group.Policy),
 		"member_tag_sync_enabled":         "0",
+		"admin_join_alerts_disabled":      "0",
 		"subscription_end_grace_override": string(parseSubscriptionEndGraceOverride(string(group.SubscriptionEndGraceOverride))),
 		"registered_at":                   group.RegisteredAt.UTC().Format(time.RFC3339),
 		"updated_at":                      group.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if group.MemberTagSyncEnabled {
 		fields["member_tag_sync_enabled"] = "1"
+	}
+	if group.AdminJoinAlertsDisabled {
+		fields["admin_join_alerts_disabled"] = "1"
 	}
 	if group.RegistrationThreadID > 0 {
 		fields["registration_thread_id"] = strconv.Itoa(group.RegistrationThreadID)
@@ -277,6 +282,22 @@ func (s *Store) UpdateManagedGroupMemberTagSyncEnabled(ctx context.Context, chat
 	}
 	if err := s.rdb.HSet(ctx, keyManagedGroup(chatID), fields).Err(); err != nil {
 		return fmt.Errorf("redis hset managed group member tag sync enabled: %w", err)
+	}
+	return nil
+}
+
+// UpdateManagedGroupAdminJoinAlertsDisabled updates only the admin-join-alerts flag for a managed group.
+func (s *Store) UpdateManagedGroupAdminJoinAlertsDisabled(ctx context.Context, chatID int64, disabled bool) error {
+	rawDisabled := "0"
+	if disabled {
+		rawDisabled = "1"
+	}
+	fields := map[string]string{
+		"admin_join_alerts_disabled": rawDisabled,
+		"updated_at":                 clock.Now().Format(time.RFC3339),
+	}
+	if err := s.rdb.HSet(ctx, keyManagedGroup(chatID), fields).Err(); err != nil {
+		return fmt.Errorf("redis hset managed group admin join alerts disabled: %w", err)
 	}
 	return nil
 }
@@ -470,12 +491,16 @@ func (s *Store) MigrateManagedGroup(ctx context.Context, oldChatID, newChatID in
 		"language":                        i18n.NormalizeLanguage(migrated.Language),
 		"policy":                          string(migrated.Policy),
 		"member_tag_sync_enabled":         "0",
+		"admin_join_alerts_disabled":      "0",
 		"subscription_end_grace_override": string(parseSubscriptionEndGraceOverride(string(migrated.SubscriptionEndGraceOverride))),
 		"registered_at":                   migrated.RegisteredAt.UTC().Format(time.RFC3339),
 		"updated_at":                      migrated.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if migrated.MemberTagSyncEnabled {
 		fields["member_tag_sync_enabled"] = "1"
+	}
+	if migrated.AdminJoinAlertsDisabled {
+		fields["admin_join_alerts_disabled"] = "1"
 	}
 	if migrated.RegistrationThreadID > 0 {
 		fields["registration_thread_id"] = strconv.Itoa(migrated.RegistrationThreadID)

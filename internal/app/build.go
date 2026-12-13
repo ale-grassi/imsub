@@ -188,10 +188,12 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	viewerOAuthUC := usecase.NewViewerOAuthUseCase(oauthSvc, eventSink)
 	creatorOAuthUC := usecase.NewCreatorOAuthUseCase(oauthSvc, eventSink)
 	privacyUC := usecase.NewPrivacyUseCase(s, cfg.PrivacyPolicyVersion, cfg.PrivacyReceiptTTL)
+	feedbackUC := usecase.NewFeedbackUseCase(s, eventSink)
 	groupRegistrationUC := usecase.NewGroupRegistrationUseCase(s, eventSink)
 	groupPolicyUpdateUC := usecase.NewGroupPolicyUpdateUseCase(s, eventSink)
 	groupLanguageUpdateUC := usecase.NewGroupLanguageUpdateUseCase(s, eventSink)
 	groupMemberTagUpdateUC := usecase.NewGroupMemberTagUpdateUseCase(s, eventSink)
+	groupJoinAlertsUpdateUC := usecase.NewGroupJoinAlertsUpdateUseCase(s, eventSink)
 	groupGraceUpdateUC := usecase.NewGroupGraceUpdateUseCase(s, eventSink)
 	creatorGraceUpdateUC := usecase.NewCreatorGraceUpdateUseCase(s, eventSink)
 	creatorActivationUC := usecase.NewCreatorActivationUseCase(eventSubSvc, eventSink)
@@ -244,11 +246,13 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		GroupPolicyUpdate:      groupPolicyUpdateUC,
 		GroupLanguageUpdate:    groupLanguageUpdateUC,
 		GroupMemberTagSync:     groupMemberTagUpdateUC,
+		GroupJoinAlertsUpdate:  groupJoinAlertsUpdateUC,
 		GroupGraceUpdate:       groupGraceUpdateUC,
 		GroupBootstrap:         groupBootstrapSvc,
 		CreatorActivation:      creatorActivationUC,
 		SubscriptionEnd:        subscriptionEndUC,
 		Privacy:                privacyUC,
+		Feedback:               feedbackUC,
 		MemberTagSync:          memberTagSyncSvc,
 		Events:                 eventSink,
 	})
@@ -293,6 +297,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		Logger:             logger,
 		Events:             eventSink,
 		TelegramUpdates:    ports.TelegramUpdates,
+		BotUsername:        flowController.BotUsername,
 		ViewerOAuth:        flowController.HandleViewerOAuthCallback,
 		CreatorOAuth:       flowController.HandleCreatorOAuthCallback,
 		SubscriptionStart:  flowController.HandleSubscriptionStart,
@@ -313,6 +318,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		GroupPolicy:         groupPolicyUpdateUC,
 		GroupLanguage:       groupLanguageUpdateUC,
 		GroupMemberTags:     groupMemberTagUpdateUC,
+		GroupJoinAlerts:     groupJoinAlertsUpdateUC,
 		GroupGrace:          groupGraceUpdateUC,
 		GroupUnregister:     groupUnregistrationUC,
 		Grace:               creatorGraceUpdateUC,
@@ -320,6 +326,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		CanManageTags:       flowController.CanManageGroupTags,
 		InspectGroupHealth:  flowController.InspectGroupHealth,
 		OnMemberTagsChanged: flowController.DispatchMemberTagChange,
+		BotUsername:         flowController.BotUsername,
 	})
 	webAppPage, webAppPageRedirect, webAppAsset := webapppages.New(cfg.WebAppPath)
 
@@ -350,6 +357,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 			WebAppGroupPolicy:     webAppController.GroupPolicy,
 			WebAppGroupLanguage:   webAppController.GroupLanguage,
 			WebAppGroupMemberTags: webAppController.GroupMemberTags,
+			WebAppGroupJoinAlerts: webAppController.GroupJoinAlerts,
 			WebAppGroupGrace:      webAppController.GroupGrace,
 			WebAppGroupUnregister: webAppController.GroupUnregister,
 			WebAppGrace:           webAppController.Grace,

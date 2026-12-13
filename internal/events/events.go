@@ -25,6 +25,7 @@ const (
 	NameGroupPolicyUpdate           = "group_policy_update"
 	NameGroupLanguageUpdate         = "group_language_update"
 	NameGroupMemberTagUpdate        = "group_member_tag_update"
+	NameGroupJoinAlertsUpdate       = "group_join_alerts_update"
 	NameGroupGraceUpdate            = "group_grace_update"
 	NameCreatorGraceUpdate          = "creator_grace_update"
 	NameCreatorBlocklistUpdate      = "creator_blocklist_update"
@@ -61,6 +62,7 @@ const (
 	NameTwitchHelixRetry            = "twitch_helix_retry"
 	NameRedisReadCache              = "redis_read_cache"
 	NameDumpJournalReplay           = "dump_journal_replay"
+	NameFeedbackReport              = "feedback_report"
 )
 
 // Event is a small cross-layer event emitted by application and domain workflows.

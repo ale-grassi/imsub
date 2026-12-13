@@ -28,6 +28,7 @@ type subEndHandler func(ctx context.Context, broadcasterID, broadcasterLogin, tw
 type creatorBlocklistEventHandler func(ctx context.Context, creatorID, twitchUserID string, isPermanent bool) error
 type eventSubRevocationHandler func(ctx context.Context, subType, status, broadcasterID string) error
 type userAuthRevokeHandler func(ctx context.Context, twitchUserID string) error
+type botUsernameProvider func(ctx context.Context) string
 
 // Dependencies configure HTTP controller construction.
 type Dependencies struct {
@@ -36,6 +37,7 @@ type Dependencies struct {
 	Logger             *slog.Logger
 	Events             events.EventSink
 	TelegramUpdates    chan<- telego.Update
+	BotUsername        botUsernameProvider
 	ViewerOAuth        viewerOAuthHandler
 	CreatorOAuth       creatorOAuthHandler
 	SubscriptionStart  subStartHandler
@@ -53,6 +55,7 @@ type Controller struct {
 	logger             *slog.Logger
 	events             events.EventSink
 	updates            chan<- telego.Update
+	botUsername        botUsernameProvider
 	viewer             viewerOAuthHandler
 	creator            creatorOAuthHandler
 	subStart           subStartHandler
@@ -75,6 +78,7 @@ func New(deps Dependencies) *Controller {
 		logger:             logger,
 		events:             deps.Events,
 		updates:            deps.TelegramUpdates,
+		botUsername:        deps.BotUsername,
 		viewer:             deps.ViewerOAuth,
 		creator:            deps.CreatorOAuth,
 		subStart:           deps.SubscriptionStart,

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"strings"
 
 	"imsub/internal/core"
 	"imsub/internal/platform/i18n"
@@ -81,7 +82,19 @@ func oauthLaunchPage(lang string, role oauthPageRole, oauthURL string) pages.OAu
 	}
 }
 
-func oauthSuccessPage(lang string, role oauthPageRole, username string) pages.OAuthSuccessPage {
+func oauthReturnURL(botUsername string, role oauthPageRole, forError bool) string {
+	username := strings.TrimPrefix(strings.TrimSpace(botUsername), "@")
+	if username == "" {
+		return ""
+	}
+	base := "https://t.me/" + username
+	if forError && (role == oauthPageRoleCreator || role == oauthPageRoleCreatorReconnect) {
+		return base + "?start=creator"
+	}
+	return base
+}
+
+func oauthSuccessPage(lang string, role oauthPageRole, username, botUsername string) pages.OAuthSuccessPage {
 	var titleKey string
 	var messageKey string
 	var nextKey string
@@ -100,13 +113,30 @@ func oauthSuccessPage(lang string, role oauthPageRole, username string) pages.OA
 		nextKey = "web_oauth_success_creator_reconnect_next"
 	}
 
-	return pages.OAuthSuccessPage{
-		Lang:     lang,
-		Title:    i18n.Translate(lang, titleKey),
-		Message:  i18n.Translate(lang, messageKey),
-		Username: username,
-		NextStep: i18n.Translate(lang, nextKey),
+	returnURL := oauthReturnURL(botUsername, role, false)
+	returnLabel := ""
+	if returnURL != "" {
+		returnLabel = i18n.Translate(lang, "web_oauth_open_telegram")
 	}
+
+	return pages.OAuthSuccessPage{
+		Lang:        lang,
+		Title:       i18n.Translate(lang, titleKey),
+		Message:     i18n.Translate(lang, messageKey),
+		Username:    username,
+		NextStep:    i18n.Translate(lang, nextKey),
+		ReturnLabel: returnLabel,
+		ReturnURL:   returnURL,
+	}
+}
+
+func withOAuthErrorReturn(page pages.OAuthErrorPage, lang string, role oauthPageRole, botUsername string) pages.OAuthErrorPage {
+	returnURL := oauthReturnURL(botUsername, role, true)
+	if returnURL != "" {
+		page.ReturnURL = returnURL
+		page.ReturnLabel = i18n.Translate(lang, "web_oauth_open_telegram")
+	}
+	return page
 }
 
 func oauthInvalidLinkPage(lang string, role oauthPageRole) pages.OAuthErrorPage {

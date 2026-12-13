@@ -222,6 +222,20 @@ func keyPrivacyReceipts(telegramUserID int64) string {
 func keyPrivacyReceipt(telegramUserID int64, receiptID string) string {
 	return "imsub:privacy:receipt:" + strconv.FormatInt(telegramUserID, 10) + ":" + receiptID
 }
+func keyFeedbackReportSeq() string             { return "imsub:reports:seq" }
+func keyFeedbackReport(reportID string) string { return "imsub:report:" + reportID }
+func keyFeedbackReportsIndex() string          { return "imsub:reports" }
+func keyFeedbackReportsOpen() string           { return "imsub:reports:open" }
+func keyFeedbackReportsResolved() string       { return "imsub:reports:resolved" }
+func keyUserFeedbackReports(telegramUserID int64) string {
+	return "imsub:user:reports:" + strconv.FormatInt(telegramUserID, 10)
+}
+func keyFeedbackPending(telegramUserID int64) string {
+	return "imsub:report_pending:" + strconv.FormatInt(telegramUserID, 10)
+}
+func keyFeedbackRateLimit(telegramUserID int64) string {
+	return "imsub:report_rate:" + strconv.FormatInt(telegramUserID, 10)
+}
 
 func keyBackupDirty() string       { return "imsub:backup:dirty" }
 func keyBackupDeleted() string     { return "imsub:backup:deleted" }

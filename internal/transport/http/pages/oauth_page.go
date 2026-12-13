@@ -44,6 +44,8 @@ type oauthTemplateData struct {
 	CopyIdleParts []oauthTextPart
 	CopyDone      string
 	NextStepParts []oauthTextPart
+	ReturnLabel   string
+	ReturnURL     string
 }
 
 type oauthTextPart struct {
@@ -65,20 +67,24 @@ type OAuthLaunchPage struct {
 
 // OAuthSuccessPage contains the user-facing content for an OAuth success response.
 type OAuthSuccessPage struct {
-	Lang     string
-	Title    string
-	Message  string
-	Username string
-	NextStep string
+	Lang        string
+	Title       string
+	Message     string
+	Username    string
+	NextStep    string
+	ReturnLabel string
+	ReturnURL   string
 }
 
 // OAuthErrorPage contains the user-facing content for an OAuth error response.
 type OAuthErrorPage struct {
-	Lang     string
-	Status   int
-	Title    string
-	Message  string
-	NextStep string
+	Lang        string
+	Status      int
+	Title       string
+	Message     string
+	NextStep    string
+	ReturnLabel string
+	ReturnURL   string
 }
 
 func renderOAuthPage(w http.ResponseWriter, status int, data oauthTemplateData) {
@@ -121,6 +127,8 @@ func RenderOAuthSuccess(w http.ResponseWriter, page OAuthSuccessPage) {
 		MessageParts:  formatOAuthText(page.Message),
 		Username:      page.Username,
 		NextStepParts: formatOAuthText(page.NextStep),
+		ReturnLabel:   page.ReturnLabel,
+		ReturnURL:     page.ReturnURL,
 	})
 }
 
@@ -135,6 +143,8 @@ func RenderOAuthError(w http.ResponseWriter, page OAuthErrorPage) {
 		Title:         page.Title,
 		MessageParts:  formatOAuthText(page.Message),
 		NextStepParts: formatOAuthText(page.NextStep),
+		ReturnLabel:   page.ReturnLabel,
+		ReturnURL:     page.ReturnURL,
 	})
 }
 

@@ -4,6 +4,12 @@
 [btn_back]
 other = "Back"
 
+[btn_cancel]
+other = "Cancel"
+
+[btn_send_feedback]
+other = "Send feedback"
+
 [btn_join]
 other = "Join %s"
 
@@ -13,11 +19,26 @@ other = "Connect Twitch"
 [btn_copy_link]
 other = "Copy bot link"
 
+[btn_copy_auth_link]
+other = "Copy login link"
+
+[btn_try_again]
+other = "Try again"
+
+[btn_choose_another_group]
+other = "Choose another group"
+
+[btn_open_creator_dashboard]
+other = "Creator dashboard"
+
+[btn_open_viewer_dashboard]
+other = "Viewer dashboard"
+
 [btn_refresh]
 other = "Refresh"
 
 [btn_reconnect_creator]
-other = "Reconnect Creator Account"
+other = "Reconnect Twitch"
 
 [btn_manage_groups]
 other = "Manage groups"
@@ -43,8 +64,27 @@ other = "Remove banned users"
 [btn_open_settings_app]
 other = "⚙️ Open Settings App"
 
+[btn_menu_settings]
+description = "Short Telegram chat menu button label for registered creators"
+other = "Settings"
+
+[btn_open_group_settings]
+other = "Open group settings"
+
+[btn_check_again]
+other = "Check again"
+
+[btn_wrong_account]
+other = "Wrong account?"
+
+[btn_join_alerts_enable]
+other = "Enable admin join alerts"
+
+[btn_join_alerts_disable]
+other = "Disable admin join alerts"
+
 [btn_grace_period_off]
-other = "Remove now"
+other = "No grace period"
 
 [btn_grace_period_24h]
 other = "Keep 1 day"
@@ -128,6 +168,10 @@ other = "Export my data"
 [btn_subscribe]
 other = "Subscribe on Twitch"
 
+[btn_subscribe_creator]
+description = "URL button label prompting a viewer to subscribe to a specific creator on Twitch"
+other = "Subscribe to %s on Twitch"
+
 # Shared callback acknowledgements
 [cb_refreshed]
 other = "✅ Status refreshed"
@@ -141,18 +185,21 @@ other = "ℹ️ Group already linked"
 [cb_group_taken_by_other]
 other = "ℹ️ This group is linked to another creator"
 
+[cb_report_nothing_to_cancel]
+other = "ℹ️ Nothing to cancel"
+
 # Shared help and info command copy
 [cmd_help]
-other = "Use /start to connect your viewer account, /creator to set up a creator account, <code>/linkgroup</code> in your Telegram group, and /reset to delete linked data."
+other = "Use /start to connect your viewer account, /creator to set up a creator account, <code>/linkgroup</code> in your Telegram group, /report to send feedback, and /reset to delete linked data."
 
 [cmd_help_both]
-other = "Your viewer account and creator setup are both active. Use /start for viewer access, /creator to manage creator setup, <code>/linkgroup</code> in your group, or /reset to delete linked data."
+other = "Your viewer account and creator setup are both active. Use /start for viewer access, /creator to manage creator setup, <code>/linkgroup</code> in your group, /report to send feedback, or /reset to delete linked data."
 
 [cmd_help_creator]
-other = "Your creator setup is active. Use /creator to review status, <code>/linkgroup</code> in your Telegram group, or /reset to delete linked data."
+other = "Your creator setup is active. Use /creator to review status, <code>/linkgroup</code> in your Telegram group, /report to send feedback, or /reset to delete linked data."
 
 [cmd_help_viewer]
-other = "Your viewer account is connected. Use /start to refresh your access or /reset to delete linked data."
+other = "Your viewer account is connected. Use /start to refresh your access, /report to send feedback, or /reset to delete linked data."
 
 # Creator auth / onboarding prompts
 [creator_register_info]
@@ -171,7 +218,7 @@ other = "Setup completed"
 
 [creator_registered_no_group_title]
 description = "Header title for creator status when no managed groups are linked yet"
-other = "Creator setup not completed"
+other = "Almost ready — link a group"
 
 # Requirements
 [creator_dashboard_setup_status]
@@ -231,13 +278,29 @@ other = "Synced banned users"
 description = "Label for GDPR deletion receipt identifier"
 other = "Receipt ID"
 
+[label_report_id]
+description = "Label for user/creator feedback report identifier"
+other = "Report ID"
+
 [label_affected_unverified]
 description = "Details label showing count of unverified members affected by a policy change"
 other = "Affected unverified members"
 
 [label_affected_tracked]
-description = "Details label showing count of tracked members in a group"
-other = "Tracked members"
+description = "Details label showing count of verified members in a group"
+other = "Verified members"
+
+[label_affected_groups]
+description = "Details label listing Telegram groups affected by a subscription expiration or grace period"
+other = "Affected groups"
+
+[label_removed_immediately]
+description = "Details label listing Telegram groups from which the viewer was removed immediately"
+other = "Removed immediately"
+
+[label_grace_bucket]
+description = "Details label for a grace-period group bucket when multiple grace deadlines apply"
+other = "Grace (%dh left)"
 
 [value_connected]
 description = "Status value indicating Twitch connection is active"
@@ -261,7 +324,7 @@ other = "• After a sub ends: ▶️ <b>%s</b>"
 
 [creator_grace_disabled]
 description = "Details row showing grace period is disabled"
-other = "• After a sub ends: ⏸️ <b>Remove now</b>"
+other = "• After a sub ends: ⏸️ <b>No grace period</b>"
 
 [creator_blocklist_enabled]
 description = "Details row showing Twitch ban removal sync is enabled"
@@ -303,6 +366,10 @@ other = "🔗 <b>Link a Telegram group</b>\n\nTap <b>Choose a Telegram group</b>
 [creator_group_linked_dm_notice_html]
 description = "Success notice shown in creator DM after linking a group via RequestChat"
 other = "✅ <b>Group linked</b>\n\n<b>Group:</b> %s\n<b>Unverified members:</b> %s"
+
+[creator_link_permissions_blocked_html]
+description = "DM notice shown when a creator picks a group via RequestChat but ImSub is missing required admin permissions"
+other = "⚠️ <b>Missing bot permissions</b>\n\nImSub needs the following permissions in <b>%s</b> before linking:\n%s\n\nGrant the missing permissions in the group, then tap <b>Try again</b>."
 
 [creator_section_managed_groups]
 description = "Body section title listing the creator's managed groups"
@@ -355,6 +422,10 @@ other = "Current language"
 description = "Details label for the member tag sync state"
 other = "Member tags"
 
+[label_admin_join_alerts]
+description = "Details label for per-group ephemeral admin join alerts"
+other = "Admin join alerts"
+
 [label_current_grace]
 description = "Details label for the group's effective subscription-end grace period"
 other = "Grace period"
@@ -402,10 +473,18 @@ other = "Enabled"
 description = "State label meaning member tag sync is disabled"
 other = "Disabled"
 
+[creator_group_join_alerts_state]
+description = "State label meaning per-group admin join alerts are enabled"
+other = "Enabled"
+
+[creator_group_join_alerts_state_off]
+description = "State label meaning per-group admin join alerts are disabled"
+other = "Disabled"
+
 # Body
 [creator_group_member_tags_body]
 description = "Body text explaining what enabling or disabling member tag sync does"
-other = "ImSub will overwrite existing member tags in this group, set tracked members to their Twitch usernames, and mark untracked members as <code>Untracked</code>. If you disable this later, ImSub will clear only the tags it previously wrote."
+other = "ImSub will overwrite existing member tags in this group, set verified members to their Twitch usernames, and apply the <code>Untracked</code> tag to unverified members. If you disable this later, ImSub will clear only the tags it previously wrote."
 
 # Actions / Navigation
 # Uses shared button keys:
@@ -497,7 +576,7 @@ other = "Unlink this group?"
 # Body
 [creator_unregister_body]
 description = "Body text explaining the unlink-group confirmation menu"
-other = "Choose what to do with current tracked members before unlinking this group."
+other = "Choose what to do with current verified members before unlinking this group."
 
 # Actions / Navigation
 # Uses shared reset + navigation keys:
@@ -556,6 +635,14 @@ other = "✅ <b>Member tag sync enabled</b>\n\nImSub is syncing current members 
 description = "Success notice after disabling member tag sync"
 other = "✅ <b>Member tag sync disabled</b>\n\nImSub is clearing the tags it previously wrote in this group."
 
+[creator_group_join_alerts_on_notice_html]
+description = "Success notice after enabling per-group admin join alerts"
+other = "✅ <b>Admin join alerts enabled</b>\n\nGroup admins will receive private in-group alerts when unverified members join."
+
+[creator_group_join_alerts_off_notice_html]
+description = "Success notice after disabling per-group admin join alerts"
+other = "✅ <b>Admin join alerts disabled</b>\n\nGroup admins will no longer receive in-group alerts on unverified joins (joining members still get verification notices)."
+
 [creator_registered_links]
 description = "Footer copy explaining where subscribers can find the bot entry links"
 other = "Subscribers can now use the bot to connect to your group through <b>%s</b> or <b>%s</b>."
@@ -572,14 +659,14 @@ other = "I couldn't create the creator connection link right now. Use /creator t
 other = "I couldn't load your account status right now. Tap Refresh in a moment or try the command again."
 
 [err_viewer_generic]
-other = "‼️⚠️ Something went wrong.\n\nPlease try again in a moment. If this keeps happening, use /start to restart or /reset to delete your linked data."
+other = "⚠️ Something went wrong.\n\nPlease try again in a moment. If this keeps happening, use /start to restart or /reset to delete your linked data."
 
 [viewer_god_html]
 description = "Viewer status message shown for global-access accounts that can join every managed group without linking Twitch"
 other = "👑 <b>Global access enabled</b>\n\nYou can join every managed group without linking Twitch.\n\n<b>Active creators</b>\n%s"
 
 [err_reset]
-other = "‼️⚠️ Something went wrong while updating your reset request. Use the buttons below to try again."
+other = "⚠️ Something went wrong while updating your reset request. Use the buttons below to try again."
 
 [export_sent_html]
 description = "Confirmation message shown after a personal-data export file has been sent to the user in chat"
@@ -625,6 +712,10 @@ other = "If Twitch does not open, copy the link and paste it into a browser or o
 [web_oauth_launch_copy_done]
 description = "Short confirmation text shown after the OAuth launch link has been copied"
 other = "Link copied."
+
+[web_oauth_open_telegram]
+description = "Primary button label on OAuth result pages to return directly to the Telegram bot"
+other = "Open Telegram"
 
 [web_oauth_success_viewer_title]
 description = "Web page title shown after a viewer successfully links Twitch"
@@ -740,12 +831,12 @@ description = "Follow-up line after a group is linked, explaining which bot comm
 other = "Subscribers can now use the bot to connect to this group through <b>%s</b> or <b>%s</b>."
 
 [group_setup_permissions_html]
-description = "Step 3 setup message telling a creator which Telegram admin permissions the bot must receive before the group can be linked"
-other = "➡️ <b>Step 3 of 4</b>\nGive the bot the permissions it needs before linking this group.\n\n<b>Required permissions</b>\n• Administrator\n• Invite Users\n• Ban Users\n\nAfter that, run <code>/linkgroup</code> to continue with Step 4."
+description = "Setup message shown when ImSub is added to a group, listing the admin permissions required before linking"
+other = "⚙️ <b>Almost ready to link this group</b>\n\nGrant ImSub these admin permissions before linking:\n• Administrator\n• Invite Users\n• Ban Users\n\nAfter that, run <code>/linkgroup</code> here (or tap <b>Link a group</b> in private chat)."
 
 [group_permissions_blocked_html]
-description = "Step 3 blocking message shown when the bot is missing required Telegram admin permissions in the group"
-other = "➡️ <b>Step 3 of 4</b>\nThis group is missing the required bot permissions.\n\n<b>Required permissions</b>\n• Administrator\n• Invite Users\n• Ban Users\n\nGrant the missing permissions, then retry <code>/linkgroup</code> to continue with Step 4."
+description = "Blocking message shown in a group when /linkgroup is run while the bot is missing required admin permissions"
+other = "⚠️ <b>Missing bot permissions</b>\n\nImSub needs these permissions in this group before linking:\n%s\n\nGrant the missing permissions, then run <code>/linkgroup</code> again."
 
 [group_functionality_compromised_html]
 description = "Warning sent in the Telegram group when required bot permissions were lost and subscription-based access control may no longer work correctly"
@@ -813,7 +904,7 @@ other = "⚠️ <b>Unverified member removed</b>\n%s joined without subscription
 
 [group_unlink_dm_prompt_html]
 description = "Ephemeral in-group reply to /unlinkgroup directing the creator owner to unlink privately in DM"
-other = "⚠️ <b>Unlink %s</b>\n\nContinue in private chat with ImSub to choose whether to keep or remove tracked members."
+other = "⚠️ <b>Unlink %s</b>\n\nContinue in private chat with ImSub to choose whether to keep or remove verified members."
 
 [group_checking_settings]
 description = "Temporary status message shown while the bot checks Telegram group settings and permissions during setup"
@@ -855,10 +946,6 @@ other = "⚠️ <b>Group unlinked automatically</b>\n\nImSub was removed from <b
 description = "Reply shown when a creator tries to link a Telegram group that is already linked to the same creator account"
 other = "⚠️ This group is already linked to <b>%s</b>.\n\nUse <code>/unlinkgroup</code> first if you want to make changes."
 
-[group_different_linked]
-description = "Reply shown when the creator account already manages a different Telegram group and must unlink it first"
-other = "⚠️ Your creator account <b>%s</b> is already linked to group <b>%s</b>.\n\nUse <code>/unlinkgroup</code> in that group before linking a new one."
-
 [group_taken_by_other]
 description = "Reply shown when a Telegram group is already linked to another creator account"
 other = "⚠️ This group is already linked to another creator account (<b>%s</b>).\n\nEach group can only be linked to one creator. The other creator must use <code>/unlinkgroup</code> first."
@@ -886,7 +973,23 @@ other = "<b>Active subscriptions</b>\n%s\n\n<i>If a link expires, tap <b>Refresh
 
 [linked_status_with_subs_no_groups_body_html_no_account]
 description = "Viewer status body shown when subscriptions exist but there are no additional Telegram groups available to join"
-other = "<b>No new Telegram groups available</b>\nYou have active subscriptions, but there are no new subscribers-only Telegram groups to join right now.\n\n<b>Active subscriptions</b>\n%s\n\n<i>Tap <b>Refresh</b> to check again, or use /reset if this is the wrong Twitch account.</i>"
+other = "<b>No new groups to join right now</b>\nYou're either already in your available groups, or there are no additional Telegram groups ready to join right now.\n\n<b>Active subscriptions</b>\n%s\n\n<i>Tap <b>Refresh</b> to check again, or use /reset if this is the wrong Twitch account.</i>"
+
+[viewer_verify_verified_notice_html]
+description = "Confirmation notice shown when a viewer verifies subscription access for a specific group"
+other = "✅ <b>Subscription verified</b> — you have active access to <b>%s</b>."
+
+[viewer_verify_verified_generic_notice_html]
+description = "Confirmation notice shown when a viewer verifies subscription access without revealing a group name"
+other = "✅ <b>Subscription verified!</b>"
+
+[viewer_verify_not_subscribed_title]
+description = "Heading shown when a viewer opens a group verification deep link without an active Twitch subscription to that group's creator"
+other = "Subscription required"
+
+[viewer_verify_not_subscribed_body_html]
+description = "Body shown when a viewer opens a group verification deep link without an active Twitch subscription to that group's creator"
+other = "Your linked Twitch account does not currently have an active subscription to <b>%s</b>.\n\nSubscribe on Twitch below, then tap <b>Check again</b>. Use /reset if this is the wrong Twitch account."
 
 # Reset / export / account deletion flow
 [reset_choose_scope_html]
@@ -913,6 +1016,10 @@ other = "⚠️ <b>Delete creator data?</b>\n\n<b>Account:</b> %s%s\n\n<b>If you
 description = "Destructive confirmation screen shown before deleting only viewer data and removing group access"
 other = "⚠️ <b>Delete viewer data?</b>\n\n<b>Account:</b> %s%s\n\n<b>If you continue:</b>\n• Your viewer data will be deleted%s"
 
+[reset_confirm_feedback_html]
+description = "Destructive confirmation screen shown before deleting stored feedback reports when no viewer or creator account is linked"
+other = "⚠️ <b>Delete feedback data?</b>\n\nYou have <b>%d</b> saved feedback report(s).\n\n<b>If you continue:</b>\n• All feedback messages you sent will be permanently deleted"
+
 [reset_done_both_html]
 description = "Completion message shown after deleting both viewer and creator data, including affected groups and cleanup summary"
 other = "✅ <b>All linked data deleted</b>\n\n<b>Viewer account:</b> %s\n<b>Removed from subscribers-only groups:</b>\n%s\n\n<b>Creator account:</b> %s\n<b>Managed groups:</b>\n%s\n\n<b>What changed:</b>\n• ImSub no longer checks subscriptions for these groups\n• ImSub no longer controls access to these groups\n%s"
@@ -924,6 +1031,14 @@ other = "✅ <b>Creator data deleted</b>\n\n<b>Account:</b> %s\n<b>Managed group
 [reset_done_viewer_html]
 description = "Completion message shown after deleting viewer data and removing the user from subscriber-only groups"
 other = "✅ <b>Viewer data deleted</b>\n\n<b>Account:</b> %s\n<b>Removed from subscribers-only groups:</b>\n%s"
+
+[reset_done_feedback_html]
+description = "Completion message shown after permanently deleting stored feedback reports for a feedback-only user"
+other = "✅ <b>Feedback data deleted</b>\n\n<b>Deleted reports:</b> %d"
+
+[reset_partial_cleanup_warning_html]
+description = "Warning appended to reset completion when auxiliary privacy records (such as feedback reports or receipts) could not be fully cleared"
+other = "⚠️ Some auxiliary privacy data (such as feedback reports or receipts) could not be fully cleared. Please try /reset again in a moment."
 
 [reset_exit_html]
 description = "Short message shown when the user exits the reset flow without deleting anything"
@@ -1040,4 +1155,41 @@ other = "Privacy Policy"
 
 [cmd_info_html]
 description = "Informational /info screen describing what ImSub does, privacy export, the main bot commands, and the project link"
-other = "ℹ️ <b>About ImSub &amp; Privacy</b>\n\nImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\n<b>How it works</b>\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\n<b>Commands</b>\n/start — connect Twitch and see available groups\n/creator — set up and manage creator groups\n/reset — delete your linked data\n/info — privacy, data export, and bot info\n\n<b>Project</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicense: MIT"
+other = "ℹ️ <b>About ImSub &amp; Privacy</b>\n\nImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\n<b>How it works</b>\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\n<b>Commands</b>\n/start — connect Twitch and see available groups\n/creator — set up and manage creator groups\n/reset — delete your linked data\n/report — send feedback or report an issue\n/info — privacy, data export, and bot info\n\n<b>Project</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicense: MIT"
+
+# Feedback /report flow
+[report_prompt_title]
+description = "Heading shown when starting interactive /report feedback submission"
+other = "Send feedback"
+
+[report_prompt_body_html]
+description = "Body shown when waiting for the user's next DM message as a /report submission"
+other = "Write your feedback, bug report, or suggestion in your next message — we review reports periodically.\n\n<i>You can also run /report followed by your message directly. Tap <b>Cancel</b> if you change your mind.</i>"
+
+[report_saved_title]
+description = "Heading shown after a /report feedback message is saved to Redis"
+other = "Feedback received"
+
+[report_saved_body_html]
+description = "Body shown after a /report feedback message is saved to Redis"
+other = "Thanks for sharing! Your message has been saved and will be reviewed periodically."
+
+[report_cancelled_html]
+description = "Notice shown when a user cancels interactive /report submission"
+other = "ℹ️ <b>Feedback cancelled</b>\n\nNo message was sent. You can use /report anytime."
+
+[report_empty_html]
+description = "Validation message shown when a user sends a non-text or empty reply during interactive /report"
+other = "⚠️ <b>Please send a text message</b>\n\nWrite your feedback as text, or tap <b>Cancel</b> to exit."
+
+[report_too_long_html]
+description = "Validation message shown when a /report message exceeds the maximum allowed character length"
+other = "⚠️ <b>Message too long</b>\n\nPlease keep your feedback under <b>%d characters</b> and try again, or tap <b>Cancel</b>."
+
+[report_rate_limited_html]
+description = "Notice shown when a user exceeds the temporary /report submission limit"
+other = "⏳ <b>Too many reports right now</b>\n\nYou've reached the temporary limit for feedback messages. Please try again in about an hour."
+
+[report_error_html]
+description = "Error message shown when saving a /report message fails"
+other = "⚠️ <b>Couldn't save feedback</b>\n\nSomething went wrong while saving your message. Please try /report again in a moment."

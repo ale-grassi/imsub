@@ -68,6 +68,7 @@ func testController(store controllerStore, sink events.EventSink, updates chan<-
 		Store:           store,
 		Events:          sink,
 		TelegramUpdates: updates,
+		BotUsername:     func(context.Context) string { return "imsub_bot" },
 	})
 }
 
@@ -199,6 +200,9 @@ func TestTwitchCallbackHappyPathSkipsPreviewOAuthStateGet(t *testing.T) {
 	}
 	if previewCalls != 0 {
 		t.Fatalf("OAuthState preview GET calls = %d, want 0 on happy path", previewCalls)
+	}
+	if !strings.Contains(rec.Body.String(), `href="https://t.me/imsub_bot"`) || !strings.Contains(rec.Body.String(), "Open Telegram") {
+		t.Fatalf("TwitchCallback(ok).Body = %q, want Open Telegram return button", rec.Body.String())
 	}
 }
 
@@ -420,5 +424,45 @@ func TestOAuthStartIncludesPKCEChallenge(t *testing.T) {
 		if !strings.Contains(raw, needle) {
 			t.Errorf("OAuthStart(pkce).Body = %q, want substring %q", raw, needle)
 		}
+	}
+}
+
+func TestOAuthReturnURLAndErrorReturn(t *testing.T) {
+	t.Parallel()
+	if err := i18n.Ensure(); err != nil {
+		t.Fatalf("i18n.Ensure() error = %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		botUsername string
+		role        oauthPageRole
+		forError    bool
+		wantURL     string
+	}{
+		{name: "viewer error", botUsername: "imsub_bot", role: oauthPageRoleViewer, forError: true, wantURL: "https://t.me/imsub_bot"},
+		{name: "creator error", botUsername: "imsub_bot", role: oauthPageRoleCreator, forError: true, wantURL: "https://t.me/imsub_bot?start=creator"},
+		{name: "creator reconnect error", botUsername: "imsub_bot", role: oauthPageRoleCreatorReconnect, forError: true, wantURL: "https://t.me/imsub_bot?start=creator"},
+		{name: "creator success", botUsername: "imsub_bot", role: oauthPageRoleCreator, forError: false, wantURL: "https://t.me/imsub_bot"},
+		{name: "unknown role error", botUsername: "imsub_bot", role: oauthPageRoleUnknown, forError: true, wantURL: "https://t.me/imsub_bot"},
+		{name: "strips @ and whitespace", botUsername: " @imsub_bot ", role: oauthPageRoleViewer, forError: false, wantURL: "https://t.me/imsub_bot"},
+		{name: "empty username", botUsername: "   ", role: oauthPageRoleCreator, forError: true, wantURL: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := oauthReturnURL(tt.botUsername, tt.role, tt.forError); got != tt.wantURL {
+				t.Fatalf("oauthReturnURL(%q, %q, %t) = %q, want %q", tt.botUsername, tt.role, tt.forError, got, tt.wantURL)
+			}
+		})
+	}
+
+	errPage := withOAuthErrorReturn(oauthInvalidLinkPage("en", oauthPageRoleCreator), "en", oauthPageRoleCreator, "")
+	if errPage.ReturnURL != "" || errPage.ReturnLabel != "" {
+		t.Fatalf("withOAuthErrorReturn(empty bot) = (%q, %q), want empty", errPage.ReturnURL, errPage.ReturnLabel)
+	}
+	errPageWithBot := withOAuthErrorReturn(oauthInvalidLinkPage("it", oauthPageRoleCreator), "it", oauthPageRoleCreator, "imsub_bot")
+	if errPageWithBot.ReturnURL != "https://t.me/imsub_bot?start=creator" || errPageWithBot.ReturnLabel != "Apri Telegram" {
+		t.Fatalf("withOAuthErrorReturn(it creator) = (%q, %q)", errPageWithBot.ReturnURL, errPageWithBot.ReturnLabel)
 	}
 }

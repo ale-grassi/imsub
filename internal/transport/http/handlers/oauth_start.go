@@ -33,14 +33,14 @@ func (c *Controller) OAuthStart(w http.ResponseWriter, r *http.Request) {
 	}()
 	if !isValidOAuthState(state) {
 		resultLabel = oauthStartResultMissingState
-		pages.RenderOAuthError(w, oauthInvalidLinkPage("en", oauthPageRoleUnknown))
+		pages.RenderOAuthError(w, withOAuthErrorReturn(oauthInvalidLinkPage("en", oauthPageRoleUnknown), "en", oauthPageRoleUnknown, c.resolveBotUsername(ctx)))
 		return
 	}
 
 	payload, err := c.store.OAuthState(ctx, state)
 	if err != nil {
 		resultLabel = oauthStartResultMissingState
-		pages.RenderOAuthError(w, oauthInvalidLinkPage("en", oauthPageRoleUnknown))
+		pages.RenderOAuthError(w, withOAuthErrorReturn(oauthInvalidLinkPage("en", oauthPageRoleUnknown), "en", oauthPageRoleUnknown, c.resolveBotUsername(ctx)))
 		return
 	}
 	lang := oauthPageLanguage(payload)
@@ -57,7 +57,7 @@ func (c *Controller) OAuthStart(w http.ResponseWriter, r *http.Request) {
 	default:
 		modeLabel = string(payload.Mode)
 		resultLabel = oauthStartResultUnknownMode
-		pages.RenderOAuthError(w, oauthInvalidLinkPage(lang, oauthPageRoleUnknown))
+		pages.RenderOAuthError(w, withOAuthErrorReturn(oauthInvalidLinkPage(lang, oauthPageRoleUnknown), lang, oauthPageRoleUnknown, c.resolveBotUsername(ctx)))
 		return
 	}
 
