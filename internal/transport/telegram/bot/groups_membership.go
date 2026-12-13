@@ -158,6 +158,12 @@ func (c *Bot) handleBotRemovedFromManagedGroup(ctx context.Context, chatID int64
 	c.notifyOwnerGroupAutoUnregistered(ctx, creator, res.Group)
 }
 
+// NotifyGroupAutoUnregistered sends the owner DM explaining that a managed
+// group was automatically unlinked after the bot was removed or lost access.
+func (c *Bot) NotifyGroupAutoUnregistered(ctx context.Context, creator core.Creator, group core.ManagedGroup) {
+	c.notifyOwnerGroupAutoUnregistered(ctx, creator, group)
+}
+
 func (c *Bot) notifyOwnerGroupAutoUnregistered(ctx context.Context, creator core.Creator, group core.ManagedGroup) {
 	lang := "en"
 	if identity, ok, err := c.store.UserIdentity(ctx, creator.OwnerTelegramID); err == nil && ok && identity.Language != "" {

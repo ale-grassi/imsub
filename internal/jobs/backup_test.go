@@ -187,3 +187,97 @@ func TestRedisBackupTaskRecordsUploadFailureMetrics(t *testing.T) {
 		t.Fatalf("exporter finish = (%d, %t), want one failed requeue", exporter.finishCalls, exporter.finishUploaded)
 	}
 }
+
+type fakeBackupPruner struct {
+	byPrefix map[string][]BackupObject
+	deleted  []string
+	listErr  error
+	delErr   error
+}
+
+func (f *fakeBackupPruner) ListBackupObjects(_ context.Context, prefix string) ([]BackupObject, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.byPrefix[prefix], nil
+}
+
+func (f *fakeBackupPruner) Delete(_ context.Context, key string) error {
+	if f.delErr != nil {
+		return f.delErr
+	}
+	f.deleted = append(f.deleted, key)
+	return nil
+}
+
+func TestRedisBackupTaskPrunesExpiredObjectsSafely(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+	// Retention is 30d => cutoff is 2026-03-21 12:00 UTC.
+	// Full backups:
+	// - Mar 01 (older than anchor => DELETE)
+	// - Mar 15 (newest full <= cutoff => ANCHOR, KEEP for Mar 22 incremental)
+	// - Apr 01 (newer than cutoff => KEEP)
+	// Incremental backups:
+	// - Mar 05 (older than anchor & cutoff => DELETE)
+	// - Mar 18 (newer than anchor => KEEP alongside Mar 15 anchor)
+	// - Apr 10 (newer than cutoff => KEEP)
+	pruner := &fakeBackupPruner{
+		byPrefix: map[string][]BackupObject{
+			"backups/full/": {
+				{Key: "backups/full/imsub-full-2026-03-01T00-00-00Z.jsonl.gz"},
+				{Key: "backups/full/imsub-full-2026-03-15T00-00-00Z.jsonl.gz"},
+				{Key: "backups/full/imsub-full-2026-04-01T00-00-00Z.jsonl.gz"},
+			},
+			"backups/incremental/": {
+				{Key: "backups/incremental/imsub-incremental-2026-03-05T06-00-00Z.jsonl.gz"},
+				{Key: "backups/incremental/imsub-incremental-2026-03-18T06-00-00Z.jsonl.gz"},
+				{Key: "backups/incremental/imsub-incremental-2026-04-10T06-00-00Z.jsonl.gz"},
+			},
+		},
+	}
+
+	uploader := &fakeBackupUploader{}
+	exporter := &fakeBackupExporter{count: 1, data: []byte("inc")}
+	task := NewRedisBackupTaskWithRetention(exporter, uploader, pruner, slog.New(slog.DiscardHandler), nil, 168*time.Hour, 30*24*time.Hour).(redisBackupTask) //nolint:forcetypeassert // Test injects deterministic clock.
+	task.now = func() time.Time { return now }
+
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	wantDeleted := []string{
+		"backups/full/imsub-full-2026-03-01T00-00-00Z.jsonl.gz",
+		"backups/incremental/imsub-incremental-2026-03-05T06-00-00Z.jsonl.gz",
+	}
+	if len(pruner.deleted) != len(wantDeleted) || pruner.deleted[0] != wantDeleted[0] || pruner.deleted[1] != wantDeleted[1] {
+		t.Fatalf("pruner.deleted = %v, want %v", pruner.deleted, wantDeleted)
+	}
+}
+
+func TestSelectExpiredBackupKeysNeverDeletesOnlyFullBackup(t *testing.T) {
+	t.Parallel()
+
+	cutoff := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	fulls := []BackupObject{
+		{Key: "backups/full/imsub-full-2026-01-01T00-00-00Z.jsonl.gz"},
+	}
+	got := selectExpiredBackupKeys(fulls, nil, cutoff, "")
+	if len(got) != 0 {
+		t.Fatalf("selectExpiredBackupKeys() = %v, want empty (must keep sole full backup)", got)
+	}
+}
+
+func TestRedisBackupTaskPruneFailureDoesNotFailUpload(t *testing.T) {
+	t.Parallel()
+
+	pruner := &fakeBackupPruner{listErr: errors.New("s3 list error")}
+	uploader := &fakeBackupUploader{}
+	exporter := &fakeBackupExporter{count: 1, data: []byte("inc")}
+	task := NewRedisBackupTaskWithRetention(exporter, uploader, pruner, slog.New(slog.DiscardHandler), nil, 168*time.Hour, 30*24*time.Hour)
+
+	if err := task.Run(t.Context()); err != nil {
+		t.Fatalf("Run() error = %v, want nil (prune is best-effort after successful upload)", err)
+	}
+}

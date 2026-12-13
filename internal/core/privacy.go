@@ -25,6 +25,14 @@ type PrivacyReceipt struct {
 	DeletedAncillary int
 }
 
+// PrivacyPurgeCounts summarizes how many expired privacy artifacts were purged
+// during a retention sweep.
+type PrivacyPurgeCounts struct {
+	UntrackedMembers int
+	OrphanedConsents int
+	StaleReceiptRefs int
+}
+
 // PrivacyExport is the machine-readable user-data export returned by the bot.
 type PrivacyExport struct {
 	SchemaVersion        string                 `json:"schema_version"`

@@ -58,6 +58,47 @@ func buildCreatorPromptView(lang, authURL string, reconnect bool) sharedView {
 	}
 }
 
+func buildCreatorUnlinkedCleanedUpView(lang, creatorLabel string) sharedView {
+	return sharedView{
+		text: fmt.Sprintf(i18n.Translate(lang, msgCreatorUnlinkedCleanedUp), html.EscapeString(creatorLabel)),
+	}
+}
+
+func buildCreatorReconnectFinalWarningView(lang, creatorLabel string, groupNames []string, remainingDays int, authURL string) sharedView {
+	groupList := strings.Join(groupNames, ", ")
+	if strings.TrimSpace(groupList) == "" {
+		groupList = "-"
+	}
+	return sharedView{
+		text: fmt.Sprintf(
+			i18n.Translate(lang, msgCreatorReconnectFinalWarning),
+			html.EscapeString(creatorLabel),
+			html.EscapeString(groupList),
+			remainingDays,
+		),
+		opts: client.MessageOptions{
+			Markup: tu.InlineKeyboard(
+				tu.InlineKeyboardRow(ui.LinkButton(i18n.Translate(lang, btnReconnectCreator), authURL)),
+				tu.InlineKeyboardRow(ui.CopyLinkButton(i18n.Translate(lang, btnCopyLink), authURL)),
+			),
+		},
+	}
+}
+
+func buildCreatorReconnectCleanedUpView(lang, creatorLabel string, groupNames []string) sharedView {
+	groupList := strings.Join(groupNames, ", ")
+	if strings.TrimSpace(groupList) == "" {
+		groupList = "-"
+	}
+	return sharedView{
+		text: fmt.Sprintf(
+			i18n.Translate(lang, msgCreatorReconnectCleanedUp),
+			html.EscapeString(creatorLabel),
+			html.EscapeString(groupList),
+		),
+	}
+}
+
 func buildCreatorLinkGroupPromptView(lang string) sharedView {
 	requiredRights := &telego.ChatAdministratorRights{
 		CanInviteUsers:     true,

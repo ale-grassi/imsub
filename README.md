@@ -159,10 +159,14 @@ All configuration is done through environment variables. See `.env.example` for 
 | `IMSUB_S3_REGION` | `auto` | Region passed to the S3-compatible client |
 | `IMSUB_BACKUP_INTERVAL` | `6h` | Periodic Redis incremental backup cadence when S3 backup config is set |
 | `IMSUB_FULL_BACKUP_INTERVAL` | `168h` | Full Redis backup baseline cadence when S3 backup config is set |
+| `IMSUB_BACKUP_RETENTION` | `720h` | Retention window for S3 backup pruning (always preserves the latest full baseline and any baseline needed by retained incrementals; set `0` to disable app-side pruning) |
+| `IMSUB_UNLINKED_CREATOR_RETENTION` | `720h` | How long a creator with no linked groups is kept before `cleanup_stale_creators` removes it (`0` disables) |
+| `IMSUB_RECONNECT_CREATOR_RETENTION` | `1440h` | How long a `reconnect_required` creator with linked groups is kept before `cleanup_stale_creators` clears it without kicking group members; sends one final warning at half the window (`0` disables) |
+| `IMSUB_ORPHAN_CONSENT_RETENTION` | `720h` | How long unlinked privacy consent records are kept before `privacy_retention` removes them (`0` disables) |
 
 ---
 
-When any backup variable is set, the full backup configuration must be present or startup fails. The backup bucket should be dedicated to ImSub backups, and object retention should be handled with a bucket lifecycle rule in Tigris rather than by the app.
+When any backup variable is set, the full backup configuration must be present or startup fails. The backup bucket should be dedicated to ImSub backups; app-side pruning (`IMSUB_BACKUP_RETENTION`, default 30 days) can be disabled (`0`) if you prefer a Tigris/S3 bucket lifecycle rule.
 
 ## Deployment
 

@@ -508,6 +508,18 @@ other = "Choose what to do with current tracked members before unlinking this gr
 description = "Error notice shown when reconnecting with the wrong Twitch creator account"
 other = "⚠️ <b>Wrong Twitch creator account</b>\n\nYou reconnected with a different Twitch creator account than the one already linked to this Telegram account.\n\nTo replace the current creator account, use /reset first."
 
+[creator_unlinked_cleaned_up_html]
+description = "Direct message sent when an inactive creator setup with no linked groups is automatically cleared after 30 days"
+other = "🧹 <b>Inactive creator setup cleared</b>\n\nNo Telegram groups were linked to <b>%s</b> for 30 days, so your creator connection and Twitch authorization were automatically cleared.\n\nYou can set up ImSub again anytime with /creator."
+
+[creator_reconnect_final_warning_html]
+description = "Direct message warning a creator whose Twitch authorization has been disconnected for 30 days before automatic cleanup"
+other = "⚠️ <b>Action required: Twitch connection expired</b>\n\nImSub has been unable to sync subscribers for <b>%s</b> (<b>%s</b>) because your Twitch connection needs to be reauthorized.\n\nReconnect within <b>%d days</b> or ImSub will automatically unlink your groups and clear your creator setup (existing group members will not be removed)."
+
+[creator_reconnect_cleaned_up_html]
+description = "Direct message sent when a creator setup stuck in reconnect-required for 60 days is automatically cleared without removing group members"
+other = "🧹 <b>Disconnected creator setup cleared</b>\n\nYour Twitch connection for <b>%s</b> remained disconnected for 60 days, so ImSub stopped managing your group(s) (<b>%s</b>) and cleared your creator setup. Existing members were not removed.\n\nYou can reconnect anytime with /creator."
+
 [creator_group_unregistered_html]
 description = "Success notice after unlinking a managed group"
 other = "✅ <b>Group unlinked</b>\n\n<b>Group:</b> %s"

@@ -78,7 +78,7 @@ type productMetricsSnapshotStore interface {
 }
 
 type privacyRetentionStore interface {
-	PurgeExpiredPrivacyData(ctx context.Context, untrackedRetention time.Duration) (int, error)
+	PurgeExpiredPrivacyData(ctx context.Context, untrackedRetention, orphanConsentRetention time.Duration) (core.PrivacyPurgeCounts, error)
 }
 
 type memberTagSyncer interface {
@@ -213,8 +213,10 @@ type productMetricsSnapshotTask struct {
 }
 
 type privacyRetentionTask struct {
-	store              privacyRetentionStore
-	untrackedRetention time.Duration
+	store                  privacyRetentionStore
+	untrackedRetention     time.Duration
+	orphanConsentRetention time.Duration
+	counts                 *runCounts
 }
 
 type memberTagSyncTask struct {
@@ -319,10 +321,12 @@ func NewProductMetricsSnapshotTask(store productMetricsSnapshotStore, sink produ
 }
 
 // NewPrivacyRetentionTask builds the periodic privacy-retention sweep.
-func NewPrivacyRetentionTask(store privacyRetentionStore, untrackedRetention time.Duration) Task {
+func NewPrivacyRetentionTask(store privacyRetentionStore, untrackedRetention, orphanConsentRetention time.Duration) Task {
 	return privacyRetentionTask{
-		store:              store,
-		untrackedRetention: untrackedRetention,
+		store:                  store,
+		untrackedRetention:     untrackedRetention,
+		orphanConsentRetention: orphanConsentRetention,
+		counts:                 newRunCounts(),
 	}
 }
 
@@ -390,12 +394,18 @@ func (t privacyRetentionTask) Run(ctx context.Context) error {
 	if t.store == nil {
 		return nil
 	}
-	_, err := t.store.PurgeExpiredPrivacyData(ctx, t.untrackedRetention)
+	t.counts.reset()
+	counts, err := t.store.PurgeExpiredPrivacyData(ctx, t.untrackedRetention, t.orphanConsentRetention)
+	t.counts.add("untracked_purged", counts.UntrackedMembers)
+	t.counts.add("orphan_consents_purged", counts.OrphanedConsents)
+	t.counts.add("stale_receipt_refs_purged", counts.StaleReceiptRefs)
 	if err != nil {
 		return fmt.Errorf("purge expired privacy data: %w", err)
 	}
 	return nil
 }
+
+func (t privacyRetentionTask) Report() map[string]int { return t.counts.snapshot() }
 
 func (t privacyRetentionTask) Classify(err error) string {
 	if err != nil {

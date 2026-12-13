@@ -308,6 +308,50 @@ func TestLoadBackupDefaultsAloneDoNotEnableValidation(t *testing.T) {
 	if cfg.FullBackupInterval != 168*time.Hour {
 		t.Fatalf("Load().FullBackupInterval = %s, want %s", cfg.FullBackupInterval, 168*time.Hour)
 	}
+	if cfg.BackupRetention != 30*24*time.Hour {
+		t.Fatalf("Load().BackupRetention = %s, want 720h", cfg.BackupRetention)
+	}
+	if cfg.OrphanConsentRetention != 30*24*time.Hour {
+		t.Fatalf("Load().OrphanConsentRetention = %s, want 720h", cfg.OrphanConsentRetention)
+	}
+	if cfg.UnlinkedCreatorRetention != 30*24*time.Hour {
+		t.Fatalf("Load().UnlinkedCreatorRetention = %s, want 720h", cfg.UnlinkedCreatorRetention)
+	}
+	if cfg.ReconnectCreatorRetention != 60*24*time.Hour {
+		t.Fatalf("Load().ReconnectCreatorRetention = %s, want 1440h", cfg.ReconnectCreatorRetention)
+	}
+}
+
+func TestLoadRetentionOverridesAndValidation(t *testing.T) {
+	t.Run("zero_disables_retentions", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("IMSUB_BACKUP_RETENTION", "0")
+		t.Setenv("IMSUB_ORPHAN_CONSENT_RETENTION", "0s")
+		t.Setenv("IMSUB_UNLINKED_CREATOR_RETENTION", "0")
+		t.Setenv("IMSUB_RECONNECT_CREATOR_RETENTION", "0")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() error = %v, want nil", err)
+		}
+		if cfg.BackupRetention != 0 || cfg.OrphanConsentRetention != 0 || cfg.UnlinkedCreatorRetention != 0 || cfg.ReconnectCreatorRetention != 0 {
+			t.Fatalf("retentions = (%v, %v, %v, %v), want all zero", cfg.BackupRetention, cfg.OrphanConsentRetention, cfg.UnlinkedCreatorRetention, cfg.ReconnectCreatorRetention)
+		}
+	})
+	for _, envKey := range []string{
+		"IMSUB_BACKUP_RETENTION",
+		"IMSUB_ORPHAN_CONSENT_RETENTION",
+		"IMSUB_UNLINKED_CREATOR_RETENTION",
+		"IMSUB_RECONNECT_CREATOR_RETENTION",
+	} {
+		t.Run("negative_"+envKey, func(t *testing.T) {
+			setRequiredEnv(t)
+			t.Setenv(envKey, "-1h")
+			if _, err := Load(); err == nil {
+				t.Fatalf("Load() with %s=-1h returned nil error, want error", envKey)
+			}
+		})
+	}
 }
 
 func TestLoadParsesMetricsListenAddr(t *testing.T) {

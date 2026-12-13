@@ -82,6 +82,17 @@ func (c *Client) Download(ctx context.Context, key string) (io.ReadCloser, error
 	return obj, nil
 }
 
+// Delete removes an object from the dedicated bucket.
+func (c *Client) Delete(ctx context.Context, key string) error {
+	if c == nil || c.mc == nil {
+		return errS3ClientNil
+	}
+	if err := c.mc.RemoveObject(ctx, c.bucket, key, minio.RemoveObjectOptions{}); err != nil {
+		return fmt.Errorf("remove object %q: %w", key, err)
+	}
+	return nil
+}
+
 // ListPrefix returns objects under the provided prefix.
 func (c *Client) ListPrefix(ctx context.Context, prefix string) ([]ObjectInfo, error) {
 	if c == nil || c.mc == nil {

@@ -28,6 +28,9 @@ const (
 	msgCreatorGroupsNone                   = "creator_groups_none"
 	msgCreatorReconnectInfo                = "creator_reconnect_info"
 	msgCreatorReconnectMismatch            = "creator_reconnect_mismatch"
+	msgCreatorUnlinkedCleanedUp            = "creator_unlinked_cleaned_up_html"
+	msgCreatorReconnectFinalWarning        = "creator_reconnect_final_warning_html"
+	msgCreatorReconnectCleanedUp           = "creator_reconnect_cleaned_up_html"
 	msgCreatorGroupUnregistered            = "creator_group_unregistered_html"
 	msgCreatorGroupPolicyUpdated           = "creator_group_policy_updated_html"
 	msgCreatorGroupLanguageUpdated         = "creator_group_language_updated_html"
@@ -324,11 +327,64 @@ func (c *Bot) HandleCreatorOAuthCallback(ctx context.Context, code string, paylo
 
 // NotifyCreatorReconnectRequired sends a one-shot stale-auth notification to a creator owner.
 func (c *Bot) NotifyCreatorReconnectRequired(ctx context.Context, creator core.Creator) error {
-	lang := "en"
-	if identity, ok, err := c.store.UserIdentity(ctx, creator.OwnerTelegramID); err == nil && ok && identity.Language != "" {
-		lang = identity.Language
-	}
+	lang := c.ownerLanguage(ctx, creator.OwnerTelegramID)
 	return c.sendCreatorReconnectPrompt(ctx, creator.OwnerTelegramID, lang)
+}
+
+// NotifyCreatorUnlinkedCleanedUp notifies a creator owner that their inactive
+// creator setup with no linked groups was automatically cleared.
+func (c *Bot) NotifyCreatorUnlinkedCleanedUp(ctx context.Context, creator core.Creator) error {
+	lang := c.ownerLanguage(ctx, creator.OwnerTelegramID)
+	view := buildCreatorUnlinkedCleanedUpView(lang, creatorDisplayLabel(creator))
+	if messageID := c.sendMsg(ctx, creator.OwnerTelegramID, view.text, &view.opts); messageID == 0 {
+		return errReconnectNotificationSend
+	}
+	return nil
+}
+
+// NotifyCreatorReconnectFinalWarning sends a final warning DM with a fresh
+// Twitch reconnect link before a long-disconnected creator setup is cleared.
+func (c *Bot) NotifyCreatorReconnectFinalWarning(ctx context.Context, creator core.Creator, groupNames []string, remainingDays int) error {
+	lang := c.ownerLanguage(ctx, creator.OwnerTelegramID)
+	reconnectURL, err := c.creatorReconnectURL(ctx, creator.OwnerTelegramID, lang)
+	if err != nil {
+		return fmt.Errorf("creator reconnect warning url: %w", err)
+	}
+	view := buildCreatorReconnectFinalWarningView(lang, creatorDisplayLabel(creator), groupNames, remainingDays, reconnectURL)
+	if messageID := c.sendMsg(ctx, creator.OwnerTelegramID, view.text, &view.opts); messageID == 0 {
+		return errReconnectNotificationSend
+	}
+	return nil
+}
+
+// NotifyCreatorReconnectCleanedUp notifies a creator owner that their
+// long-disconnected creator setup and managed group bindings were cleared.
+func (c *Bot) NotifyCreatorReconnectCleanedUp(ctx context.Context, creator core.Creator, groupNames []string) error {
+	lang := c.ownerLanguage(ctx, creator.OwnerTelegramID)
+	view := buildCreatorReconnectCleanedUpView(lang, creatorDisplayLabel(creator), groupNames)
+	if messageID := c.sendMsg(ctx, creator.OwnerTelegramID, view.text, &view.opts); messageID == 0 {
+		return errReconnectNotificationSend
+	}
+	return nil
+}
+
+func (c *Bot) ownerLanguage(ctx context.Context, telegramUserID int64) string {
+	if c != nil && c.store != nil && telegramUserID > 0 {
+		if identity, ok, err := c.store.UserIdentity(ctx, telegramUserID); err == nil && ok && identity.Language != "" {
+			return identity.Language
+		}
+	}
+	return "en"
+}
+
+func creatorDisplayLabel(creator core.Creator) string {
+	if name := strings.TrimSpace(creator.TwitchDisplayName); name != "" {
+		return name
+	}
+	if login := strings.TrimSpace(creator.TwitchLogin); login != "" {
+		return login
+	}
+	return creator.ID
 }
 
 func (c *Bot) sendCreatorReconnectPrompt(ctx context.Context, telegramUserID int64, lang string) error {

@@ -263,7 +263,20 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	memberCleanupTask := jobs.NewMemberCleanupTask(s, tgGroups, flowController, godAccess, logger)
 	productMetricsTask := jobs.NewProductMetricsSnapshotTask(s, metrics)
 	creatorMetricsTask := jobs.NewCreatorMetricsTask(s, metrics, logger)
-	privacyRetentionTask := jobs.NewPrivacyRetentionTask(s, cfg.UntrackedRetention)
+	privacyRetentionTask := jobs.NewPrivacyRetentionTask(s, cfg.UntrackedRetention, cfg.OrphanConsentRetention)
+	staleCreatorsTask := jobs.NewStaleCreatorsTask(s, resetSvc, flowController, logger, jobs.StaleCreatorsOptions{
+		UnlinkedAfter:         cfg.UnlinkedCreatorRetention,
+		ReconnectCleanupAfter: cfg.ReconnectCreatorRetention,
+		OnCreatorsChanged:     eventSubSvc.SyncReconnectRequiredGauge,
+	})
+	deadGroupsTask := jobs.NewDeadGroupsTask(
+		s,
+		tgGroups,
+		deadGroupUnregistrarAdapter{uc: groupUnregistrationUC},
+		eventSubSvc,
+		flowController,
+		logger,
+	)
 
 	eventSubSvc.SetObserver(eventSink)
 	blocklistSvc.SetObserver(eventSink)
@@ -346,6 +359,8 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		subscriberTask,
 		blocklistTask,
 		integrityTask,
+		staleCreatorsTask,
+		deadGroupsTask,
 		gracePolicyTask,
 		kickPolicyTask,
 		memberTagSyncTask,
@@ -378,4 +393,23 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		Metrics:           metrics,
 		ownsLimiter:       ownsLimiter,
 	}, nil
+}
+
+type deadGroupUnregistrarAdapter struct {
+	uc *usecase.GroupUnregistrationUseCase
+}
+
+func (a deadGroupUnregistrarAdapter) UnregisterDeadGroup(ctx context.Context, ownerTelegramID, groupChatID int64) (core.ManagedGroup, bool, error) {
+	res, err := a.uc.UnregisterGroup(ctx, ownerTelegramID, groupChatID, core.CreatorResetKeepMembers)
+	if err != nil {
+		return core.ManagedGroup{}, false, fmt.Errorf("unregister dead group: %w", err)
+	}
+	switch res.Outcome {
+	case usecase.UnregisterGroupOutcomeUnregistered, usecase.UnregisterGroupOutcomeUnregisteredCleanupLag:
+		return res.Group, true, nil
+	case usecase.UnregisterGroupOutcomeNotManaged, usecase.UnregisterGroupOutcomeNotOwner:
+		return core.ManagedGroup{}, false, nil
+	default:
+		return core.ManagedGroup{}, false, nil
+	}
 }

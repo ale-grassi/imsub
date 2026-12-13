@@ -101,6 +101,12 @@ func (c *Bot) webAppURL() string {
 	return c.cfg.WebAppURL()
 }
 
+// ResetCreatorMenuButton restores a private chat's menu button back to the
+// standard Commands menu after a creator setup is deleted.
+func (c *Bot) ResetCreatorMenuButton(ctx context.Context, telegramUserID int64) {
+	c.syncCreatorMenuButton(ctx, telegramUserID, false)
+}
+
 // syncCreatorMenuButton sets the private-chat menu button to the Creator
 // Settings Mini App for registered creators, or restores the default Commands
 // menu button when a creator unlinks via /reset. Global viewers keep the

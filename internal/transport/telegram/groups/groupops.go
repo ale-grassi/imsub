@@ -7,6 +7,7 @@ import (
 	"imsub/internal/platform/clock"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"imsub/internal/core"
@@ -14,6 +15,7 @@ import (
 	"imsub/internal/transport/telegram"
 
 	"github.com/mymmrac/telego"
+	"github.com/mymmrac/telego/telegoapi"
 	tu "github.com/mymmrac/telego/telegoutil"
 )
 
@@ -32,11 +34,12 @@ type creatorStore interface {
 
 // Client wraps Telegram group-level operations used by business flows.
 type Client struct {
-	bot     *telego.Bot
-	limiter limiter
-	logger  *slog.Logger
-	store   creatorStore
-	events  events.EventSink
+	bot       *telego.Bot
+	limiter   limiter
+	logger    *slog.Logger
+	store     creatorStore
+	events    events.EventSink
+	botUserID atomic.Int64
 }
 
 // New creates a Telegram group operations client.
@@ -142,6 +145,89 @@ func (c *Client) IsGroupMember(ctx context.Context, groupChatID, telegramUserID 
 		return true
 	}
 	return false
+}
+
+// InspectBotGroupPresence checks whether the bot is still present in groupChatID.
+// It returns GroupPresenceDead only when Telegram definitively reports the bot
+// left/was kicked or the chat no longer exists; transient errors and supergroup
+// migrations return GroupPresenceUnknown or GroupPresenceAlive so live groups
+// are never accidentally unregistered.
+func (c *Client) InspectBotGroupPresence(ctx context.Context, groupChatID int64) (core.GroupPresence, error) {
+	if c == nil || c.bot == nil {
+		return core.GroupPresenceUnknown, errBotNotInitialized
+	}
+	botID, err := c.resolveBotUserID(ctx)
+	if err != nil {
+		return core.GroupPresenceUnknown, err
+	}
+	if c.limiter != nil {
+		if err := c.limiter.Wait(ctx, groupChatID); err != nil {
+			return core.GroupPresenceUnknown, fmt.Errorf("limiter wait for getChatMember: %w", err)
+		}
+	}
+	member, err := c.bot.GetChatMember(ctx, &telego.GetChatMemberParams{
+		ChatID: tu.ID(groupChatID),
+		UserID: botID,
+	})
+	if err != nil {
+		presence := classifyBotGroupPresenceError(err)
+		if presence == core.GroupPresenceUnknown {
+			return core.GroupPresenceUnknown, fmt.Errorf("get bot chat member: %w", err)
+		}
+		return presence, nil
+	}
+	if member == nil {
+		return core.GroupPresenceUnknown, nil
+	}
+	switch member.MemberStatus() {
+	case telego.MemberStatusLeft, telego.MemberStatusBanned:
+		return core.GroupPresenceDead, nil
+	default:
+		return core.GroupPresenceAlive, nil
+	}
+}
+
+func (c *Client) resolveBotUserID(ctx context.Context) (int64, error) {
+	if id := c.botUserID.Load(); id > 0 {
+		return id, nil
+	}
+	me, err := c.bot.GetMe(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("get bot profile: %w", err)
+	}
+	if me == nil || me.ID <= 0 {
+		return 0, errBotNotInitialized
+	}
+	c.botUserID.Store(me.ID)
+	return me.ID, nil
+}
+
+func classifyBotGroupPresenceError(err error) core.GroupPresence {
+	var apiErr *telegoapi.Error
+	if !errors.As(err, &apiErr) {
+		return core.GroupPresenceUnknown
+	}
+	if apiErr.Parameters != nil && apiErr.Parameters.MigrateToChatID != 0 {
+		return core.GroupPresenceAlive
+	}
+	if !telegram.IsForbidden(err) && !telegram.IsBadRequest(err) {
+		return core.GroupPresenceUnknown
+	}
+	desc := strings.ToLower(strings.TrimSpace(apiErr.Description))
+	for _, needle := range []string{
+		"chat not found",
+		"chat_id_invalid",
+		"bot was kicked",
+		"bot is not a member",
+		"chat was deleted",
+		"group chat was deactivated",
+		"channel_private",
+	} {
+		if strings.Contains(desc, needle) {
+			return core.GroupPresenceDead
+		}
+	}
+	return core.GroupPresenceUnknown
 }
 
 // KickFromGroup bans and immediately unbans telegramUserID from groupChatID.

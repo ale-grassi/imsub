@@ -76,6 +76,18 @@ const (
 	SubscriptionEndGrace72h SubscriptionEndGrace = "72h"
 )
 
+// GroupPresence describes the bot's observed membership state in a managed Telegram group.
+type GroupPresence string
+
+const (
+	// GroupPresenceAlive means the bot is still present in the group (or the group migrated).
+	GroupPresenceAlive GroupPresence = "alive"
+	// GroupPresenceDead means Telegram confirmed the bot was removed or the chat no longer exists.
+	GroupPresenceDead GroupPresence = "dead"
+	// GroupPresenceUnknown means presence could not be determined due to a transient error.
+	GroupPresenceUnknown GroupPresence = "unknown"
+)
+
 // GroupPolicy describes what the bot should do with users discovered in a group
 // but not yet verified as tracked members.
 type GroupPolicy string
