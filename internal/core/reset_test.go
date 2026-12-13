@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
+
+	"imsub/internal/events"
 )
 
 type resetFakeStore struct {
@@ -478,19 +481,46 @@ func TestLoadScopesPropagatesError(t *testing.T) {
 }
 
 type resetFakeTokenRevoker struct {
-	revoked []string
-	err     error
+	revoked   []string
+	refreshed []string
+	revokeFn  func(ctx context.Context, token string) error
+	refreshFn func(ctx context.Context, refreshToken string) (TokenResponse, error)
+	err       error
 }
 
-func (f *resetFakeTokenRevoker) RevokeToken(_ context.Context, token string) error {
+func (f *resetFakeTokenRevoker) RevokeToken(ctx context.Context, token string) error {
 	f.revoked = append(f.revoked, token)
+	if f.revokeFn != nil {
+		return f.revokeFn(ctx, token)
+	}
 	return f.err
+}
+
+type resetFakeTokenRevokerWithRefresh struct {
+	*resetFakeTokenRevoker
+}
+
+func (f *resetFakeTokenRevokerWithRefresh) RefreshToken(ctx context.Context, refreshToken string) (TokenResponse, error) {
+	f.refreshed = append(f.refreshed, refreshToken)
+	if f.refreshFn != nil {
+		return f.refreshFn(ctx, refreshToken)
+	}
+	return TokenResponse{}, errors.New("unexpected refresh")
+}
+
+type resetRecordingSink struct {
+	evts []events.Event
+}
+
+func (s *resetRecordingSink) Emit(_ context.Context, evt events.Event) {
+	s.evts = append(s.evts, evt)
 }
 
 func TestDeleteCreatorDataRevokesTokensBestEffort(t *testing.T) {
 	t.Parallel()
 
 	revoker := &resetFakeTokenRevoker{err: errors.New("twitch unavailable")}
+	sink := &resetRecordingSink{}
 	st := &resetFakeStore{
 		getCreatorFn: func(_ context.Context, _ int64) (Creator, bool, error) {
 			return Creator{ID: "c1", AccessToken: "at-1", RefreshToken: "rt-1"}, true, nil
@@ -500,6 +530,7 @@ func TestDeleteCreatorDataRevokesTokensBestEffort(t *testing.T) {
 	}
 	svc := NewResetService(st, func(context.Context, int64, int64, KickReason) error { return nil }, nil, slog.New(slog.DiscardHandler))
 	svc.SetTokenRevoker(revoker)
+	svc.SetObserver(sink)
 
 	count, _, err := svc.DeleteCreatorData(t.Context(), 42)
 	if err != nil {
@@ -508,9 +539,13 @@ func TestDeleteCreatorDataRevokesTokensBestEffort(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("DeleteCreatorData() count = %d, want 1", count)
 	}
-	want := []string{"rt-1", "at-1"}
+	want := []string{"at-1", "rt-1"}
 	if !slices.Equal(revoker.revoked, want) {
 		t.Fatalf("revoked tokens = %v, want %v", revoker.revoked, want)
+	}
+	if len(sink.evts) != 2 || sink.evts[0].Name != events.NameTwitchTokenRevoke || sink.evts[0].Fields["kind"] != "access" || sink.evts[0].Outcome != "failed" ||
+		sink.evts[1].Fields["kind"] != "refresh" || sink.evts[1].Outcome != "failed" {
+		t.Fatalf("emitted events = %+v, want access/failed and refresh/failed", sink.evts)
 	}
 
 	// If DeleteCreatorData fails in Redis, tokens must NOT be revoked so the
@@ -529,5 +564,135 @@ func TestDeleteCreatorDataRevokesTokensBestEffort(t *testing.T) {
 	}
 	if len(revokerFail.revoked) != 0 {
 		t.Fatalf("revoked tokens after failed delete = %v, want empty", revokerFail.revoked)
+	}
+}
+
+func TestDeleteCreatorDataExpiredAccessRefreshesAndRevokes(t *testing.T) {
+	t.Parallel()
+
+	base := &resetFakeTokenRevoker{
+		revokeFn: func(_ context.Context, token string) error {
+			switch token {
+			case "expired-at":
+				return ErrTokenAlreadyInvalid
+			case "fresh-at":
+				return nil
+			case "rotated-rt":
+				return ErrTokenAlreadyInvalid
+			default:
+				return errors.New("unexpected token: " + token)
+			}
+		},
+		refreshFn: func(_ context.Context, refreshToken string) (TokenResponse, error) {
+			if refreshToken != "live-rt" {
+				return TokenResponse{}, errors.New("unexpected refresh token")
+			}
+			return TokenResponse{AccessToken: "fresh-at", RefreshToken: "rotated-rt"}, nil
+		},
+	}
+	revoker := &resetFakeTokenRevokerWithRefresh{resetFakeTokenRevoker: base}
+	sink := &resetRecordingSink{}
+	st := &resetFakeStore{
+		getCreatorFn: func(_ context.Context, _ int64) (Creator, bool, error) {
+			return Creator{ID: "c1", AccessToken: "expired-at", RefreshToken: "live-rt"}, true, nil
+		},
+		deleteCreatorCount: 1,
+	}
+	svc := NewResetService(st, func(context.Context, int64, int64, KickReason) error { return nil }, nil, slog.New(slog.DiscardHandler))
+	svc.SetTokenRevoker(revoker)
+	svc.SetObserver(sink)
+
+	if _, _, err := svc.DeleteCreatorData(t.Context(), 42); err != nil {
+		t.Fatalf("DeleteCreatorData() error = %v", err)
+	}
+	if !slices.Equal(base.refreshed, []string{"live-rt"}) {
+		t.Fatalf("refreshed = %v, want [live-rt]", base.refreshed)
+	}
+	if !slices.Equal(base.revoked, []string{"expired-at", "fresh-at", "rotated-rt"}) {
+		t.Fatalf("revoked = %v, want [expired-at fresh-at rotated-rt]", base.revoked)
+	}
+	wantOutcomes := []string{"access:already_invalid", "access:ok", "refresh:already_invalid"}
+	gotOutcomes := make([]string, 0, len(sink.evts))
+	for _, evt := range sink.evts {
+		if evt.Name == events.NameTwitchTokenRevoke {
+			gotOutcomes = append(gotOutcomes, evt.Fields["kind"]+":"+evt.Outcome)
+		}
+	}
+	if !slices.Equal(gotOutcomes, wantOutcomes) {
+		t.Fatalf("revoke events = %v, want %v", gotOutcomes, wantOutcomes)
+	}
+}
+
+func TestDeleteCreatorDataAlreadyDeadRefreshTokenStopsEarly(t *testing.T) {
+	t.Parallel()
+
+	base := &resetFakeTokenRevoker{
+		revokeFn: func(_ context.Context, _ string) error {
+			return ErrTokenAlreadyInvalid
+		},
+		refreshFn: func(_ context.Context, _ string) (TokenResponse, error) {
+			return TokenResponse{}, ErrTokenAlreadyInvalid
+		},
+	}
+	revoker := &resetFakeTokenRevokerWithRefresh{resetFakeTokenRevoker: base}
+	sink := &resetRecordingSink{}
+	st := &resetFakeStore{
+		getCreatorFn: func(_ context.Context, _ int64) (Creator, bool, error) {
+			return Creator{ID: "c1", AccessToken: "expired-at", RefreshToken: "dead-rt"}, true, nil
+		},
+		deleteCreatorCount: 1,
+	}
+	svc := NewResetService(st, func(context.Context, int64, int64, KickReason) error { return nil }, nil, slog.New(slog.DiscardHandler))
+	svc.SetTokenRevoker(revoker)
+	svc.SetObserver(sink)
+
+	if _, _, err := svc.DeleteCreatorData(t.Context(), 42); err != nil {
+		t.Fatalf("DeleteCreatorData() error = %v", err)
+	}
+	if !slices.Equal(base.revoked, []string{"expired-at"}) {
+		t.Fatalf("revoked = %v, want [expired-at] only", base.revoked)
+	}
+	wantOutcomes := []string{"access:already_invalid", "refresh:already_invalid"}
+	gotOutcomes := make([]string, 0, len(sink.evts))
+	for _, evt := range sink.evts {
+		if evt.Name == events.NameTwitchTokenRevoke {
+			gotOutcomes = append(gotOutcomes, evt.Fields["kind"]+":"+evt.Outcome)
+		}
+	}
+	if !slices.Equal(gotOutcomes, wantOutcomes) {
+		t.Fatalf("revoke events = %v, want %v", gotOutcomes, wantOutcomes)
+	}
+}
+
+func TestDeleteCreatorDataRevokeTimeoutBoundsSlowTwitch(t *testing.T) {
+	t.Parallel()
+
+	revoker := &resetFakeTokenRevoker{
+		revokeFn: func(ctx context.Context, _ string) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	sink := &resetRecordingSink{}
+	st := &resetFakeStore{
+		getCreatorFn: func(_ context.Context, _ int64) (Creator, bool, error) {
+			return Creator{ID: "c1", AccessToken: "at-1"}, true, nil
+		},
+		deleteCreatorCount: 1,
+	}
+	svc := NewResetService(st, func(context.Context, int64, int64, KickReason) error { return nil }, nil, slog.New(slog.DiscardHandler))
+	svc.SetTokenRevoker(revoker)
+	svc.SetObserver(sink)
+	svc.SetTokenRevokeTimeout(20 * time.Millisecond)
+
+	start := time.Now()
+	if _, _, err := svc.DeleteCreatorData(t.Context(), 42); err != nil {
+		t.Fatalf("DeleteCreatorData() error = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("DeleteCreatorData() took %v, expected bounded timeout", elapsed)
+	}
+	if len(sink.evts) != 1 || sink.evts[0].Outcome != "failed" {
+		t.Fatalf("events = %+v, want single access/failed event", sink.evts)
 	}
 }

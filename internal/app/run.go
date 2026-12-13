@@ -198,6 +198,26 @@ func Run() error {
 	}
 	defer graph.Close()
 
+	// Populate product, creator, and reconnect gauges synchronously before the
+	// metrics HTTP listener starts serving so Prometheus scrapes after deploys
+	// never observe zeroed or absent snapshot gauges.
+	_ = startupRec.Phase("metrics_snapshot_warmup", func() error {
+		warmCtx, warmCancel := context.WithTimeout(ctx, 5*time.Second)
+		defer warmCancel()
+		graph.EventSub.SyncReconnectRequiredGauge(warmCtx)
+		if graph.ProductMetricsTask != nil {
+			if warmErr := graph.ProductMetricsTask.Run(warmCtx); warmErr != nil {
+				logger.Warn("startup product metrics snapshot warmup failed", "err", warmErr)
+			}
+		}
+		if graph.CreatorMetricsTask != nil {
+			if warmErr := graph.CreatorMetricsTask.Run(warmCtx); warmErr != nil {
+				logger.Warn("startup creator metrics snapshot warmup failed", "err", warmErr)
+			}
+		}
+		return nil
+	})
+
 	g, gctx := errgroup.WithContext(ctx)
 
 	g.Go(func() error {
@@ -253,15 +273,6 @@ func Run() error {
 		if err := configureBotCommands(gctx, graph.TelegramBot, graph.TelegramLimiter, startupRec); err != nil {
 			logger.Warn("telegram metadata setup failed", "err", err)
 		}
-		return nil
-	})
-	g.Go(func() error {
-		syncCtx, syncCancel := context.WithTimeout(gctx, 5*time.Second)
-		defer syncCancel()
-		_ = startupRec.Phase("reconnect_gauge_sync", func() error {
-			graph.EventSub.SyncReconnectRequiredGauge(syncCtx)
-			return nil
-		})
 		return nil
 	})
 	for _, schedule := range graph.Schedules {

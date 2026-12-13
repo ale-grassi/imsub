@@ -72,6 +72,7 @@ func EnforceLapsedMembers(
 	})
 
 	var memberErrs []error
+	missingIdentities := 0
 	for _, tgID := range memberIDs {
 		if tgID == creator.OwnerTelegramID {
 			continue
@@ -85,6 +86,11 @@ func EnforceLapsedMembers(
 			continue
 		}
 		if !ok || identity.TwitchUserID == "" {
+			missingIdentities++
+			logger.Debug("reconcile lapsed check skipped tracked member without identity",
+				"creator_id", creator.ID,
+				"telegram_user_id", tgID,
+			)
 			continue
 		}
 		isSub, err := store.IsCreatorSubscriber(ctx, creator.ID, identity.TwitchUserID)
@@ -117,6 +123,12 @@ func EnforceLapsedMembers(
 			)
 			memberErrs = append(memberErrs, fmt.Errorf("enforce lapsed subscriber %s: %w", identity.TwitchUserID, err))
 		}
+	}
+	if missingIdentities > 0 {
+		logger.Info("reconcile lapsed check skipped tracked members without identity",
+			"creator_id", creator.ID,
+			"missing_identity_count", missingIdentities,
+		)
 	}
 	return errors.Join(memberErrs...)
 }

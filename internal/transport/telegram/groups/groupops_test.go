@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"imsub/internal/core"
+	"imsub/internal/events"
 
 	"github.com/mymmrac/telego"
 	"github.com/mymmrac/telego/telegoapi"
@@ -101,6 +103,7 @@ func TestCreateBootstrapInviteLinkUsesSingleUseDirectLink(t *testing.T) {
 
 type groupOpsRecordingCaller struct {
 	results map[string]json.RawMessage
+	errs    map[string]error
 	request map[string]map[string]any
 }
 
@@ -115,6 +118,13 @@ func (c *groupOpsRecordingCaller) Call(_ context.Context, url string, data *tele
 			return nil, err
 		}
 		c.request[method] = payload
+	}
+	if err, ok := c.errs[method]; ok && err != nil {
+		var apiErr *telegoapi.Error
+		if errors.As(err, &apiErr) {
+			return &telegoapi.Response{Ok: false, Error: apiErr}, nil
+		}
+		return nil, err
 	}
 
 	result := json.RawMessage(`true`)
@@ -255,6 +265,102 @@ func TestInspectBotGroupPresenceStatuses(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Fatalf("InspectBotGroupPresence() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+type recordingEventSink struct {
+	evts []events.Event
+}
+
+func (s *recordingEventSink) Emit(_ context.Context, evt events.Event) {
+	s.evts = append(s.evts, evt)
+}
+
+func TestKickFromGroupClassifiesSkipReasons(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name           string
+		apiErr         *telegoapi.Error
+		wantNil        bool
+		wantSkipReason core.KickSkipReason
+		wantKickResult string
+	}{
+		{
+			name:           "no_rights_returns_err_kick_skipped",
+			apiErr:         &telegoapi.Error{ErrorCode: http.StatusBadRequest, Description: "Bad Request: not enough rights to restrict/unrestrict chat member"},
+			wantSkipReason: core.KickSkipReasonNoRights,
+			wantKickResult: "skipped_no_rights",
+		},
+		{
+			name:           "target_admin_returns_err_kick_skipped",
+			apiErr:         &telegoapi.Error{ErrorCode: http.StatusBadRequest, Description: "Bad Request: user is an administrator of the chat"},
+			wantSkipReason: core.KickSkipReasonTargetAdmin,
+			wantKickResult: "skipped_target_admin",
+		},
+		{
+			name:           "chat_owner_returns_target_admin",
+			apiErr:         &telegoapi.Error{ErrorCode: http.StatusBadRequest, Description: "Bad Request: can't remove chat owner"},
+			wantSkipReason: core.KickSkipReasonTargetAdmin,
+			wantKickResult: "skipped_target_admin",
+		},
+		{
+			name:           "bot_kicked_returns_chat_gone",
+			apiErr:         &telegoapi.Error{ErrorCode: http.StatusForbidden, Description: "Forbidden: bot was kicked from the supergroup chat"},
+			wantSkipReason: core.KickSkipReasonChatGone,
+			wantKickResult: "skipped_chat_gone",
+		},
+		{
+			name:           "not_member_returns_nil",
+			apiErr:         &telegoapi.Error{ErrorCode: http.StatusBadRequest, Description: "Bad Request: USER_NOT_PARTICIPANT"},
+			wantNil:        true,
+			wantSkipReason: core.KickSkipReasonNotMember,
+			wantKickResult: "skipped_not_member",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			caller := &groupOpsRecordingCaller{
+				errs: map[string]error{"banChatMember": tc.apiErr},
+			}
+			bot, err := telego.NewBot("123456:"+strings.Repeat("a", 35), telego.WithAPICaller(caller))
+			if err != nil {
+				t.Fatalf("telego.NewBot() error = %v", err)
+			}
+			sink := &recordingEventSink{}
+			client := New(bot, nil, slog.New(slog.DiscardHandler), nil, sink)
+
+			err = client.KickFromGroup(t.Context(), -1001, 42, core.KickReasonGroupPolicy)
+			if tc.wantNil {
+				if err != nil {
+					t.Fatalf("KickFromGroup() error = %v, want nil", err)
+				}
+			} else {
+				gotReason, ok := core.KickSkipReasonOf(err)
+				if !ok || gotReason != tc.wantSkipReason {
+					t.Fatalf("KickSkipReasonOf(%v) = (%q, %v), want (%q, true)", err, gotReason, ok, tc.wantSkipReason)
+				}
+			}
+
+			var sawKick, sawAPI bool
+			for _, evt := range sink.evts {
+				if evt.Name == events.NameTelegramKickAction && evt.Outcome == tc.wantKickResult && evt.Fields["reason"] == string(core.KickReasonGroupPolicy) {
+					sawKick = true
+				}
+				if evt.Name == events.NameTelegramAPIError && evt.Fields["method"] == "ban_chat_member" && evt.Fields["reason"] == string(tc.wantSkipReason) {
+					sawAPI = true
+				}
+			}
+			if !sawKick {
+				t.Fatalf("missing kick metric event with outcome %q in %+v", tc.wantKickResult, sink.evts)
+			}
+			if !sawAPI {
+				t.Fatalf("missing telegram_api_error event for ban_chat_member/%q in %+v", tc.wantSkipReason, sink.evts)
 			}
 		})
 	}

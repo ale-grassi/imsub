@@ -237,14 +237,18 @@ func (s *Store) ForEachCreatorBlockedUserBatch(ctx context.Context, creatorID st
 func (s *Store) ResolveTelegramUserIDByTwitch(ctx context.Context, twitchUserID string) (int64, bool, error) {
 	cachedID, found, gen, cached := s.reads.cachedTwitchToTg(twitchUserID)
 	if cached {
-		s.emitReadCache(ctx, "twitch_to_tg", "hit")
+		if found {
+			s.emitReadCache(ctx, "twitch_to_tg", "hit")
+		} else {
+			s.emitReadCache(ctx, "twitch_to_tg", "hit_negative")
+		}
 		return cachedID, found, nil
 	}
 	s.emitReadCache(ctx, "twitch_to_tg", "miss")
 	raw, err := s.rdb.Get(ctx, keyTwitchToTelegram(twitchUserID)).Result()
 	if err != nil {
 		if errors.Is(err, redis.Nil) {
-			s.reads.storeTwitchToTg(gen, twitchUserID, 0, false)
+			s.reads.storeTwitchToTgNegative(gen, twitchUserID)
 			return 0, false, nil
 		}
 		return 0, false, fmt.Errorf("redis get twitch mapping: %w", err)
@@ -253,13 +257,15 @@ func (s *Store) ResolveTelegramUserIDByTwitch(ctx context.Context, twitchUserID 
 	if parseErr != nil {
 		return 0, false, fmt.Errorf("parse telegram user id %q: %w", raw, parseErr)
 	}
-	s.reads.storeTwitchToTg(gen, twitchUserID, id, true)
+	s.reads.storeTwitchToTgPositive(gen, twitchUserID, id)
 	return id, true, nil
 }
 
 // ResolveTelegramUserIDsByTwitch resolves a batch of Twitch user IDs to linked
 // Telegram user IDs, serving cached positive and short-TTL negative entries from
-// memory and using chunked MGET calls only for misses.
+// memory and using chunked MGET calls only for misses. Misses on the batch path
+// do not populate the negative cache so large hourly blocklist sweeps cannot
+// thrash short-lived negative entries or evict cached positives.
 func (s *Store) ResolveTelegramUserIDsByTwitch(ctx context.Context, twitchUserIDs []string) (map[string]int64, error) {
 	if len(twitchUserIDs) == 0 {
 		return map[string]int64{}, nil
@@ -267,18 +273,22 @@ func (s *Store) ResolveTelegramUserIDsByTwitch(ctx context.Context, twitchUserID
 	resolved := make(map[string]int64, len(twitchUserIDs))
 	missed := make([]string, 0, len(twitchUserIDs))
 	hits := 0
+	negHits := 0
 	for _, twitchUserID := range twitchUserIDs {
 		cachedID, found, _, cached := s.reads.cachedTwitchToTg(twitchUserID)
 		if cached {
-			hits++
 			if found {
+				hits++
 				resolved[twitchUserID] = cachedID
+			} else {
+				negHits++
 			}
 			continue
 		}
 		missed = append(missed, twitchUserID)
 	}
 	s.emitReadCacheCount(ctx, "twitch_to_tg", "hit", hits)
+	s.emitReadCacheCount(ctx, "twitch_to_tg", "hit_negative", negHits)
 	s.emitReadCacheCount(ctx, "twitch_to_tg", "miss", len(missed))
 	if len(missed) == 0 {
 		return resolved, nil
@@ -297,7 +307,6 @@ func (s *Store) ResolveTelegramUserIDsByTwitch(ctx context.Context, twitchUserID
 		}
 		for i, val := range vals {
 			if val == nil {
-				s.reads.storeTwitchToTg(loadGen, chunk[i], 0, false)
 				continue
 			}
 			raw, ok := val.(string)
@@ -309,7 +318,7 @@ func (s *Store) ResolveTelegramUserIDsByTwitch(ctx context.Context, twitchUserID
 				return nil, fmt.Errorf("parse telegram user id %q: %w", raw, parseErr)
 			}
 			resolved[chunk[i]] = id
-			s.reads.storeTwitchToTg(loadGen, chunk[i], id, true)
+			s.reads.storeTwitchToTgPositive(loadGen, chunk[i], id)
 		}
 	}
 	return resolved, nil

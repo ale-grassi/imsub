@@ -2,9 +2,13 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"time"
+
+	"imsub/internal/events"
 )
 
 type kickFunc = func(ctx context.Context, groupChatID int64, telegramUserID int64, reason KickReason) error
@@ -26,8 +30,17 @@ type eventSubCleaner interface {
 	DeleteEventSubsForCreator(ctx context.Context, creatorID string) error
 }
 
+const (
+	defaultTokenRevokeTimeout = 5 * time.Second
+	outcomeFailed             = "failed"
+)
+
 type tokenRevoker interface {
 	RevokeToken(ctx context.Context, token string) error
+}
+
+type tokenRefresher interface {
+	RefreshToken(ctx context.Context, refreshToken string) (TokenResponse, error)
 }
 
 type resetStore interface {
@@ -52,6 +65,8 @@ type ResetService struct {
 	god           *GodAccessChecker
 	eventSubClean eventSubCleaner
 	tokenRevoker  tokenRevoker
+	observer      events.EventSink
+	revokeTimeout time.Duration
 }
 
 // GroupResolutionStats describes how reset target groups were resolved.
@@ -118,10 +133,12 @@ func NewResetService(store resetStore, kick func(context.Context, int64, int64, 
 		logger = slog.Default()
 	}
 	return &ResetService{
-		store: store,
-		kick:  kick,
-		god:   god,
-		log:   logger,
+		store:         store,
+		kick:          kick,
+		god:           god,
+		log:           logger,
+		observer:      events.NoopSink{},
+		revokeTimeout: defaultTokenRevokeTimeout,
 	}
 }
 
@@ -134,6 +151,24 @@ func (r *ResetService) SetEventSubCleaner(cleaner eventSubCleaner) {
 // reset flows so grants are invalidated upstream when creator data is deleted.
 func (r *ResetService) SetTokenRevoker(revoker tokenRevoker) {
 	r.tokenRevoker = revoker
+}
+
+// SetObserver wires an event sink for reset side-effect telemetry (such as
+// Twitch OAuth token revocations).
+func (r *ResetService) SetObserver(observer events.EventSink) {
+	if r == nil {
+		return
+	}
+	r.observer = events.EnsureSink(observer)
+}
+
+// SetTokenRevokeTimeout overrides the per-call Twitch timeout during creator
+// token revocation.
+func (r *ResetService) SetTokenRevokeTimeout(d time.Duration) {
+	if r == nil || d <= 0 {
+		return
+	}
+	r.revokeTimeout = d
 }
 
 // LoadScopes resolves whether viewer and/or creator state currently exists.
@@ -467,20 +502,79 @@ func (r *ResetService) DeleteCreatorData(ctx context.Context, ownerTelegramID in
 }
 
 func (r *ResetService) revokeCreatorTokens(ctx context.Context, creator Creator) {
-	for _, token := range []struct {
-		kind  string
-		value string
-	}{
-		{kind: "refresh", value: creator.RefreshToken},
-		{kind: "access", value: creator.AccessToken},
-	} {
-		if token.value == "" {
-			continue
-		}
-		if err := r.tokenRevoker.RevokeToken(ctx, token.value); err != nil {
-			r.log.Warn("twitch token revoke during reset failed", "creator_id", creator.ID, "token_kind", token.kind, "error", err)
+	timeout := r.revokeTimeout
+	if timeout <= 0 {
+		timeout = defaultTokenRevokeTimeout
+	}
+
+	callRevoke := func(kind, token string) bool {
+		callCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		err := r.tokenRevoker.RevokeToken(callCtx, token)
+		switch {
+		case err == nil:
+			r.emitTokenRevoke(ctx, kind, "ok")
+			return true
+		case errors.Is(err, ErrTokenAlreadyInvalid):
+			r.emitTokenRevoke(ctx, kind, "already_invalid")
+			r.log.Debug("twitch token already invalid during reset", "creator_id", creator.ID, "token_kind", kind)
+			return false
+		default:
+			r.emitTokenRevoke(ctx, kind, outcomeFailed)
+			r.log.Warn("twitch token revoke during reset failed", "creator_id", creator.ID, "token_kind", kind, "error", err)
+			return false
 		}
 	}
+
+	accessRevoked := false
+	if creator.AccessToken != "" {
+		accessRevoked = callRevoke("access", creator.AccessToken)
+	}
+
+	refreshToken := creator.RefreshToken
+	// If the stored access token was missing, expired, or failed to revoke, the
+	// refresh token may still hold a live OAuth grant on Twitch. Mint a fresh
+	// access token and revoke it so the grant itself is terminated.
+	if !accessRevoked && refreshToken != "" {
+		if refresher, ok := r.tokenRevoker.(tokenRefresher); ok {
+			refreshCtx, cancel := context.WithTimeout(ctx, timeout)
+			refreshed, err := refresher.RefreshToken(refreshCtx, refreshToken)
+			cancel()
+			switch {
+			case err == nil:
+				if refreshed.RefreshToken != "" {
+					refreshToken = refreshed.RefreshToken
+				}
+				if refreshed.AccessToken != "" {
+					_ = callRevoke("access", refreshed.AccessToken)
+				}
+			case errors.Is(err, ErrTokenAlreadyInvalid):
+				r.emitTokenRevoke(ctx, "refresh", "already_invalid")
+				r.log.Debug("twitch refresh token already invalid during reset", "creator_id", creator.ID)
+				return
+			default:
+				r.emitTokenRevoke(ctx, "refresh", outcomeFailed)
+				r.log.Warn("twitch token refresh before revoke during reset failed", "creator_id", creator.ID, "error", err)
+			}
+		}
+	}
+
+	if refreshToken != "" {
+		_ = callRevoke("refresh", refreshToken)
+	}
+}
+
+func (r *ResetService) emitTokenRevoke(ctx context.Context, kind, outcome string) {
+	if r == nil || r.observer == nil {
+		return
+	}
+	r.observer.Emit(ctx, events.Event{
+		Name:    events.NameTwitchTokenRevoke,
+		Outcome: outcome,
+		Fields: map[string]string{
+			"kind": kind,
+		},
+	})
 }
 
 func (r *ResetService) cleanupCreatorGroupsForReset(ctx context.Context, ownerTelegramID int64, action CreatorResetGroupAction) (CreatorGroupCleanupSummary, error) {

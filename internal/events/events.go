@@ -60,6 +60,7 @@ const (
 	NameEventSubMessage             = "eventsub_message"
 	NameTelegramWebhook             = "telegram_webhook"
 	NameTwitchHelixRetry            = "twitch_helix_retry"
+	NameTwitchTokenRevoke           = "twitch_token_revoke"
 	NameRedisReadCache              = "redis_read_cache"
 	NameDumpJournalReplay           = "dump_journal_replay"
 	NameFeedbackReport              = "feedback_report"

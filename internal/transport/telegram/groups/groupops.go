@@ -249,8 +249,15 @@ func (c *Client) KickFromGroup(ctx context.Context, groupChatID int64, telegramU
 	})
 	if err != nil {
 		if telegram.IsForbidden(err) || telegram.IsBadRequest(err) {
-			c.recordKick(ctx, reason, "skipped")
-			return nil
+			skipReason := classifyKickSkipError(err)
+			c.recordKick(ctx, reason, "skipped_"+string(skipReason))
+			c.recordTelegramAPIError(ctx, "ban_chat_member", string(skipReason))
+			if skipReason == core.KickSkipReasonNotMember {
+				c.logger.Debug("ban chat member skipped: target not in chat", "group_chat_id", groupChatID, "telegram_user_id", telegramUserID, "kick_reason", reason, "skip_reason", skipReason)
+				return nil
+			}
+			c.logger.Warn("ban chat member skipped by telegram", "group_chat_id", groupChatID, "telegram_user_id", telegramUserID, "kick_reason", reason, "skip_reason", skipReason, "error", err)
+			return &core.KickSkippedError{Reason: skipReason, Err: err}
 		}
 		c.recordKick(ctx, reason, "failed")
 		return fmt.Errorf("ban chat member: %w", err)
@@ -316,6 +323,75 @@ func (c *Client) SetMemberTag(ctx context.Context, groupChatID, telegramUserID i
 	return nil
 }
 
+func classifyKickSkipError(err error) core.KickSkipReason {
+	var apiErr *telegoapi.Error
+	if !errors.As(err, &apiErr) {
+		if telegram.IsForbidden(err) {
+			return core.KickSkipReasonForbidden
+		}
+		return core.KickSkipReasonBadRequest
+	}
+	desc := strings.ToLower(strings.TrimSpace(apiErr.Description))
+	for _, needle := range []string{
+		"bot was kicked",
+		"bot is not a member",
+		"chat not found",
+		"chat_id_invalid",
+		"chat was deleted",
+		"group chat was deactivated",
+		"channel_private",
+	} {
+		if strings.Contains(desc, needle) {
+			return core.KickSkipReasonChatGone
+		}
+	}
+	for _, needle := range []string{
+		"not enough rights",
+		"chat_admin_required",
+		"need administrator rights",
+		"administrator rights",
+		"right_forbidden",
+		"have no rights",
+	} {
+		if strings.Contains(desc, needle) {
+			return core.KickSkipReasonNoRights
+		}
+	}
+	for _, needle := range []string{
+		"user is an administrator",
+		"can't remove chat owner",
+		"can't ban chat owner",
+		"can't restrict chat owner",
+		"can't restrict self",
+		"user_creator",
+	} {
+		if strings.Contains(desc, needle) {
+			return core.KickSkipReasonTargetAdmin
+		}
+	}
+	for _, needle := range []string{
+		"user_not_participant",
+		"user not found",
+		"member not found",
+		"user is not a member",
+		"not a member",
+		"participant_id_invalid",
+		"user_id_invalid",
+		"peer_id_invalid",
+		"user_is_deactivated",
+		"user is deactivated",
+		"input_user_deactivated",
+	} {
+		if strings.Contains(desc, needle) {
+			return core.KickSkipReasonNotMember
+		}
+	}
+	if telegram.IsForbidden(err) {
+		return core.KickSkipReasonForbidden
+	}
+	return core.KickSkipReasonBadRequest
+}
+
 func (c *Client) recordKick(ctx context.Context, reason core.KickReason, result string) {
 	if c == nil || c.events == nil {
 		return
@@ -325,6 +401,19 @@ func (c *Client) recordKick(ctx context.Context, reason core.KickReason, result 
 		Outcome: result,
 		Fields: map[string]string{
 			"reason": string(reason),
+		},
+	})
+}
+
+func (c *Client) recordTelegramAPIError(ctx context.Context, method, reason string) {
+	if c == nil || c.events == nil {
+		return
+	}
+	c.events.Emit(ctx, events.Event{
+		Name: events.NameTelegramAPIError,
+		Fields: map[string]string{
+			"method": method,
+			"reason": reason,
 		},
 	})
 }

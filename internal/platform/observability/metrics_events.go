@@ -87,6 +87,8 @@ func (m *Metrics) Emit(_ context.Context, evt events.Event) {
 		m.TelegramMTProtoBootstrap(evt.Outcome)
 	case events.NameTwitchHelixRetry:
 		m.TwitchHelixRetry(evt.Fields["reason"])
+	case events.NameTwitchTokenRevoke:
+		m.TwitchTokenRevoke(evt.Fields["kind"], evt.Outcome)
 	case events.NameRedisReadCache:
 		m.RedisReadCache(evt.Fields["cache"], evt.Outcome, evt.Count)
 	case events.NameDumpJournalReplay:
@@ -324,4 +326,12 @@ func (m *Metrics) TwitchHelixRetry(reason string) {
 		return
 	}
 	m.twitchHelixRetries.WithLabelValues(httputil.LabelOrUnknown(reason)).Inc()
+}
+
+// TwitchTokenRevoke records one Twitch OAuth token revocation attempt.
+func (m *Metrics) TwitchTokenRevoke(kind, result string) {
+	if m == nil {
+		return
+	}
+	m.twitchTokenRevokes.WithLabelValues(httputil.LabelOrUnknown(kind), httputil.LabelOrUnknown(result)).Inc()
 }

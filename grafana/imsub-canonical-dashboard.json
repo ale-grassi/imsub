@@ -125,9 +125,10 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "imsub_startup_ready",
+          "expr": "min(imsub_startup_ready{app=\"$app\"}) or vector(0)",
           "instant": true,
-          "refId": "A"
+          "refId": "A",
+          "range": false
         }
       ],
       "title": "Startup Ready",
@@ -188,7 +189,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(rate(imsub_telegram_commands_total[5m])) * 60 or vector(0)",
+          "expr": "sum(rate(imsub_telegram_commands_total{app=\"$app\"}[5m])) * 60 or vector(0)",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -260,7 +261,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(imsub_telegram_command_response_duration_seconds_bucket{result=\"ok\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(imsub_telegram_command_response_duration_seconds_bucket{app=\"$app\",result=\"ok\"}[5m])))",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -332,7 +333,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(rate(imsub_http_requests_total{status=~\"5..\"}[5m])) * 60 or vector(0)",
+          "expr": "sum(rate(imsub_http_requests_total{app=\"$app\",status=~\"5..\"}[5m])) * 60 or vector(0)",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -375,7 +376,7 @@
       "id": 55,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -385,7 +386,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -396,9 +397,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "count(imsub_creator_info)",
-          "instant": false,
-          "range": true,
+          "expr": "count(max by (creator_id) (imsub_creator_info{app=\"$app\"})) or vector(0)",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -447,7 +448,7 @@
       "id": 56,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -457,7 +458,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -468,9 +469,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(increase(imsub_background_jobs_total{result=~\"failed|timeout|partial_failure\"}[1h])) or vector(0)",
-          "instant": false,
-          "range": true,
+          "expr": "sum(increase(imsub_background_jobs_total{app=\"$app\",result!=\"ok\"}[1h])) or vector(0)",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -543,7 +544,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(imsub_telegram_daily_active_users) or vector(0)",
+          "expr": "max(imsub_telegram_daily_active_users{app=\"$app\"}) or vector(0)",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -602,7 +603,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_linked_viewer_accounts",
+          "expr": "max(imsub_linked_viewer_accounts{app=\"$app\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -659,7 +660,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_linked_creator_accounts",
+          "expr": "max(imsub_linked_creator_accounts{app=\"$app\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -716,7 +717,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_managed_groups",
+          "expr": "max(imsub_managed_groups{app=\"$app\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -773,7 +774,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(imsub_creator_subscribers)",
+          "expr": "sum(max by (creator_id) (imsub_creator_subscribers{app=\"$app\"})) or vector(0)",
           "refId": "A"
         }
       ],
@@ -834,7 +835,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_creators_reconnect_required",
+          "expr": "max(imsub_creators_reconnect_required{app=\"$app\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -905,7 +906,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_commands_total{command=~\"$command\"}[$__rate_interval])) by (command)",
+          "expr": "sum(increase(imsub_telegram_commands_total{app=\"$app\",command=~\"$command\"}[$__rate_interval])) by (command)",
           "legendFormat": "{{command}}",
           "range": true,
           "refId": "A"
@@ -968,7 +969,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "topk(15, sum(increase(imsub_telegram_commands_total{command=~\"$command\"}[$__range])) by (command, chat_type))",
+          "expr": "topk(15, sum(increase(imsub_telegram_commands_total{app=\"$app\",command=~\"$command\"}[$__range])) by (command, chat_type))",
           "legendFormat": "{{command}} / {{chat_type}}",
           "range": false,
           "instant": true,
@@ -1029,7 +1030,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_viewer_access_total[$__rate_interval])) by (result)",
+          "expr": "sum(increase(imsub_viewer_access_total{app=\"$app\"}[$__rate_interval])) by (result)",
           "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
@@ -1108,7 +1109,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_command_response_duration_seconds_bucket{result=\"ok\",command=~\"$command\"}[$__rate_interval])) by (le)",
+          "expr": "sum(increase(imsub_telegram_command_response_duration_seconds_bucket{app=\"$app\",result=\"ok\",command=~\"$command\"}[$__rate_interval])) by (le)",
           "format": "heatmap",
           "legendFormat": "{{le}}",
           "range": true,
@@ -1159,7 +1160,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_viewer_access_total[$__range])) by (result)",
+          "expr": "sum(increase(imsub_viewer_access_total{app=\"$app\"}[$__range])) by (result)",
           "legendFormat": "{{result}}",
           "range": false,
           "instant": true,
@@ -1230,14 +1231,14 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_linked_viewer_accounts",
+          "expr": "max(imsub_linked_viewer_accounts{app=\"$app\"})",
           "legendFormat": "viewers",
           "range": true,
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "imsub_linked_creator_accounts",
+          "expr": "max(imsub_linked_creator_accounts{app=\"$app\"})",
           "legendFormat": "creators",
           "range": true,
           "refId": "B"
@@ -1294,7 +1295,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_managed_groups",
+          "expr": "max(imsub_managed_groups{app=\"$app\"})",
           "legendFormat": "managed groups",
           "range": true,
           "refId": "A"
@@ -1330,7 +1331,7 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
+        "w": 8,
         "x": 0,
         "y": 44
       },
@@ -1353,7 +1354,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_linked_viewer_accounts / clamp_min(imsub_linked_creator_accounts, 1)",
+          "expr": "max(imsub_linked_viewer_accounts{app=\"$app\"}) / clamp_min(max(imsub_linked_creator_accounts{app=\"$app\"}), 1)",
           "refId": "A"
         }
       ],
@@ -1387,8 +1388,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 6,
+        "w": 8,
+        "x": 8,
         "y": 44
       },
       "id": 304,
@@ -1410,7 +1411,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_linked_viewer_accounts / clamp_min(imsub_managed_groups, 1)",
+          "expr": "max(imsub_linked_viewer_accounts{app=\"$app\"}) / clamp_min(max(imsub_managed_groups{app=\"$app\"}), 1)",
           "refId": "A"
         }
       ],
@@ -1444,8 +1445,8 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 6,
-        "x": 12,
+        "w": 8,
+        "x": 16,
         "y": 44
       },
       "id": 305,
@@ -1467,76 +1468,11 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_linked_creator_accounts / clamp_min(imsub_managed_groups, 1)",
+          "expr": "max(imsub_linked_creator_accounts{app=\"$app\"}) / clamp_min(max(imsub_managed_groups{app=\"$app\"}), 1)",
           "refId": "A"
         }
       ],
       "title": "Creators per Group",
-      "type": "stat"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "Creators currently marked for reconnect.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "yellow",
-                "value": 1
-              },
-              {
-                "color": "red",
-                "value": 3
-              }
-            ]
-          },
-          "unit": "short"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 6,
-        "x": 18,
-        "y": 44
-      },
-      "id": 306,
-      "options": {
-        "colorMode": "value",
-        "graphMode": "area",
-        "justifyMode": "auto",
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showPercentChange": true,
-        "textMode": "auto"
-      },
-      "targets": [
-        {
-          "editorMode": "code",
-          "expr": "imsub_creators_reconnect_required",
-          "refId": "A"
-        }
-      ],
-      "title": "Reconnect Required",
       "type": "stat"
     },
     {
@@ -1599,7 +1535,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_oauth_callbacks_total[$__rate_interval])) by (mode, result)",
+          "expr": "sum(increase(imsub_oauth_callbacks_total{app=\"$app\"}[$__rate_interval])) by (mode, result)",
           "legendFormat": "{{mode}} / {{result}}",
           "range": true,
           "refId": "A"
@@ -1655,7 +1591,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_eventsub_messages_total[$__rate_interval])) by (result)",
+          "expr": "sum(increase(imsub_eventsub_messages_total{app=\"$app\"}[$__rate_interval])) by (result)",
           "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
@@ -1711,7 +1647,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_webhook_updates_total[$__rate_interval])) by (result)",
+          "expr": "sum(increase(imsub_telegram_webhook_updates_total{app=\"$app\"}[$__rate_interval])) by (result)",
           "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
@@ -1729,48 +1665,88 @@
       "fieldConfig": {
         "defaults": {
           "color": {
-            "mode": "thresholds"
+            "fixedColor": "red",
+            "mode": "fixed"
           },
           "custom": {
             "fillOpacity": 80,
             "lineWidth": 0,
             "spanNulls": false
           },
-          "mappings": [
-            {
-              "options": {
-                "failed": {
-                  "color": "red",
-                  "index": 1
-                },
-                "ok": {
-                  "color": "green",
-                  "index": 0
-                },
-                "partial_failure": {
-                  "color": "orange",
-                  "index": 2
-                },
-                "timeout": {
-                  "color": "yellow",
-                  "index": 3
-                }
-              },
-              "type": "value"
-            }
-          ],
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
               }
             ]
           },
           "unit": "short"
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ok"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "green",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "partial_failure"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "orange",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "timeout"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "yellow",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^(failed|panic|.*_failed)$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "fixedColor": "red",
+                  "mode": "fixed"
+                }
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 8,
@@ -1797,7 +1773,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_background_jobs_total{job=\"reconcile_subscribers\"}[$__rate_interval])) by (result) > 0",
+          "expr": "sum(increase(imsub_background_jobs_total{app=\"$app\",job=\"reconcile_subscribers\"}[$__rate_interval])) by (result) > 0",
           "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
@@ -1865,7 +1841,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_background_jobs_total{result!=\"ok\",job=~\"$job\"}[${__range_s}s])) or vector(0)",
+          "expr": "sum(increase(imsub_background_jobs_total{app=\"$app\",result!=\"ok\",job=~\"$job\"}[${__range_s}s])) or vector(0)",
           "instant": true,
           "legendFormat": "non-success",
           "range": false,
@@ -1929,7 +1905,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sort_desc(sum(increase(imsub_background_jobs_total{job=~\"$job\"}[$__range])) by (job))",
+          "expr": "sort_desc(sum(increase(imsub_background_jobs_total{app=\"$app\",job=~\"$job\"}[$__range])) by (job))",
           "legendFormat": "{{job}}",
           "range": false,
           "instant": true,
@@ -1990,7 +1966,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_reset_executions_total[$__rate_interval])) by (scope, result)",
+          "expr": "sum(increase(imsub_reset_executions_total{app=\"$app\"}[$__rate_interval])) by (scope, result)",
           "legendFormat": "{{scope}} / {{result}}",
           "range": true,
           "refId": "A"
@@ -2050,7 +2026,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_api_errors_total[$__rate_interval])) by (method, reason)",
+          "expr": "sum(increase(imsub_telegram_api_errors_total{app=\"$app\"}[$__rate_interval])) by (method, reason)",
           "legendFormat": "{{method}} / {{reason}}",
           "range": true,
           "refId": "A"
@@ -2106,7 +2082,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_reconciliation_repairs_total[$__rate_interval])) by (repair, outcome)",
+          "expr": "sum(increase(imsub_reconciliation_repairs_total{app=\"$app\"}[$__rate_interval])) by (repair, outcome)",
           "legendFormat": "{{repair}} \u00b7 {{outcome}}",
           "range": true,
           "refId": "A"
@@ -2152,7 +2128,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 75
       },
@@ -2175,7 +2151,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_oauth_starts_total[$__rate_interval])) by (mode, result)",
+          "expr": "sum(increase(imsub_oauth_starts_total{app=\"$app\"}[$__rate_interval])) by (mode, result)",
           "legendFormat": "{{mode}} / {{result}}",
           "range": true,
           "refId": "A"
@@ -2208,8 +2184,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 75
       },
       "id": 416,
@@ -2231,7 +2207,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_oauth_callbacks_total{result=\"state_missing\"}[$__rate_interval])) by (mode)",
+          "expr": "sum(increase(imsub_oauth_callbacks_total{app=\"$app\",result=\"state_missing\"}[$__rate_interval])) by (mode)",
           "legendFormat": "{{mode}}",
           "range": true,
           "refId": "A"
@@ -2264,8 +2240,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 12,
         "y": 75
       },
       "id": 417,
@@ -2287,13 +2263,76 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_viewer_invite_links_total{result=\"failed\"}[$__rate_interval])) by (reason)",
+          "expr": "sum(increase(imsub_viewer_invite_links_total{app=\"$app\",result=\"failed\"}[$__rate_interval])) by (reason)",
           "legendFormat": "{{reason}}",
           "range": true,
           "refId": "A"
         }
       ],
       "title": "Invite Link Failure Count",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Twitch OAuth token revocation attempts during creator reset by token kind (access/refresh) and result (ok/already_invalid/failed).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            }
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 75
+      },
+      "id": 418,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (kind, result) (increase(imsub_twitch_token_revoke_total{app=\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{kind}} / {{result}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Twitch Token Revocations",
       "type": "timeseries"
     },
     {
@@ -2357,7 +2396,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{subscription_type=\"channel.subscribe\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",subscription_type=\"channel.subscribe\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -2415,7 +2454,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{subscription_type=\"channel.subscription.end\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",subscription_type=\"channel.subscription.end\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -2473,7 +2512,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{subscription_type=\"channel.ban\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",subscription_type=\"channel.ban\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -2531,7 +2570,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{subscription_type=\"channel.unban\",result=\"ok\"}[$__range]))",
+          "expr": "sum(increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",subscription_type=\"channel.unban\",result=\"ok\"}[$__range]))",
           "instant": true,
           "range": false,
           "refId": "A"
@@ -2587,7 +2626,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{result=\"ok\"}[$__rate_interval]))",
+          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",result=\"ok\"}[$__rate_interval]))",
           "legendFormat": "{{subscription_type}}",
           "range": true,
           "refId": "A"
@@ -2643,7 +2682,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{result=\"failed\"}[$__rate_interval]))",
+          "expr": "sum by (subscription_type) (increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",result=\"failed\"}[$__rate_interval]))",
           "legendFormat": "{{subscription_type}}",
           "range": true,
           "refId": "A"
@@ -2706,7 +2745,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "topk(20, sum by (creator_id, subscription_type, display_name) (increase(imsub_twitch_eventsub_notifications_total{result=\"ok\"}[$__range]) * on (creator_id) group_left(display_name) max by (creator_id, display_name) (imsub_creator_info)))",
+          "expr": "topk(20, sum by (creator_id, subscription_type, display_name) (increase(imsub_twitch_eventsub_notifications_total{app=\"$app\",result=\"ok\"}[$__range]) * on (creator_id) group_left(display_name) topk by (creator_id) (1, max by (creator_id, display_name) (imsub_creator_info{app=\"$app\"}))))",
           "format": "table",
           "instant": true,
           "range": false,
@@ -2777,14 +2816,14 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_group_registrations_total[$__rate_interval])) by (outcome)",
+          "expr": "sum(increase(imsub_group_registrations_total{app=\"$app\"}[$__rate_interval])) by (outcome)",
           "legendFormat": "register / {{outcome}}",
           "range": true,
           "refId": "A"
         },
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_group_unregistrations_total[$__rate_interval])) by (outcome)",
+          "expr": "sum(increase(imsub_group_unregistrations_total{app=\"$app\"}[$__rate_interval])) by (outcome)",
           "legendFormat": "unregister / {{outcome}}",
           "range": true,
           "refId": "B"
@@ -2844,7 +2883,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_mtproto_bootstrap_total[$__rate_interval])) by (outcome)",
+          "expr": "sum(increase(imsub_telegram_mtproto_bootstrap_total{app=\"$app\"}[$__rate_interval])) by (outcome)",
           "legendFormat": "{{outcome}}",
           "range": true,
           "refId": "A"
@@ -2892,7 +2931,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_group_registrations_total[$__range])) by (outcome)",
+          "expr": "sum(increase(imsub_group_registrations_total{app=\"$app\"}[$__range])) by (outcome)",
           "legendFormat": "{{outcome}}",
           "range": false,
           "instant": true,
@@ -2941,7 +2980,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_group_unregistrations_total[$__range])) by (outcome)",
+          "expr": "sum(increase(imsub_group_unregistrations_total{app=\"$app\"}[$__range])) by (outcome)",
           "legendFormat": "{{outcome}}",
           "range": false,
           "instant": true,
@@ -2979,7 +3018,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 114
       },
@@ -3002,13 +3041,76 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_kick_actions_total[$__rate_interval])) by (reason, result)",
+          "expr": "sum(increase(imsub_telegram_kick_actions_total{app=\"$app\"}[$__rate_interval])) by (reason, result)",
           "legendFormat": "{{reason}} / {{result}}",
           "range": true,
           "refId": "A"
         }
       ],
       "title": "Kick Actions by Reason",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Telegram banChatMember skips broken down by workflow reason and skip classification (no_rights, target_admin, chat_gone, not_member).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            }
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 114
+      },
+      "id": 508,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (reason, result) (increase(imsub_telegram_kick_actions_total{app=\"$app\",result=~\"skipped.*\"}[$__rate_interval]))",
+          "legendFormat": "{{reason}} / {{result}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Skipped Kicks by Reason",
       "type": "timeseries"
     },
     {
@@ -3050,7 +3152,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_kick_actions_total[$__range])) by (result)",
+          "expr": "sum(increase(imsub_telegram_kick_actions_total{app=\"$app\"}[$__range])) by (result)",
           "legendFormat": "{{result}}",
           "range": false,
           "instant": true,
@@ -3114,7 +3216,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sort_desc(sum(increase(imsub_telegram_kick_actions_total[$__range])) by (reason))",
+          "expr": "sort_desc(sum(increase(imsub_telegram_kick_actions_total{app=\"$app\"}[$__range])) by (reason))",
           "legendFormat": "{{reason}}",
           "range": false,
           "instant": true,
@@ -3171,7 +3273,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_kick_actions_total{result!=\"ok\"}[$__rate_interval])) by (reason, result)",
+          "expr": "sum(increase(imsub_telegram_kick_actions_total{app=\"$app\",result=\"failed\"}[$__rate_interval])) by (reason, result)",
           "legendFormat": "{{reason}} / {{result}}",
           "range": true,
           "refId": "A"
@@ -3244,7 +3346,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(rate(imsub_http_requests_total[$__rate_interval])) by (route)",
+          "expr": "sum(rate(imsub_http_requests_total{app=\"$app\"}[$__rate_interval])) by (route)",
           "legendFormat": "{{route}}",
           "range": true,
           "refId": "A"
@@ -3323,7 +3425,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_http_request_duration_seconds_bucket[$__rate_interval])) by (le)",
+          "expr": "sum(increase(imsub_http_request_duration_seconds_bucket{app=\"$app\"}[$__rate_interval])) by (le)",
           "format": "heatmap",
           "legendFormat": "{{le}}",
           "range": true,
@@ -3392,7 +3494,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(rate(imsub_http_requests_total{status=~\"5..\"}[$__rate_interval])) / clamp_min(sum(rate(imsub_http_requests_total[$__rate_interval])), 1e-9)",
+          "expr": "sum(rate(imsub_http_requests_total{app=\"$app\",status=~\"5..\"}[$__rate_interval])) / clamp_min(sum(rate(imsub_http_requests_total{app=\"$app\"}[$__rate_interval])), 1e-9)",
           "refId": "A"
         }
       ],
@@ -3457,7 +3559,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_http_requests_in_flight",
+          "expr": "sum(imsub_http_requests_in_flight{app=\"$app\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -3515,7 +3617,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(rate(imsub_http_requests_total[$__rate_interval])) by (status)",
+          "expr": "sum(rate(imsub_http_requests_total{app=\"$app\"}[$__rate_interval])) by (status)",
           "legendFormat": "{{status}}",
           "range": true,
           "refId": "A"
@@ -3730,7 +3832,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(fly_app_http_responses_count{app=\"$app\"}[$__range])) by (status) > 0",
+          "expr": "sum(increase(fly_app_http_responses_count{app=\"$app\"}[$__rate_interval])) by (status) > 0",
           "legendFormat": "__auto",
           "range": true,
           "refId": "A"
@@ -4504,7 +4606,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_redis_backup_exported_keys",
+          "expr": "max(imsub_redis_backup_exported_keys{app=\"$app\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -4561,7 +4663,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "imsub_redis_backup_uploaded_bytes",
+          "expr": "max(imsub_redis_backup_uploaded_bytes{app=\"$app\"}) or vector(0)",
           "refId": "A"
         }
       ],
@@ -4615,7 +4717,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_redis_backup_runs_total[$__rate_interval])) by (result)",
+          "expr": "sum(increase(imsub_redis_backup_runs_total{app=\"$app\"}[$__rate_interval])) by (result)",
           "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
@@ -4679,7 +4781,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_redis_backup_duration_seconds_bucket[$__rate_interval])) by (le)",
+          "expr": "sum(increase(imsub_redis_backup_duration_seconds_bucket{app=\"$app\"}[$__rate_interval])) by (le)",
           "format": "heatmap",
           "legendFormat": "{{le}}",
           "range": true,
@@ -4742,7 +4844,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_redis_backup_runs_total[$__range])) by (result)",
+          "expr": "sum(increase(imsub_redis_backup_runs_total{app=\"$app\"}[$__rate_interval])) by (result)",
           "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
@@ -4798,7 +4900,7 @@
       "id": 960,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -4808,7 +4910,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -4819,9 +4921,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(increase(imsub_redis_commands_total{job=~\"$job\"}[$__range])) or vector(0)",
-          "instant": false,
-          "range": true,
+          "expr": "sum(increase(imsub_redis_commands_total{app=\"$app\",job=~\"$job\"}[$__range])) or vector(0)",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -4879,7 +4981,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (job) (rate(imsub_redis_commands_total{job=~\"$job\",result=\"ok\"}[$__rate_interval]))",
+          "expr": "sum by (job) (rate(imsub_redis_commands_total{app=\"$app\",job=~\"$job\",result=\"ok\"}[$__rate_interval]))",
           "legendFormat": "{{job}}",
           "range": true,
           "refId": "A"
@@ -4991,7 +5093,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "topk(20, sum by (job, command) (increase(imsub_redis_commands_total{job=~\"$job\",result=\"ok\"}[${__range_s}s])))",
+          "expr": "topk(20, sum by (job, command) (increase(imsub_redis_commands_total{app=\"$app\",job=~\"$job\",result=\"ok\"}[${__range_s}s])))",
           "legendFormat": "{{job}} / {{command}}",
           "range": false,
           "refId": "A",
@@ -5053,7 +5155,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, command) (increase(imsub_redis_commands_total{job=~\"$job\",result=\"error\"}[$__rate_interval]))",
+          "expr": "sum by (job, command) (increase(imsub_redis_commands_total{app=\"$app\",job=~\"$job\",result=\"error\"}[$__rate_interval]))",
           "legendFormat": "{{job}} / {{command}}",
           "range": true,
           "refId": "A"
@@ -5126,7 +5228,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_callbacks_total[$__rate_interval])) by (domain, verb)",
+          "expr": "sum(increase(imsub_telegram_callbacks_total{app=\"$app\"}[$__rate_interval])) by (domain, verb)",
           "legendFormat": "{{domain}} / {{verb}}",
           "range": true,
           "refId": "A"
@@ -5183,7 +5285,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "topk(15, sum(increase(imsub_telegram_callbacks_total[$__range])) by (domain, verb))",
+          "expr": "topk(15, sum(increase(imsub_telegram_callbacks_total{app=\"$app\"}[$__range])) by (domain, verb))",
           "legendFormat": "{{domain}} / {{verb}}",
           "range": false,
           "instant": true,
@@ -5248,7 +5350,7 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_callback_response_duration_seconds_bucket{result=\"ok\"}[$__rate_interval])) by (le)",
+          "expr": "sum(increase(imsub_telegram_callback_response_duration_seconds_bucket{app=\"$app\",result=\"ok\"}[$__rate_interval])) by (le)",
           "format": "heatmap",
           "legendFormat": "{{le}}",
           "range": true,
@@ -5272,72 +5374,6 @@
       "panels": [],
       "title": "Startup Readiness",
       "type": "row"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "1 = service currently ready; 0 = not ready. Updated on each successful startup.",
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "thresholds"
-          },
-          "mappings": [],
-          "min": 0,
-          "max": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "red",
-                "value": null
-              },
-              {
-                "color": "green",
-                "value": 1
-              }
-            ]
-          },
-          "unit": "none"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 5,
-        "w": 4,
-        "x": 0,
-        "y": 233
-      },
-      "id": 951,
-      "options": {
-        "orientation": "auto",
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true
-      },
-      "pluginVersion": "11.0.0",
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "editorMode": "code",
-          "expr": "imsub_startup_ready",
-          "instant": true,
-          "refId": "A"
-        }
-      ],
-      "title": "Current Readiness",
-      "type": "gauge"
     },
     {
       "datasource": {
@@ -5374,14 +5410,14 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 4,
+        "w": 5,
+        "x": 0,
         "y": 233
       },
       "id": 952,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -5391,7 +5427,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -5402,9 +5438,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(imsub_startup_last_total_duration_seconds{result=\"ok\"}) or vector(0)",
-          "instant": false,
-          "range": true,
+          "expr": "max(imsub_startup_last_total_duration_seconds{app=\"$app\",result=\"ok\"}) or vector(0)",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -5438,14 +5474,14 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 8,
+        "w": 5,
+        "x": 5,
         "y": 233
       },
       "id": 953,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -5455,7 +5491,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -5466,9 +5502,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "time() - (imsub_startup_ready_timestamp_seconds > 0)",
-          "instant": false,
-          "range": true,
+          "expr": "time() - (max(imsub_startup_ready_timestamp_seconds{app=\"$app\"}) > 0)",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -5503,13 +5539,13 @@
       "gridPos": {
         "h": 5,
         "w": 4,
-        "x": 12,
+        "x": 10,
         "y": 233
       },
       "id": 954,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -5519,7 +5555,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -5530,9 +5566,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(changes(imsub_startup_ready_timestamp_seconds[24h])) or vector(0)",
-          "instant": false,
-          "range": true,
+          "expr": "clamp_min(sum(distinct_over_time((imsub_startup_ready_timestamp_seconds{app=\"$app\"} > 0)[24h:1m])) - (count(imsub_startup_ready_timestamp_seconds{app=\"$app\"} offset 24h > 0) or vector(0)), 0)",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -5541,10 +5577,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "${logs_datasource}"
       },
-      "description": "Startups whose readiness step reported a non-ok result in the last 24h.",
+      "description": "Count of failed startups from structured app logs over the selected time range (failed boots exit before the metrics listener binds).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -5574,14 +5610,14 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 16,
+        "w": 5,
+        "x": 14,
         "y": 233
       },
       "id": 955,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -5591,24 +5627,24 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
+            "type": "victoriametrics-logs-datasource",
+            "uid": "${logs_datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(max_over_time(imsub_startup_count_total{result!=\"ok\"}[24h])) or vector(0)",
-          "instant": false,
-          "range": true,
+          "expr": "fly.app.name:\"$app\" \"startup complete\" | unpack_json from _msg | filter result:\"failed\" | stats count() as failed",
+          "query": "fly.app.name:\"$app\" \"startup complete\" | unpack_json from _msg | filter result:\"failed\" | stats count() as failed",
+          "queryType": "stats",
           "refId": "A"
         }
       ],
-      "title": "Failed Starts (24h)",
+      "title": "Failed Starts (range)",
       "type": "stat"
     },
     {
@@ -5638,14 +5674,14 @@
       },
       "gridPos": {
         "h": 5,
-        "w": 4,
-        "x": 20,
+        "w": 5,
+        "x": 19,
         "y": 233
       },
       "id": 956,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -5655,7 +5691,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -5666,9 +5702,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "imsub_startup_ready_timestamp_seconds * 1000",
-          "instant": false,
-          "range": true,
+          "expr": "(max(imsub_startup_ready_timestamp_seconds{app=\"$app\"}) > 0) * 1000",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -5740,10 +5776,11 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sort_desc(imsub_startup_last_phase_duration_seconds{result=\"ok\"})",
+          "expr": "sort_desc(max by (phase) (imsub_startup_last_phase_duration_seconds{app=\"$app\",result=\"ok\"}))",
           "instant": true,
           "legendFormat": "{{phase}}",
-          "refId": "A"
+          "refId": "A",
+          "range": false
         }
       ],
       "title": "Last Startup \u2014 Phase Breakdown",
@@ -5751,10 +5788,10 @@
     },
     {
       "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "${logs_datasource}"
       },
-      "description": "Startup completions bucketed over time (ok counted from readiness timestamp changes; non-ok from startup failure counters).",
+      "description": "Completed and failed startup events over time from structured startup logs (captures boots that fail before metrics are scraped).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -5831,25 +5868,15 @@
       "targets": [
         {
           "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
+            "type": "victoriametrics-logs-datasource",
+            "uid": "${logs_datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(changes(imsub_startup_ready_timestamp_seconds[$__rate_interval]))",
-          "legendFormat": "ok",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_startup_count_total{result!=\"ok\"}[$__rate_interval]))",
+          "expr": "fly.app.name:\"$app\" \"startup complete\" | unpack_json from _msg | stats by (result) count() as startups",
           "legendFormat": "{{result}}",
-          "range": true,
-          "refId": "B"
+          "query": "fly.app.name:\"$app\" \"startup complete\" | unpack_json from _msg | stats by (result) count() as startups",
+          "queryType": "statsRange",
+          "refId": "A"
         }
       ],
       "title": "Startup Events (count by result)",
@@ -6021,7 +6048,7 @@
           "format": "table",
           "instant": true,
           "range": false,
-          "expr": "max by (job) (imsub_background_job_state{job=~\"$job\"})",
+          "expr": "max by (job) (imsub_background_job_state{app=\"$app\",job=~\"$job\"})",
           "refId": "State"
         },
         {
@@ -6033,7 +6060,7 @@
           "format": "table",
           "instant": true,
           "range": false,
-          "expr": "clamp_min(time() - max by (job) (imsub_background_job_last_finish_timestamp_seconds{job=~\"$job\"}), 0)",
+          "expr": "clamp_min(time() - max by (job) (imsub_background_job_last_finish_timestamp_seconds{app=\"$app\",job=~\"$job\"}), 0)",
           "refId": "LastFinish"
         },
         {
@@ -6045,7 +6072,7 @@
           "format": "table",
           "instant": true,
           "range": false,
-          "expr": "clamp_min(time() - max by (job) (imsub_background_job_last_finish_timestamp_seconds{job=~\"$job\"}) - max by (job) (imsub_background_job_schedule_interval_seconds{job=~\"$job\"}), 0)",
+          "expr": "clamp_min(time() - max by (job) (imsub_background_job_last_finish_timestamp_seconds{app=\"$app\",job=~\"$job\"}) - max by (job) (imsub_background_job_schedule_interval_seconds{app=\"$app\",job=~\"$job\"}) - max by (job) (imsub_background_job_schedule_timeout_seconds{app=\"$app\",job=~\"$job\"}), 0)",
           "refId": "Overdue"
         },
         {
@@ -6057,7 +6084,7 @@
           "format": "table",
           "instant": true,
           "range": false,
-          "expr": "sum by (job) (increase(imsub_background_jobs_total{job=~\"$job\"}[${__range_s}s]))",
+          "expr": "sum by (job) (increase(imsub_background_jobs_total{app=\"$app\",job=~\"$job\"}[${__range_s}s]))",
           "refId": "Runs"
         },
         {
@@ -6069,7 +6096,7 @@
           "format": "table",
           "instant": true,
           "range": false,
-          "expr": "sum by (job) (increase(imsub_background_jobs_total{job=~\"$job\",result=~\"failed|timeout|partial_failure\"}[${__range_s}s]))",
+          "expr": "sum by (job) (increase(imsub_background_jobs_total{app=\"$app\",job=~\"$job\",result!=\"ok\"}[${__range_s}s]))",
           "refId": "Failures"
         },
         {
@@ -6081,7 +6108,7 @@
           "format": "table",
           "instant": true,
           "range": false,
-          "expr": "sum by (job) (increase(imsub_background_jobs_total{job=~\"$job\",result=\"ok\"}[${__range_s}s])) / clamp_min(sum by (job) (increase(imsub_background_jobs_total{job=~\"$job\"}[${__range_s}s])), 1)",
+          "expr": "sum by (job) (increase(imsub_background_jobs_total{app=\"$app\",job=~\"$job\",result=\"ok\"}[${__range_s}s])) / clamp_min(sum by (job) (increase(imsub_background_jobs_total{app=\"$app\",job=~\"$job\"}[${__range_s}s])), 1)",
           "refId": "Success"
         },
         {
@@ -6093,7 +6120,7 @@
           "format": "table",
           "instant": true,
           "range": false,
-          "expr": "histogram_quantile(0.95, sum by (le, job) (increase(imsub_background_job_duration_seconds_bucket{job=~\"$job\"}[${__range_s}s])))",
+          "expr": "histogram_quantile(0.95, sum by (le, job) (increase(imsub_background_job_duration_seconds_bucket{app=\"$app\",job=~\"$job\"}[${__range_s}s])))",
           "refId": "P95"
         }
       ],
@@ -6190,7 +6217,7 @@
       "id": 841,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -6200,7 +6227,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -6211,15 +6238,15 @@
             "uid": "${logs_datasource}"
           },
           "editorMode": "code",
-          "expr": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR error OR fatal) | stats count() as errors",
+          "expr": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR error OR fatal) OR _msg:~\"^(panic:|fatal error:)\" OR _msg:\"Out of memory\" | stats count() as errors",
           "metrics": [
             {
               "id": "1",
               "type": "count"
             }
           ],
-          "query": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR error OR fatal) | stats count() as errors",
-          "queryType": "statsRange",
+          "query": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR error OR fatal) OR _msg:~\"^(panic:|fatal error:)\" OR _msg:\"Out of memory\" | stats count() as errors",
+          "queryType": "stats",
           "refId": "A"
         }
       ],
@@ -6373,7 +6400,7 @@
             "uid": "${logs_datasource}"
           },
           "editorMode": "code",
-          "expr": "fly.app.name:\"$app\" | unpack_json from _msg | format \"<level> <msg>\" as _msg | sort by (_time) desc",
+          "expr": "fly.app.name:\"$app\" | unpack_json from _msg | format if (level:* msg:*) \"<level> <msg>\" as _msg | sort by (_time) desc",
           "metrics": [
             {
               "id": "1",
@@ -6383,7 +6410,7 @@
               "type": "logs"
             }
           ],
-          "query": "fly.app.name:\"$app\" | unpack_json from _msg | format \"<level> <msg>\" as _msg | sort by (_time) desc",
+          "query": "fly.app.name:\"$app\" | unpack_json from _msg | format if (level:* msg:*) \"<level> <msg>\" as _msg | sort by (_time) desc",
           "queryType": "instant",
           "refId": "A"
         }
@@ -6421,7 +6448,7 @@
             "uid": "${logs_datasource}"
           },
           "editorMode": "code",
-          "expr": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR WARN OR error OR fatal OR warn) | format \"<level> <msg>\" as _msg | sort by (_time) desc",
+          "expr": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR WARN OR error OR fatal OR warn) OR _msg:~\"^(panic:|fatal error:)\" OR _msg:\"Out of memory\" | format if (level:* msg:*) \"<level> <msg>\" as _msg | sort by (_time) desc",
           "metrics": [
             {
               "id": "1",
@@ -6431,7 +6458,7 @@
               "type": "logs"
             }
           ],
-          "query": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR WARN OR error OR fatal OR warn) | format \"<level> <msg>\" as _msg | sort by (_time) desc",
+          "query": "fly.app.name:\"$app\" | unpack_json from _msg | filter level:(ERROR OR FATAL OR WARN OR error OR fatal OR warn) OR _msg:~\"^(panic:|fatal error:)\" OR _msg:\"Out of memory\" | format if (level:* msg:*) \"<level> <msg>\" as _msg | sort by (_time) desc",
           "queryType": "instant",
           "refId": "A"
         }
@@ -6506,10 +6533,21 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (cache) (rate(imsub_redis_read_cache_total{outcome=\"hit\"}[$__rate_interval])) / sum by (cache) (rate(imsub_redis_read_cache_total[$__rate_interval]))",
-          "legendFormat": "{{cache}}",
+          "expr": "sum by (cache) (rate(imsub_redis_read_cache_total{app=\"$app\",outcome=\"hit\"}[$__rate_interval])) / clamp_min(sum by (cache) (rate(imsub_redis_read_cache_total{app=\"$app\"}[$__rate_interval])), 1e-9)",
+          "legendFormat": "{{cache}} (hit)",
           "range": true,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cache) (rate(imsub_redis_read_cache_total{app=\"$app\",outcome=\"hit_negative\"}[$__rate_interval])) / clamp_min(sum by (cache) (rate(imsub_redis_read_cache_total{app=\"$app\"}[$__rate_interval])), 1e-9)",
+          "legendFormat": "{{cache}} (neg hit)",
+          "range": true,
+          "refId": "B"
         }
       ],
       "title": "Redis Read-Cache Hit Ratio",
@@ -6567,7 +6605,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (reason) (increase(imsub_twitch_helix_retries_total[$__rate_interval]))",
+          "expr": "sum by (reason) (increase(imsub_twitch_helix_retries_total{app=\"$app\"}[$__rate_interval]))",
           "legendFormat": "{{reason}}",
           "range": true,
           "refId": "A"
@@ -6628,7 +6666,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (set, outcome) (increase(imsub_dump_journal_replays_total[$__rate_interval]))",
+          "expr": "sum by (set, outcome) (increase(imsub_dump_journal_replays_total{app=\"$app\"}[$__rate_interval]))",
           "legendFormat": "{{set}} {{outcome}}",
           "range": true,
           "refId": "A"
@@ -6689,7 +6727,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (job) (increase(imsub_background_job_items_total{kind=\"locked\"}[$__rate_interval]))",
+          "expr": "sum by (job) (increase(imsub_background_job_items_total{app=\"$app\",kind=\"locked\"}[$__rate_interval]))",
           "legendFormat": "{{job}}",
           "range": true,
           "refId": "A"
@@ -6784,7 +6822,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "process_resident_memory_bytes",
+          "expr": "process_resident_memory_bytes{app=\"$app\"}",
           "legendFormat": "RSS",
           "range": true,
           "refId": "A"
@@ -6846,7 +6884,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "go_memstats_alloc_bytes",
+          "expr": "go_memstats_alloc_bytes{app=\"$app\"}",
           "legendFormat": "Heap Alloc",
           "range": true,
           "refId": "A"
@@ -6857,7 +6895,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "go_memstats_heap_inuse_bytes",
+          "expr": "go_memstats_heap_inuse_bytes{app=\"$app\"}",
           "legendFormat": "Heap In-Use",
           "range": true,
           "refId": "B"
@@ -6868,7 +6906,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "go_memstats_heap_sys_bytes",
+          "expr": "go_memstats_heap_sys_bytes{app=\"$app\"}",
           "legendFormat": "Heap Sys",
           "range": true,
           "refId": "C"
@@ -6930,7 +6968,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "go_goroutines",
+          "expr": "go_goroutines{app=\"$app\"}",
           "legendFormat": "Goroutines",
           "range": true,
           "refId": "A"
@@ -7012,7 +7050,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "rate(go_gc_duration_seconds_sum[$__rate_interval])",
+          "expr": "rate(go_gc_duration_seconds_sum{app=\"$app\"}[$__rate_interval])",
           "legendFormat": "GC STW Pause Fraction",
           "range": true,
           "refId": "A"
@@ -7087,7 +7125,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (route) (increase(imsub_http_requests_total{route=~\".*/app/creator.*\"}[$__rate_interval]))",
+          "expr": "sum by (route) (increase(imsub_http_requests_total{app=\"$app\",route=~\".*/app/creator.*\"}[$__rate_interval]))",
           "legendFormat": "{{route}}",
           "range": true,
           "refId": "A"
@@ -7149,7 +7187,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (route, status) (increase(imsub_http_requests_total{route=~\".*/app/creator.*\",status=~\"[45].*\"}[$__rate_interval]))",
+          "expr": "sum by (route, status) (increase(imsub_http_requests_total{app=\"$app\",route=~\".*/app/creator.*\",status=~\"[45].*\"}[$__rate_interval]))",
           "legendFormat": "{{route}} ({{status}})",
           "range": true,
           "refId": "A"
@@ -7211,7 +7249,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, result) (increase(imsub_background_jobs_total{job=~\"cleanup_stale_creators|cleanup_dead_groups|privacy_retention\"}[$__rate_interval]))",
+          "expr": "sum by (job, result) (increase(imsub_background_jobs_total{app=\"$app\",job=~\"cleanup_stale_creators|cleanup_dead_groups|privacy_retention\"}[$__rate_interval]))",
           "legendFormat": "{{job}} ({{result}})",
           "range": true,
           "refId": "A"
@@ -7273,7 +7311,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (job, kind) (increase(imsub_background_job_items_total{job=~\"cleanup_stale_creators|cleanup_dead_groups|privacy_retention\"}[$__rate_interval]))",
+          "expr": "sum by (job, kind) (increase(imsub_background_job_items_total{app=\"$app\",job=~\"cleanup_stale_creators|cleanup_dead_groups|privacy_retention\"}[$__rate_interval]))",
           "legendFormat": "{{job}} \u00b7 {{kind}}",
           "range": true,
           "refId": "A"
@@ -7335,7 +7373,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(imsub_http_request_duration_seconds_bucket{route=~\".*/app/creator.*\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(imsub_http_request_duration_seconds_bucket{app=\"$app\",route=~\".*/app/creator.*\"}[$__rate_interval])))",
           "legendFormat": "{{route}}",
           "range": true,
           "refId": "A"
@@ -7397,7 +7435,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (result) (increase(imsub_subscription_end_total[$__rate_interval]))",
+          "expr": "sum by (result) (increase(imsub_subscription_end_total{app=\"$app\"}[$__rate_interval]))",
           "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
@@ -7459,13 +7497,13 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(imsub_telegram_daily_active_users)",
+          "expr": "max(imsub_telegram_daily_active_users{app=\"$app\"})",
           "legendFormat": "24h active users",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "Telegram 24h Active Users (Prometheus)",
+      "title": "Daily Active Users Trend",
       "type": "timeseries"
     },
     {
@@ -7548,7 +7586,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(imsub_feedback_reports_open) or vector(0)",
+          "expr": "max(imsub_feedback_reports_open{app=\"$app\"}) or vector(0)",
           "instant": false,
           "range": true,
           "refId": "A"
@@ -7595,7 +7633,7 @@
       "id": 992,
       "options": {
         "colorMode": "value",
-        "graphMode": "area",
+        "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
         "reduceOptions": {
@@ -7605,7 +7643,7 @@
           "fields": "",
           "values": false
         },
-        "showPercentChange": true,
+        "showPercentChange": false,
         "textMode": "auto"
       },
       "pluginVersion": "11.0.0",
@@ -7616,9 +7654,9 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(increase(imsub_feedback_reports_total{outcome=\"submitted\"}[$__range])) or vector(0)",
-          "instant": false,
-          "range": true,
+          "expr": "sum(increase(imsub_feedback_reports_total{app=\"$app\",outcome=\"submitted\"}[$__range])) or vector(0)",
+          "instant": true,
+          "range": false,
           "refId": "A"
         }
       ],
@@ -7678,7 +7716,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum by (role, outcome) (increase(imsub_feedback_reports_total[$__rate_interval]))",
+          "expr": "sum by (role, outcome) (increase(imsub_feedback_reports_total{app=\"$app\"}[$__rate_interval]))",
           "legendFormat": "{{role}} \u00b7 {{outcome}}",
           "range": true,
           "refId": "A"
@@ -7740,7 +7778,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "max(imsub_feedback_reports_open)",
+          "expr": "max(imsub_feedback_reports_open{app=\"$app\"})",
           "legendFormat": "Open reports",
           "range": true,
           "refId": "A"
@@ -7861,7 +7899,7 @@
         "name": "command",
         "options": [],
         "query": {
-          "query": "label_values(imsub_telegram_commands_total, command)",
+          "query": "label_values(imsub_telegram_commands_total{app=\"$app\"}, command)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -7888,7 +7926,7 @@
         "name": "job",
         "options": [],
         "query": {
-          "query": "label_values(imsub_background_jobs_total, job)",
+          "query": "label_values(imsub_background_jobs_total{app=\"$app\"}, job)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -7915,7 +7953,7 @@
         "name": "creator",
         "options": [],
         "query": {
-          "query": "label_values(imsub_creator_info, creator_id)",
+          "query": "label_values(imsub_creator_info{app=\"$app\"}, creator_id)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -7942,7 +7980,7 @@
         "name": "result",
         "options": [],
         "query": {
-          "query": "label_values(imsub_background_jobs_total, result)",
+          "query": "label_values(imsub_background_jobs_total{app=\"$app\"}, result)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -7969,7 +8007,7 @@
         "name": "route",
         "options": [],
         "query": {
-          "query": "label_values(imsub_http_requests_total, route)",
+          "query": "label_values(imsub_http_requests_total{app=\"$app\"}, route)",
           "refId": "StandardVariableQuery"
         },
         "refresh": 2,
@@ -7999,6 +8037,6 @@
   "timezone": "",
   "title": "ImSub Canonical",
   "uid": "imsub-canonical",
-  "version": 17,
+  "version": 18,
   "weekStart": ""
 }

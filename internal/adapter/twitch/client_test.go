@@ -623,25 +623,33 @@ func TestRevokeToken(t *testing.T) {
 		t.Fatal("RevokeToken(tok-1) did not call Twitch revoke endpoint")
 	}
 
-	t.Run("already_invalid_token_is_idempotent", func(t *testing.T) {
+	t.Run("already_invalid_token_returns_sentinel", func(t *testing.T) {
 		t.Parallel()
-		c := NewClient(testConfig(), &http.Client{
-			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-				return response(http.StatusBadRequest, `{"status":400,"message":"token Invalid token"}`), nil
-			}),
-		})
-		if err := c.RevokeToken(t.Context(), "expired-tok"); err != nil {
-			t.Fatalf("RevokeToken(expired-tok) error = %v, want nil", err)
+		for _, body := range []string{
+			`{"status":400,"message":"Invalid token"}`,
+			`{"status":400,"message":"token Invalid token"}`,
+		} {
+			c := NewClient(testConfig(), &http.Client{
+				Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+					return response(http.StatusBadRequest, body), nil
+				}),
+			})
+			err := c.RevokeToken(t.Context(), "expired-tok")
+			if !errors.Is(err, core.ErrTokenAlreadyInvalid) {
+				t.Fatalf("RevokeToken(%s) error = %v, want ErrTokenAlreadyInvalid", body, err)
+			}
 		}
 	})
 
-	t.Run("other_400_and_500_still_return_error", func(t *testing.T) {
+	t.Run("other_400_and_500_still_return_non_sentinel_error", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			code int
 			body string
 		}{
 			{http.StatusBadRequest, `{"status":400,"message":"Invalid client_id"}`},
+			{http.StatusBadRequest, `{"status":400,"message":"Invalid token_type"}`},
+			{http.StatusBadRequest, `<html>invalid token</html>`},
 			{http.StatusInternalServerError, `server error`},
 		} {
 			c := NewClient(testConfig(), &http.Client{
@@ -649,11 +657,29 @@ func TestRevokeToken(t *testing.T) {
 					return response(tc.code, tc.body), nil
 				}),
 			})
-			if err := c.RevokeToken(t.Context(), "tok-1"); err == nil {
-				t.Fatalf("RevokeToken(status=%d) error = nil, want non-nil", tc.code)
+			err := c.RevokeToken(t.Context(), "tok-1")
+			if err == nil {
+				t.Fatalf("RevokeToken(status=%d, body=%q) error = nil, want non-nil", tc.code, tc.body)
+			}
+			if errors.Is(err, core.ErrTokenAlreadyInvalid) {
+				t.Fatalf("RevokeToken(status=%d, body=%q) unexpectedly matched ErrTokenAlreadyInvalid: %v", tc.code, tc.body, err)
 			}
 		}
 	})
+}
+
+func TestRefreshTokenInvalidRefreshReturnsSentinel(t *testing.T) {
+	t.Parallel()
+
+	c := NewClient(testConfig(), &http.Client{
+		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+			return response(http.StatusBadRequest, `{"status":400,"message":"Invalid refresh token"}`), nil
+		}),
+	})
+	_, err := c.RefreshToken(t.Context(), "dead-refresh")
+	if !errors.Is(err, core.ErrTokenAlreadyInvalid) {
+		t.Fatalf("RefreshToken() error = %v, want ErrTokenAlreadyInvalid", err)
+	}
 }
 
 func TestFetchUserRetriesOnTransient5xx(t *testing.T) {

@@ -193,11 +193,15 @@ func TestRouteLabel(t *testing.T) {
 	t.Parallel()
 
 	if httputil.RouteLabel(nil) != "unknown" {
-		t.Fatal("nil request should yield UNKNOWN")
+		t.Fatal("nil request should yield unknown")
 	}
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/foo", nil)
-	if got := httputil.RouteLabel(req); got != "/foo" {
-		t.Fatalf("expected /foo, got %q", got)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/random/scanner/path", nil)
+	if got := httputil.RouteLabel(req); got != "unmatched" {
+		t.Fatalf("expected unmatched, got %q", got)
+	}
+	req.Pattern = "POST /webhooks/twitch"
+	if got := httputil.RouteLabel(req); got != "POST /webhooks/twitch" {
+		t.Fatalf("expected POST /webhooks/twitch, got %q", got)
 	}
 }
 

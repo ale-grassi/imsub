@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const unknownLabel = "unknown"
+const (
+	unknownLabel   = "unknown"
+	unmatchedLabel = "unmatched"
+)
 
 // --- Request ID ---
 
@@ -128,8 +131,8 @@ func (r *StatusRecorder) Unwrap() http.ResponseWriter {
 
 // --- Route label ---
 
-// RouteLabel returns the matched route pattern or request path for use
-// as a Prometheus metric label.
+// RouteLabel returns the matched route pattern for use as a low-cardinality
+// Prometheus metric label, or "unmatched" when no mux pattern matched.
 func RouteLabel(r *http.Request) string {
 	if r == nil {
 		return unknownLabel
@@ -138,11 +141,7 @@ func RouteLabel(r *http.Request) string {
 	if pattern != "" {
 		return pattern
 	}
-	path := strings.TrimSpace(r.URL.Path)
-	if path == "" {
-		return unknownLabel
-	}
-	return path
+	return unmatchedLabel
 }
 
 // LabelOrUnknown returns v trimmed, or "unknown" if blank.

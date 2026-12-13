@@ -369,6 +369,11 @@ func TestEmitProjectsTelegramEvents(t *testing.T) {
 		Name:    events.NameTelegramMTProtoBootstrap,
 		Outcome: "ok",
 	})
+	m.Emit(t.Context(), events.Event{
+		Name:    events.NameTwitchTokenRevoke,
+		Outcome: "ok",
+		Fields:  map[string]string{"kind": "access"},
+	})
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -398,6 +403,9 @@ func TestEmitProjectsTelegramEvents(t *testing.T) {
 	}
 	if !strings.Contains(body, `imsub_telegram_mtproto_bootstrap_total{outcome="ok"} 1`) {
 		t.Fatalf("metrics output missing projected telegram_mtproto_bootstrap event: %s", body)
+	}
+	if !strings.Contains(body, `imsub_twitch_token_revoke_total{kind="access",result="ok"} 1`) {
+		t.Fatalf("metrics output missing projected twitch_token_revoke event: %s", body)
 	}
 }
 

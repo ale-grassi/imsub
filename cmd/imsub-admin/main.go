@@ -375,6 +375,7 @@ func runBackupLoad(args []string) error {
 		return err
 	}
 
+	logger.Info("backup restore completed; restart any running imsub instances to drop stale in-process read caches")
 	if _, err := io.WriteString(os.Stdout, "backup_load_completed=true\n"); err != nil {
 		return fmt.Errorf("write backup load summary: %w", err)
 	}
