@@ -489,6 +489,32 @@ func (c *Bot) executeCreatorGroupMemberTagsUpdate(ctx context.Context, telegramU
 	}
 }
 
+func (c *Bot) executeCreatorGroupJoinAlertsUpdate(ctx context.Context, telegramUserID int64, editMsgID int, lang string, groupChatID int64, toggle string) string {
+	if c.groupJoinAlertsUpdate == nil {
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
+	}
+	enable := toggle == toggleOn
+	res, err := c.groupJoinAlertsUpdate.UpdateGroupJoinAlerts(ctx, telegramUserID, groupChatID, enable)
+	if err != nil {
+		c.log().Warn("UpdateGroupJoinAlerts from creator menu failed", "chat_id", groupChatID, "owner_telegram_id", telegramUserID, "toggle", toggle, "error", err)
+		view := buildCreatorStatusErrorView(lang)
+		c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
+		return view.text
+	}
+	switch res.Outcome {
+	case usecase.UpdateGroupJoinAlertsOutcomeNotManaged, usecase.UpdateGroupJoinAlertsOutcomeNotOwner:
+		return c.replyCreatorManagedGroups(ctx, telegramUserID, editMsgID, lang, "")
+	case usecase.UpdateGroupJoinAlertsOutcomeUnchanged, usecase.UpdateGroupJoinAlertsOutcomeUpdated:
+		noticeKey := msgCreatorGroupJoinAlertsOffNotice
+		if res.Group.AdminJoinAlertsEnabled() {
+			noticeKey = msgCreatorGroupJoinAlertsOnNotice
+		}
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, i18n.Translate(lang, noticeKey))
+	default:
+		return c.replyCreatorGroupSettings(ctx, telegramUserID, editMsgID, lang, groupChatID, "")
+	}
+}
+
 // CanManageGroupTags checks whether the bot currently holds can_manage_tags in
 // chatID, reused by the Creator Settings Mini App API.
 func (c *Bot) CanManageGroupTags(ctx context.Context, chatID int64) (bool, error) {

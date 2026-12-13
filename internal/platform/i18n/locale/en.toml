@@ -58,6 +58,19 @@ other = "Remove banned users"
 [btn_open_settings_app]
 other = "⚙️ Open Settings App"
 
+[btn_menu_settings]
+description = "Short Telegram chat menu button label for registered creators"
+other = "Settings"
+
+[btn_open_group_settings]
+other = "Open group settings"
+
+[btn_join_alerts_enable]
+other = "Enable admin join alerts"
+
+[btn_join_alerts_disable]
+other = "Disable admin join alerts"
+
 [btn_grace_period_off]
 other = "Remove now"
 
@@ -374,6 +387,10 @@ other = "Current language"
 description = "Details label for the member tag sync state"
 other = "Member tags"
 
+[label_admin_join_alerts]
+description = "Details label for per-group ephemeral admin join alerts"
+other = "Admin join alerts"
+
 [label_current_grace]
 description = "Details label for the group's effective subscription-end grace period"
 other = "Grace period"
@@ -419,6 +436,14 @@ other = "Enabled"
 
 [creator_group_member_tags_state_off]
 description = "State label meaning member tag sync is disabled"
+other = "Disabled"
+
+[creator_group_join_alerts_state]
+description = "State label meaning per-group admin join alerts are enabled"
+other = "Enabled"
+
+[creator_group_join_alerts_state_off]
+description = "State label meaning per-group admin join alerts are disabled"
 other = "Disabled"
 
 # Body
@@ -574,6 +599,14 @@ other = "✅ <b>Member tag sync enabled</b>\n\nImSub is syncing current members 
 [creator_group_member_tags_disable_notice_html]
 description = "Success notice after disabling member tag sync"
 other = "✅ <b>Member tag sync disabled</b>\n\nImSub is clearing the tags it previously wrote in this group."
+
+[creator_group_join_alerts_on_notice_html]
+description = "Success notice after enabling per-group admin join alerts"
+other = "✅ <b>Admin join alerts enabled</b>\n\nGroup admins will receive private in-group alerts when unverified members join."
+
+[creator_group_join_alerts_off_notice_html]
+description = "Success notice after disabling per-group admin join alerts"
+other = "✅ <b>Admin join alerts disabled</b>\n\nGroup admins will no longer receive in-group alerts on unverified joins (joining members still get verification notices)."
 
 [creator_registered_links]
 description = "Footer copy explaining where subscribers can find the bot entry links"

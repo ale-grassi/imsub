@@ -97,6 +97,10 @@ const STRINGS = {
     member_tags_caption: "Writes each verified member's Twitch name as their Telegram member tag.",
     member_tags_missing_perm: "Grant the bot the \"Manage Tags\" admin permission in this group first.",
 
+    section_join_alerts: "Admin join alerts",
+    join_alerts_label: "Notify admins on unverified joins",
+    join_alerts_caption: "Send private in-group alerts to human admins whenever someone joins without a verified subscription.",
+
     section_group_grace: "Subscription-end grace override",
     group_grace_caption: "Override your default grace period for this group only.",
 
@@ -126,6 +130,7 @@ const STRINGS = {
     err_update_policy: "Couldn't update group policy.",
     err_update_language: "Couldn't update group language.",
     err_update_tags: "Couldn't update member tags.",
+    err_update_join_alerts: "Couldn't update admin join alerts.",
     err_unlink: "Couldn't unlink group.",
   },
   it: {
@@ -226,6 +231,10 @@ const STRINGS = {
     member_tags_caption: "Scrive il nome Twitch di ogni membro verificato nel suo tag membro su Telegram.",
     member_tags_missing_perm: "Concedi prima al bot il permesso admin \"Gestisci tag\" in questo gruppo.",
 
+    section_join_alerts: "Avvisi admin all'ingresso",
+    join_alerts_label: "Avvisa gli admin per ingressi non verificati",
+    join_alerts_caption: "Invia avvisi privati nel gruppo agli admin umani quando qualcuno entra senza un abbonamento verificato.",
+
     section_group_grace: "Periodo di grazia del gruppo",
     group_grace_caption: "Sovrascrive il periodo di grazia predefinito solo per questo gruppo.",
 
@@ -255,6 +264,7 @@ const STRINGS = {
     err_update_policy: "Impossibile aggiornare la policy del gruppo.",
     err_update_language: "Impossibile aggiornare la lingua del gruppo.",
     err_update_tags: "Impossibile aggiornare i tag membri.",
+    err_update_join_alerts: "Impossibile aggiornare gli avvisi admin.",
     err_unlink: "Impossibile scollegare il gruppo.",
   },
 };

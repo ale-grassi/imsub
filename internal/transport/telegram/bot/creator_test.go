@@ -261,7 +261,10 @@ func TestBuildCreatorGroupSettingsView(t *testing.T) {
 	if got := view.opts.Markup.InlineKeyboard[2][0].CallbackData; got != creatorGroupMemberTagsExecuteCallback(1, "off") {
 		t.Fatalf("buildCreatorGroupSettingsView() member tags callback = %q, want %q", got, creatorGroupMemberTagsExecuteCallback(1, "off"))
 	}
-	if got := view.opts.Markup.InlineKeyboard[3][0].CallbackData; got != creatorGroupGraceOpenCallback(1) {
+	if got := view.opts.Markup.InlineKeyboard[3][0].CallbackData; got != creatorGroupJoinAlertsExecuteCallback(1, "off") {
+		t.Fatalf("buildCreatorGroupSettingsView() join alerts callback = %q, want %q", got, creatorGroupJoinAlertsExecuteCallback(1, "off"))
+	}
+	if got := view.opts.Markup.InlineKeyboard[4][0].CallbackData; got != creatorGroupGraceOpenCallback(1) {
 		t.Fatalf("buildCreatorGroupSettingsView() grace callback = %q, want %q", got, creatorGroupGraceOpenCallback(1))
 	}
 }

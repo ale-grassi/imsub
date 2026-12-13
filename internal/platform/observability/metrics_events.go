@@ -94,6 +94,7 @@ func (m *Metrics) Emit(_ context.Context, evt events.Event) {
 	case events.NameGroupPolicyUpdate,
 		events.NameGroupLanguageUpdate,
 		events.NameGroupMemberTagUpdate,
+		events.NameGroupJoinAlertsUpdate,
 		events.NameGroupGraceUpdate,
 		events.NameCreatorGraceUpdate,
 		events.NameCreatorBlocklistUpdate:

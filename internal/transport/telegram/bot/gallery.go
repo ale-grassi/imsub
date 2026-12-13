@@ -520,7 +520,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "Owner DM for compromised group permissions",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupCompromisedOwnerView(lang, "VIP Lounge", formatMissingRequiredPermissions(lang, membershipCapabilitySnapshot{isAdmin: true, canInviteUsers: true, canRestrictMembers: false})))
+				return previewFromShared(buildGroupCompromisedOwnerView(lang, -1001, "VIP Lounge", formatMissingRequiredPermissions(lang, membershipCapabilitySnapshot{isAdmin: true, canInviteUsers: true, canRestrictMembers: false}), "https://example.com/app/creator/"))
 			},
 		},
 		{
@@ -552,7 +552,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "User ephemeral notice on unverified join (Allow)",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserView(lang, core.GroupPolicyObserve, "imsub_bot"))
+				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyObserve, "imsub_bot"))
 			},
 		},
 		{
@@ -560,7 +560,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "User ephemeral notice on unverified join (Remove after 7 days)",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserView(lang, core.GroupPolicyGraceWeek, "imsub_bot"))
+				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyGraceWeek, "imsub_bot"))
 			},
 		},
 		{
@@ -568,7 +568,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "Best-effort DM after immediate unverified kick",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserKickDMView(lang, "VIP Lounge"))
+				return previewFromShared(buildGroupJoinNoticeUserKickDMView(lang, -1001, "VIP Lounge", "imsub_bot"))
 			},
 		},
 		{

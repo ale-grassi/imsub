@@ -3,7 +3,7 @@ import { initLanguage } from "./i18n.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderGroupDetail } from "./views/group-detail.js";
 
-const tg = window.Telegram && window.Telegram.WebApp;
+const tg = typeof window !== "undefined" && window.Telegram && window.Telegram.WebApp;
 
 export function hasNativeBackButton() {
   return Boolean(tg && tg.initData && tg.BackButton && typeof tg.BackButton.show === "function");
@@ -98,16 +98,30 @@ function syncBackButton(show) {
   }
 }
 
+export function parseGroupRoute(rawHash, rawSearch = "", allowSearchFallback = false) {
+  const hash = String(rawHash || "").replace(/^#\/?/, "").split(/[?&#]/)[0];
+  const groupMatch = hash.match(/^groups\/(-?\d+)$/);
+  if (groupMatch) {
+    return Number(groupMatch[1]);
+  }
+  if (allowSearchFallback && rawSearch) {
+    const param = new URLSearchParams(rawSearch).get("group");
+    if (param && /^-?\d+$/.test(param)) {
+      return Number(param);
+    }
+  }
+  return null;
+}
+
 function route({ force = false, silent = false } = {}) {
   const app = document.getElementById("app");
-  const hash = window.location.hash.replace(/^#\/?/, "");
-  const groupMatch = hash.match(/^groups\/(-?\d+)$/);
+  const chatID = parseGroupRoute(window.location.hash);
   const seq = ++renderGen;
   const isCurrent = () => seq === renderGen;
 
-  if (groupMatch) {
+  if (chatID !== null) {
     syncBackButton(true);
-    renderGroupDetail(app, Number(groupMatch[1]), isCurrent, { force, silent });
+    renderGroupDetail(app, chatID, isCurrent, { force, silent });
   } else {
     syncBackButton(false);
     renderDashboard(app, isCurrent, { force, silent });
@@ -146,6 +160,15 @@ function boot() {
       });
     }
   }
+  // Normalize ?group=<chatID> launch URLs into the hash route after tg.ready()
+  // has consumed tgWebAppData so resume refreshes stay on the group and Back
+  // returns cleanly to the dashboard.
+  if (parseGroupRoute(window.location.hash) === null) {
+    const initialGroup = parseGroupRoute("", window.location.search, true);
+    if (initialGroup !== null) {
+      window.history.replaceState(null, "", `${window.location.pathname}#/groups/${initialGroup}`);
+    }
+  }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) handleAppResume();
   });
@@ -153,4 +176,6 @@ function boot() {
   window.addEventListener("hashchange", () => route());
 }
 
-boot();
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  boot();
+}

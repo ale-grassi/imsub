@@ -48,6 +48,7 @@ const (
 	creatorCallbackTargetPolicy       = "policy"
 	creatorCallbackTargetLanguage     = "language"
 	creatorCallbackTargetMemberTags   = "member_tags"
+	creatorCallbackTargetJoinAlerts   = "join_alerts"
 	creatorCallbackTargetGroupGrace   = "group_grace"
 
 	groupGraceInheritToken = "inherit"
@@ -80,6 +81,7 @@ type callbackRoute struct {
 var callbackRoutes = []callbackRoute{
 	// Viewer
 	{domain: callbackDomainViewer, verb: callbackVerbRefresh, arity: 2},
+	{domain: callbackDomainViewer, verb: callbackVerbOpen, arity: 2},
 
 	// Creator dashboard & top-level flows
 	{domain: callbackDomainCreator, verb: callbackVerbRefresh, arity: 2},
@@ -224,19 +226,16 @@ var callbackRoutes = []callbackRoute{
 		verb:   callbackVerbExecute,
 		target: creatorCallbackTargetMemberTags,
 		arity:  5,
-		decode: func(parts []string, a *callbackAction) bool {
-			if !validMemberTagToggle(parts[3]) {
-				return false
-			}
-			chatID, ok := parseNonZeroInt64(parts[4])
-			if !ok {
-				return false
-			}
-			a.toggle = parts[3]
-			a.chatID = chatID
-			return true
-		},
-		encode: func(a callbackAction) []string { return []string{a.toggle, strconv.FormatInt(a.chatID, 10)} },
+		decode: decodeOnOffToggleAndChatID,
+		encode: encodeToggleAndChatID,
+	},
+	{
+		domain: callbackDomainCreator,
+		verb:   callbackVerbExecute,
+		target: creatorCallbackTargetJoinAlerts,
+		arity:  5,
+		decode: decodeOnOffToggleAndChatID,
+		encode: encodeToggleAndChatID,
 	},
 	{
 		domain: callbackDomainCreator,
@@ -430,6 +429,23 @@ func encodePolicyAndChatID(a callbackAction) []string {
 	return []string{string(a.policy), strconv.FormatInt(a.chatID, 10)}
 }
 
+func decodeOnOffToggleAndChatID(parts []string, a *callbackAction) bool {
+	if !validOnOffToggle(parts[3]) {
+		return false
+	}
+	chatID, ok := parseNonZeroInt64(parts[4])
+	if !ok {
+		return false
+	}
+	a.toggle = parts[3]
+	a.chatID = chatID
+	return true
+}
+
+func encodeToggleAndChatID(a callbackAction) []string {
+	return []string{a.toggle, strconv.FormatInt(a.chatID, 10)}
+}
+
 func decodeResetScopeAt(idx int) func([]string, *callbackAction) bool {
 	return func(parts []string, a *callbackAction) bool {
 		scope := resetScope(parts[idx])
@@ -486,7 +502,7 @@ func validGroupLanguage(lang string) bool {
 	}
 }
 
-func validMemberTagToggle(toggle string) bool {
+func validOnOffToggle(toggle string) bool {
 	return toggle == "on" || toggle == "off"
 }
 
@@ -499,6 +515,10 @@ func validGroupGraceToggle(toggle string) bool {
 
 func viewerRefreshCallback() string {
 	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbRefresh}.String()
+}
+
+func viewerOpenCallback() string {
+	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbOpen}.String()
 }
 
 func creatorRefreshCallback() string {
@@ -587,6 +607,10 @@ func creatorGraceExecuteCallback(grace core.SubscriptionEndGrace) string {
 
 func creatorGroupMemberTagsExecuteCallback(chatID int64, toggle string) string {
 	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetMemberTags, toggle: toggle, chatID: chatID}.String()
+}
+
+func creatorGroupJoinAlertsExecuteCallback(chatID int64, toggle string) string {
+	return callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetJoinAlerts, toggle: toggle, chatID: chatID}.String()
 }
 
 func groupRegisterPolicyCallback(chatID int64, threadID int, policy core.GroupPolicy) string {

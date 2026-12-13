@@ -527,6 +527,8 @@ func summarizeHTTPHandler(expr string) string {
 		return "WebAppGroupLanguage"
 	case strings.Contains(expr, "WebAppGroupMemberTags"):
 		return "WebAppGroupMemberTags"
+	case strings.Contains(expr, "WebAppGroupJoinAlerts"):
+		return "WebAppGroupJoinAlerts"
 	case strings.Contains(expr, "WebAppGroupGrace"):
 		return "WebAppGroupGrace"
 	case strings.Contains(expr, "WebAppGroupUnregister"):

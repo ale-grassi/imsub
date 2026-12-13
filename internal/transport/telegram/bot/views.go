@@ -221,13 +221,20 @@ func buildSubscriptionStartView(lang string, identity core.UserIdentity, broadca
 
 func buildSubscriptionNoticeView(textHTML, lang, broadcasterLogin string) sharedView {
 	emoji, title, bodyHTML := splitScreenText(textHTML)
+	actions := make([]ui.ActionGroup, 0, 2)
+	if subGroup := subscribeActionGroup(lang, broadcasterLogin); len(subGroup.Items) > 0 {
+		actions = append(actions, subGroup)
+	}
+	actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{
+		creatorIconActionItem(i18n.Translate(lang, btnOpenViewerDashboard), viewerOpenCallback(), iconRefresh),
+	}})
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Header: ui.HeaderSection{
 			Emoji:    emoji,
 			Title:    title,
 			BodyHTML: ui.TrustedHTML(bodyHTML),
 		},
-		Actions: []ui.ActionGroup{subscribeActionGroup(lang, broadcasterLogin)},
+		Actions: actions,
 	}))
 }
 
@@ -246,7 +253,14 @@ func subscribeActionGroup(lang, broadcasterLogin string) ui.ActionGroup {
 }
 
 func buildGroupBotRemovedOwnerView(lang, groupName string) sharedView {
-	return sharedScreenViewFromHTML(ui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupBotRemovedOwnerDM), html.EscapeString(groupName))), nil, nil, false)
+	linkBtn := creatorIconActionItem(i18n.Translate(lang, btnLinkGroup), creatorLinkGroupOpenCallback(), iconGroupItem)
+	linkBtn.Style = ui.StylePrimary
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupBotRemovedOwnerDM), html.EscapeString(groupName))),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{linkBtn}}},
+		nil,
+		true,
+	)
 }
 
 func joinNonEmptyLines(lines ...string) string {

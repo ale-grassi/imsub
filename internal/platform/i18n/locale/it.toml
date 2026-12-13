@@ -58,6 +58,19 @@ other = "Rimuovi bannati"
 [btn_open_settings_app]
 other = "⚙️ Apri app impostazioni"
 
+[btn_menu_settings]
+description = "Short Telegram chat menu button label for registered creators"
+other = "Impostazioni"
+
+[btn_open_group_settings]
+other = "Apri impostazioni gruppo"
+
+[btn_join_alerts_enable]
+other = "Attiva avvisi admin all'ingresso"
+
+[btn_join_alerts_disable]
+other = "Disattiva avvisi admin all'ingresso"
+
 [btn_grace_period_off]
 other = "Rimuovi subito"
 
@@ -374,6 +387,10 @@ other = "Lingua attuale"
 description = "Details label for the member tag sync state"
 other = "Tag membri"
 
+[label_admin_join_alerts]
+description = "Details label for per-group ephemeral admin join alerts"
+other = "Avvisi admin all'ingresso"
+
 [label_current_grace]
 description = "Details label for the group's effective subscription-end grace period"
 other = "Periodo di grazia"
@@ -420,6 +437,14 @@ other = "Attivata"
 [creator_group_member_tags_state_off]
 description = "State label meaning member tag sync is disabled"
 other = "Disattivata"
+
+[creator_group_join_alerts_state]
+description = "State label meaning per-group admin join alerts are enabled"
+other = "Attivi"
+
+[creator_group_join_alerts_state_off]
+description = "State label meaning per-group admin join alerts are disabled"
+other = "Disattivati"
 
 # Body
 [creator_group_member_tags_body]
@@ -573,6 +598,14 @@ other = "✅ <b>Sincronizzazione tag membri attivata</b>\n\nImSub sta sincronizz
 [creator_group_member_tags_disable_notice_html]
 description = "Success notice after disabling member tag sync"
 other = "✅ <b>Sincronizzazione tag membri disattivata</b>\n\nImSub sta rimuovendo i tag che aveva scritto in questo gruppo."
+
+[creator_group_join_alerts_on_notice_html]
+description = "Success notice after enabling per-group admin join alerts"
+other = "✅ <b>Avvisi admin all'ingresso attivati</b>\n\nGli admin del gruppo riceveranno avvisi privati nel gruppo quando entrano membri non verificati."
+
+[creator_group_join_alerts_off_notice_html]
+description = "Success notice after disabling per-group admin join alerts"
+other = "✅ <b>Avvisi admin all'ingresso disattivati</b>\n\nGli admin del gruppo non riceveranno più avvisi nel gruppo sugli ingressi non verificati (i membri in ingresso continuano a ricevere gli avvisi di verifica)."
 
 [creator_registered_links]
 description = "Footer copy explaining where subscribers can find the bot entry links"

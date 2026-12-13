@@ -53,7 +53,7 @@ MEMBERS: 100:creator, 200:left, 999:administrator
   imsub:creators (set) = [tw-alice]
   imsub:eventmsg:sandbox-es-1 (string) = 1
   imsub:eventmsg:sandbox-es-3 (string) = 1
-  imsub:group:-1001 (hash) = {chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=observe, registered_at=2026-03-11T10:00:00Z, subscription_end_grace_override=, updated_at=2026-03-11T10:00:00Z}
+  imsub:group:-1001 (hash) = {admin_join_alerts_disabled=0, chat_id=-1001, creator_id=tw-alice, group_name=VIP Lounge, language=en, member_tag_sync_enabled=0, policy=observe, registered_at=2026-03-11T10:00:00Z, subscription_end_grace_override=, updated_at=2026-03-11T10:00:00Z}
   imsub:groups (set) = [-1001]
   imsub:groups:by_creator:tw-alice (set) = [-1001]
   imsub:twitch_to_tg:tw-bob (string) = 200

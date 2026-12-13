@@ -104,14 +104,14 @@ func (c *Bot) webAppURL() string {
 // ResetCreatorMenuButton restores a private chat's menu button back to the
 // standard Commands menu after a creator setup is deleted.
 func (c *Bot) ResetCreatorMenuButton(ctx context.Context, telegramUserID int64) {
-	c.syncCreatorMenuButton(ctx, telegramUserID, false)
+	c.syncCreatorMenuButton(ctx, telegramUserID, "", false)
 }
 
 // syncCreatorMenuButton sets the private-chat menu button to the Creator
 // Settings Mini App for registered creators, or restores the default Commands
 // menu button when a creator unlinks via /reset. Global viewers keep the
 // standard Commands menu button.
-func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, enabled bool) {
+func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, lang string, enabled bool) {
 	if c == nil || c.tg == nil || telegramUserID <= 0 {
 		return
 	}
@@ -119,6 +119,7 @@ func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, e
 	if enabled && webAppURL == "" {
 		return
 	}
+	menuLabel := i18n.Translate(lang, btnMenuSettings)
 	c.runBackground(context.WithoutCancel(ctx), func(bgCtx context.Context) {
 		menuCtx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
 		defer cancel()
@@ -131,7 +132,7 @@ func (c *Bot) syncCreatorMenuButton(ctx context.Context, telegramUserID int64, e
 		if enabled {
 			button = &telego.MenuButtonWebApp{
 				Type: telego.ButtonTypeWebApp,
-				Text: "Settings",
+				Text: menuLabel,
 				WebApp: telego.WebAppInfo{
 					URL: webAppURL,
 				},
@@ -577,7 +578,11 @@ type callbackExecution struct {
 func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution) callbackFeedback {
 	switch exec.action.domain {
 	case callbackDomainViewer:
-		return callbackNoAckAfterRender(c.handleViewerStart(ctx, exec.userID, exec.editMsgID, exec.lang))
+		editMsgID := exec.editMsgID
+		if exec.action.verb == callbackVerbOpen {
+			editMsgID = 0
+		}
+		return callbackNoAckAfterRender(c.handleViewerStart(ctx, exec.userID, editMsgID, exec.lang))
 	case callbackDomainCreator:
 		return c.handleCreatorCallback(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
 	case callbackDomainGroup:

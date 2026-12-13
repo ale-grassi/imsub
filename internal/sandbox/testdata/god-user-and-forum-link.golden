@@ -39,7 +39,7 @@ MEMBERS: 100:creator, 999:administrator
   imsub:creator:by_owner:100 (set) = [tw-alice]
   imsub:creator:tw-alice (hash) = {access_token=access-<TOK>, auth_error_code=, auth_status=healthy, auth_status_changed_at=2026-03-11T10:00:00Z, blocklist_sync_enabled=0, granted_scopes=channel:read:subscriptions,moderation:read,channel:moderate, id=tw-alice, last_subscriber_sync_at=2026-03-11T10:00:00Z, owner_telegram_id=100, refresh_token=refresh-<TOK>, subscription_end_grace=off, twitch_display_name=AliceTV, twitch_login=alice_tv, updated_at=2026-03-11T10:00:00Z}
   imsub:creators (set) = [tw-alice]
-  imsub:group:-1003 (hash) = {chat_id=-1003, creator_id=tw-alice, group_name=Creator Forum, language=en, member_tag_sync_enabled=0, policy=observe, registered_at=2026-03-11T10:00:00Z, registration_thread_id=42, subscription_end_grace_override=, updated_at=2026-03-11T10:00:00Z}
+  imsub:group:-1003 (hash) = {admin_join_alerts_disabled=0, chat_id=-1003, creator_id=tw-alice, group_name=Creator Forum, language=en, member_tag_sync_enabled=0, policy=observe, registered_at=2026-03-11T10:00:00Z, registration_thread_id=42, subscription_end_grace_override=, updated_at=2026-03-11T10:00:00Z}
   imsub:group:tracked:-1003 (set) = [777]
   imsub:groups (set) = [-1003]
   imsub:groups:by_creator:tw-alice (set) = [-1003]

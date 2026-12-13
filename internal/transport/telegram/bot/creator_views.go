@@ -59,9 +59,14 @@ func buildCreatorPromptView(lang, authURL string, reconnect bool) sharedView {
 }
 
 func buildCreatorUnlinkedCleanedUpView(lang, creatorLabel string) sharedView {
-	return sharedView{
-		text: fmt.Sprintf(i18n.Translate(lang, msgCreatorUnlinkedCleanedUp), html.EscapeString(creatorLabel)),
-	}
+	setupBtn := creatorIconActionItem(i18n.Translate(lang, btnRegisterCreatorOpen), creatorMenuCallback(), iconGroupItem)
+	setupBtn.Style = ui.StylePrimary
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgCreatorUnlinkedCleanedUp), html.EscapeString(creatorLabel))),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{setupBtn}}},
+		nil,
+		true,
+	)
 }
 
 func buildCreatorReconnectFinalWarningView(lang, creatorLabel string, groupNames []string, remainingDays int, authURL string) sharedView {
@@ -90,13 +95,18 @@ func buildCreatorReconnectCleanedUpView(lang, creatorLabel string, groupNames []
 	if strings.TrimSpace(groupList) == "" {
 		groupList = "-"
 	}
-	return sharedView{
-		text: fmt.Sprintf(
+	setupBtn := creatorIconActionItem(i18n.Translate(lang, btnRegisterCreatorOpen), creatorMenuCallback(), iconGroupItem)
+	setupBtn.Style = ui.StylePrimary
+	return sharedScreenViewFromHTML(
+		ui.TrustedHTML(fmt.Sprintf(
 			i18n.Translate(lang, msgCreatorReconnectCleanedUp),
 			html.EscapeString(creatorLabel),
 			html.EscapeString(groupList),
-		),
-	}
+		)),
+		[]ui.ActionGroup{{Items: []ui.ActionItem{setupBtn}}},
+		nil,
+		true,
+	)
 }
 
 func buildCreatorLinkGroupPromptView(lang string) sharedView {
@@ -262,16 +272,28 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL, notice s
 	managedGroupsBody := CreatorGroupLines(lang, groups)
 	detailItems := creatorStatusDetailItems(lang, creator, status, isActive)
 
-	actions := make([]ui.ActionGroup, 0, 5)
-	if strings.TrimSpace(reconnectURL) != "" {
-		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{{
-			Kind:        ui.ActionKindURL,
-			Label:       i18n.Translate(lang, "btn_reconnect_creator"),
-			Target:      reconnectURL,
-			IconEmojiID: iconExternalLink,
-			Style:       ui.StylePrimary,
-			Available:   true,
-		}}})
+	actions := make([]ui.ActionGroup, 0, 7)
+	if trimmedReconnectURL := strings.TrimSpace(reconnectURL); trimmedReconnectURL != "" {
+		actions = append(actions,
+			ui.ActionGroup{Items: []ui.ActionItem{{
+				Kind:        ui.ActionKindURL,
+				Label:       i18n.Translate(lang, "btn_reconnect_creator"),
+				Target:      trimmedReconnectURL,
+				IconEmojiID: iconExternalLink,
+				Style:       ui.StylePrimary,
+				Available:   true,
+			}}},
+			ui.ActionGroup{Items: []ui.ActionItem{{
+				Kind:      ui.ActionKindCopy,
+				Label:     i18n.Translate(lang, btnCopyAuthLink),
+				Target:    trimmedReconnectURL,
+				Available: true,
+			}}},
+		)
+	} else if status.Auth == core.CreatorAuthReconnectRequired {
+		reconnectBtn := creatorIconActionItem(i18n.Translate(lang, "btn_reconnect_creator"), creatorReconnectCallback(), iconRefresh)
+		reconnectBtn.Style = ui.StylePrimary
+		actions = append(actions, ui.ActionGroup{Items: []ui.ActionItem{reconnectBtn}})
 	}
 
 	if len(groups) == 0 {
@@ -346,12 +368,17 @@ func buildCreatorStatusView(lang, reconnectURL, botUsername, webAppURL, notice s
 	}
 	bodySections[0].TextHTML = ui.TrustedHTML(managedGroupsBody)
 
+	headerEmoji := "✅"
+	if status.Auth == core.CreatorAuthReconnectRequired {
+		headerEmoji = "⚠️"
+	}
+
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
 		Rich:           true,
 		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			NoticeHTML: ui.TrustedHTML(notice),
-			Emoji:      "✅",
+			Emoji:      headerEmoji,
 			Title:      i18n.Translate(lang, msgCreatorRegisteredTitle),
 			BodyHTML:   ui.TrustedHTML(i18n.Translate(lang, msgCreatorRegisteredBody)),
 		},
@@ -464,12 +491,14 @@ func buildCreatorGroupSettingsView(lang string, creator core.Creator, group core
 			{Label: i18n.Translate(lang, labelCurrentPolicy) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupPolicyValue(lang, group.Policy))},
 			{Label: i18n.Translate(lang, labelCurrentLanguage) + ":", ValueHTML: ui.EscapeHTML(formatGroupLanguageValue(lang, group.Language))},
 			{Label: i18n.Translate(lang, labelMemberTags) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupMemberTagsState(lang, group.MemberTagSyncEnabled))},
+			{Label: i18n.Translate(lang, labelAdminJoinAlerts) + ":", ValueHTML: ui.EscapeHTML(formatCreatorGroupJoinAlertsState(lang, group.AdminJoinAlertsEnabled()))},
 			{Label: i18n.Translate(lang, labelCurrentGrace) + ":", ValueHTML: ui.EscapeHTML(formatGroupGraceValue(lang, group, creator))},
 		}},
 		Actions: []ui.ActionGroup{
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupPolicy), creatorGroupPolicyOpenCallback(group.ChatID), iconPolicyShield)}},
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupLanguage), creatorGroupLanguageOpenCallback(group.ChatID), iconLanguage)}},
 			{Items: []ui.ActionItem{creatorGroupMemberTagActionItem(lang, group)}},
+			{Items: []ui.ActionItem{creatorGroupJoinAlertsActionItem(lang, group)}},
 			{Items: []ui.ActionItem{creatorIconActionItem(i18n.Translate(lang, btnChangeGroupGrace), creatorGroupGraceOpenCallback(group.ChatID), iconPolicyGrace)}},
 			{Items: []ui.ActionItem{creatorDangerActionItem(i18n.Translate(lang, btnUnregisterGroup), creatorGroupConfirmCallback(group.ChatID), iconUnlink)}},
 		},
@@ -501,16 +530,16 @@ func buildCreatorGroupGracePickerView(lang string, creator core.Creator, group c
 }
 
 const (
-	memberTagToggleOn  = "on"
-	memberTagToggleOff = "off"
+	toggleOn  = "on"
+	toggleOff = "off"
 )
 
 func buildCreatorGroupMemberTagsConfirmView(lang string, group core.ManagedGroup, notice string) sharedView {
 	groupLabel := singleManagedGroupLabel(group)
-	toggle := memberTagToggleOn
+	toggle := toggleOn
 	buttonKey := btnMemberTagSyncEnable
 	if group.MemberTagSyncEnabled {
-		toggle = memberTagToggleOff
+		toggle = toggleOff
 		buttonKey = btnMemberTagSyncDisable
 	}
 	requirements := []ui.RequirementItem(nil)
@@ -673,12 +702,27 @@ func creatorGroupedActionItem(label, callback string) ui.ActionItem {
 }
 
 func creatorGroupMemberTagActionItem(lang string, group core.ManagedGroup) ui.ActionItem {
-	toggle := memberTagToggleOn
+	toggle := toggleOn
 	if group.MemberTagSyncEnabled {
-		toggle = memberTagToggleOff
+		toggle = toggleOff
 	}
 	item := creatorIconActionItem(groupMemberTagButtonText(lang, group.MemberTagSyncEnabled), creatorGroupMemberTagsExecuteCallback(group.ChatID, toggle), iconMemberTags)
 	if group.MemberTagSyncEnabled {
+		item.Style = ui.StyleSuccess
+	}
+	return item
+}
+
+func creatorGroupJoinAlertsActionItem(lang string, group core.ManagedGroup) ui.ActionItem {
+	enabled := group.AdminJoinAlertsEnabled()
+	toggle := toggleOn
+	labelKey := btnJoinAlertsEnable
+	if enabled {
+		toggle = toggleOff
+		labelKey = btnJoinAlertsDisable
+	}
+	item := creatorIconActionItem(i18n.Translate(lang, labelKey), creatorGroupJoinAlertsExecuteCallback(group.ChatID, toggle), iconManage)
+	if enabled {
 		item.Style = ui.StyleSuccess
 	}
 	return item
@@ -702,6 +746,13 @@ func formatCreatorGroupMemberTagsState(lang string, enabled bool) string {
 		return i18n.Translate(lang, msgCreatorGroupMemberTagsState)
 	}
 	return i18n.Translate(lang, msgCreatorGroupMemberTagsOffState)
+}
+
+func formatCreatorGroupJoinAlertsState(lang string, enabled bool) string {
+	if enabled {
+		return i18n.Translate(lang, msgCreatorGroupJoinAlertsState)
+	}
+	return i18n.Translate(lang, msgCreatorGroupJoinAlertsOffState)
 }
 
 func groupMemberTagButtonText(lang string, enabled bool) string {

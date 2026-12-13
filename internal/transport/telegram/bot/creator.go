@@ -40,6 +40,10 @@ const (
 	msgCreatorGroupMemberTagsEnableNotice  = "creator_group_member_tags_enable_notice_html"
 	msgCreatorGroupMemberTagsDisableNotice = "creator_group_member_tags_disable_notice_html"
 	msgCreatorGroupMemberTagsNeedTags      = "creator_group_member_tags_need_tags_html"
+	msgCreatorGroupJoinAlertsState         = "creator_group_join_alerts_state"
+	msgCreatorGroupJoinAlertsOffState      = "creator_group_join_alerts_state_off"
+	msgCreatorGroupJoinAlertsOnNotice      = "creator_group_join_alerts_on_notice_html"
+	msgCreatorGroupJoinAlertsOffNotice     = "creator_group_join_alerts_off_notice_html"
 	msgCreatorGraceEnabled                 = "creator_grace_enabled"
 	msgCreatorGraceDisabled                = "creator_grace_disabled"
 	msgCreatorGraceUpdated                 = "creator_grace_updated"
@@ -76,6 +80,7 @@ const (
 	labelGroup                        = "label_group"
 	labelCurrentPolicy                = "label_current_policy"
 	labelMemberTags                   = "label_member_tags"
+	labelAdminJoinAlerts              = "label_admin_join_alerts"
 	labelCurrentSetting               = "label_current_setting"
 	labelNewPolicy                    = "label_new_policy"
 	labelAccount                      = "label_account"
@@ -177,6 +182,8 @@ func (c *Bot) handleCreatorCallback(ctx context.Context, userID int64, editMsgID
 			return callbackNoAckAfterRender(c.executeCreatorGroupGraceUpdate(ctx, userID, editMsgID, lang, action.chatID, action.toggle))
 		case creatorCallbackTargetMemberTags:
 			return callbackNoAckAfterRender(c.executeCreatorGroupMemberTagsUpdate(ctx, userID, editMsgID, lang, action.chatID, action.toggle))
+		case creatorCallbackTargetJoinAlerts:
+			return callbackNoAckAfterRender(c.executeCreatorGroupJoinAlertsUpdate(ctx, userID, editMsgID, lang, action.chatID, action.toggle))
 		case creatorCallbackTargetBlocklist:
 			return callbackNoAckAfterRender(c.toggleCreatorBlocklist(ctx, userID, editMsgID, lang))
 		case creatorCallbackTargetGrace:
@@ -270,13 +277,8 @@ func (c *Bot) replyCreatorStatus(ctx context.Context, telegramUserID int64, edit
 		if err != nil {
 			c.log().Warn("creatorReconnectURL failed", "telegram_user_id", telegramUserID, "creator_id", res.Creator.ID, "error", err)
 		}
-		if err == nil {
-			view := buildCreatorPromptView(lang, reconnectURL, true)
-			c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
-			return
-		}
 	}
-	c.syncCreatorMenuButton(ctx, telegramUserID, true)
+	c.syncCreatorMenuButton(ctx, telegramUserID, lang, true)
 	view := buildCreatorStatusView(lang, reconnectURL, c.BotUsername(ctx), c.webAppURL(), "", res.Creator, res.Status, res.Groups)
 
 	if editMsgID != 0 {
@@ -323,7 +325,6 @@ func (c *Bot) HandleCreatorOAuthCallback(ctx context.Context, code string, paylo
 	if payload.PromptMessageID != 0 {
 		c.deleteMessage(ctx, payload.TelegramUserID, payload.PromptMessageID)
 	}
-	c.syncCreatorMenuButton(ctx, payload.TelegramUserID, true)
 	c.replyCreatorStatus(ctx, payload.TelegramUserID, 0, lang)
 	return res.ResultLabel, res.BroadcasterDisplayName, nil
 }
@@ -617,14 +618,10 @@ func (c *Bot) replyCreatorStatusWithNotice(ctx context.Context, telegramUserID i
 	}
 	reconnectURL := ""
 	if res.Status.Auth == core.CreatorAuthReconnectRequired {
-		reconnectURL, _ = c.creatorReconnectURL(ctx, telegramUserID, lang)
-		if reconnectURL != "" {
-			view := buildCreatorPromptView(lang, reconnectURL, true)
-			if strings.TrimSpace(notice) != "" {
-				view.text = notice + "\n\n" + view.text
-			}
-			c.reply(ctx, telegramUserID, editMsgID, view.text, &view.opts)
-			return view.text
+		var reconnectErr error
+		reconnectURL, reconnectErr = c.creatorReconnectURL(ctx, telegramUserID, lang)
+		if reconnectErr != nil {
+			c.log().Warn("creatorReconnectURL failed", "telegram_user_id", telegramUserID, "creator_id", res.Creator.ID, "error", reconnectErr)
 		}
 	}
 	view := buildCreatorStatusView(lang, reconnectURL, c.BotUsername(ctx), c.webAppURL(), notice, res.Creator, res.Status, res.Groups)

@@ -1315,8 +1315,8 @@ func TestRegisterTelegramHandlersChatMemberJoinKicksObservedUnverifiedUserWhenPo
 		},
 	})
 
-	// Expect ban + unban + best-effort DM to 702 + getChatAdministrators + ephemeral admin notice to 77.
-	h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember", "sendMessage", "getChatAdministrators", "sendMessage")
+	// Expect ban + unban + getMe (for Verify deep link) + best-effort DM to 702 + getChatAdministrators + ephemeral admin notice to 77.
+	h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember", "getMe", "sendMessage", "getChatAdministrators", "sendMessage")
 	var lastBody map[string]any
 	if err := json.Unmarshal(h.caller.lastSendMessageBody(), &lastBody); err != nil {
 		t.Fatalf("json.Unmarshal(admin notice) error = %v", err)
@@ -2175,4 +2175,333 @@ func TestRegisterTelegramHandlersCreatorLinkRetryFlow(t *testing.T) {
 			t.Fatalf("editMessageText body = %s, want taken-by-other notice", editBody)
 		}
 	})
+}
+
+func TestRegisterTelegramHandlersChatMemberJoinSkipsAdminAlertsWhenDisabled(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.caller.setChatAdministrators(json.RawMessage(`[
+		{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}}
+	]`))
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:                  -10094,
+		CreatorID:               "creator-1",
+		GroupName:               "Quiet VIP",
+		Policy:                  core.GroupPolicyObserve,
+		AdminJoinAlertsDisabled: true,
+	})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 143,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10094, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 705, IsBot: false},
+			OldChatMember: &telego.ChatMemberLeft{
+				Status: telego.MemberStatusLeft,
+				User:   telego.User{ID: 705, IsBot: false},
+			},
+			NewChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 705, IsBot: false},
+			},
+		},
+	})
+
+	// Expect only getMe + joining user's ephemeral notice; NO getChatAdministrators or admin sendMessage!
+	h.caller.assertExactMethods(t, "getMe", "sendMessage")
+	var body map[string]any
+	if err := json.Unmarshal(h.caller.lastSendMessageBody(), &body); err != nil {
+		t.Fatalf("json.Unmarshal(user notice) error = %v", err)
+	}
+	eph, ok := body["ephemeral_message_parameters"].(map[string]any)
+	if !ok || eph["receiver_user_id"] != float64(705) {
+		t.Fatalf("user notice ephemeral = %#v, want receiver_user_id=705", body["ephemeral_message_parameters"])
+	}
+}
+
+func TestRegisterTelegramHandlersCreatorJoinAlertsCallbackTogglesFlag(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.store.setOwnedCreator(core.Creator{ID: "creator-1", TwitchLogin: "streamer", OwnerTelegramID: 77})
+	h.store.setManagedGroup(core.ManagedGroup{ChatID: -10095, CreatorID: "creator-1", GroupName: "VIP", Policy: core.GroupPolicyObserve})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 144,
+		CallbackQuery: &telego.CallbackQuery{
+			ID:   "cb-alerts-off",
+			Data: creatorGroupJoinAlertsExecuteCallback(-10095, "off"),
+			From: telego.User{ID: 77, LanguageCode: "en"},
+			Message: &telego.Message{
+				MessageID: 91,
+				Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			},
+		},
+	})
+
+	group, ok, err := h.store.ManagedGroupByChatID(t.Context(), -10095)
+	if err != nil || !ok || !group.AdminJoinAlertsDisabled {
+		t.Fatalf("ManagedGroupByChatID after off = (%+v, %t, %v), want AdminJoinAlertsDisabled=true", group, ok, err)
+	}
+	if editBody := string(h.caller.lastEditMessageBody()); !strings.Contains(editBody, "Admin join alerts disabled") || !strings.Contains(editBody, "creator:exec:join_alerts:on:-10095") {
+		t.Fatalf("editMessageText body = %s, want disabled notice and enable callback", editBody)
+	}
+
+	// Re-enable ("on" direction).
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 1441,
+		CallbackQuery: &telego.CallbackQuery{
+			ID:   "cb-alerts-on",
+			Data: creatorGroupJoinAlertsExecuteCallback(-10095, "on"),
+			From: telego.User{ID: 77, LanguageCode: "en"},
+			Message: &telego.Message{
+				MessageID: 91,
+				Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			},
+		},
+	})
+	group, ok, err = h.store.ManagedGroupByChatID(t.Context(), -10095)
+	if err != nil || !ok || group.AdminJoinAlertsDisabled {
+		t.Fatalf("ManagedGroupByChatID after on = (%+v, %t, %v), want AdminJoinAlertsDisabled=false", group, ok, err)
+	}
+	if editBody := string(h.caller.lastEditMessageBody()); !strings.Contains(editBody, "Admin join alerts enabled") || !strings.Contains(editBody, "creator:exec:join_alerts:off:-10095") {
+		t.Fatalf("editMessageText body = %s, want enabled notice and disable callback", editBody)
+	}
+
+	// Forged callback from non-owner must not mutate the group.
+	h.store.setOwnedCreator(core.Creator{ID: "creator-other", TwitchLogin: "other", OwnerTelegramID: 888})
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 1442,
+		CallbackQuery: &telego.CallbackQuery{
+			ID:   "cb-alerts-forged",
+			Data: creatorGroupJoinAlertsExecuteCallback(-10095, "off"),
+			From: telego.User{ID: 888, LanguageCode: "en"},
+			Message: &telego.Message{
+				MessageID: 92,
+				Chat:      telego.Chat{ID: 888, Type: telego.ChatTypePrivate},
+			},
+		},
+	})
+	group, ok, err = h.store.ManagedGroupByChatID(t.Context(), -10095)
+	if err != nil || !ok || group.AdminJoinAlertsDisabled {
+		t.Fatalf("ManagedGroupByChatID after forged callback = (%+v, %t, %v), want unchanged AdminJoinAlertsDisabled=false", group, ok, err)
+	}
+}
+
+func TestRegisterTelegramHandlersMyChatMemberCompromisedPermissionsSendsAdminEphemeralAndOwnerDM(t *testing.T) {
+	t.Parallel()
+
+	t.Run("owner_dm_and_admin_ephemerals", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.controller.cfg.WebAppPath = "/app/creator"
+		h.caller.setChatAdministrators(json.RawMessage(`[
+			{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}},
+			{"status":"administrator","user":{"id":88,"is_bot":false,"first_name":"Mod"}},
+			{"status":"administrator","user":{"id":999,"is_bot":true,"first_name":"ImSub"}}
+		]`))
+		h.store.setOwnedCreator(core.Creator{ID: "creator-1", TwitchLogin: "streamer", OwnerTelegramID: 77})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:               -10096,
+			CreatorID:            "creator-1",
+			GroupName:            "VIP",
+			Policy:               core.GroupPolicyObserve,
+			RegistrationThreadID: 44,
+		})
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 145,
+			MyChatMember: &telego.ChatMemberUpdated{
+				Chat: telego.Chat{ID: -10096, Type: telego.ChatTypeSupergroup, Title: "VIP"},
+				From: telego.User{ID: 77, LanguageCode: "en"},
+				OldChatMember: &telego.ChatMemberAdministrator{
+					Status:             telego.MemberStatusAdministrator,
+					User:               telego.User{ID: 999, IsBot: true},
+					CanInviteUsers:     true,
+					CanRestrictMembers: true,
+				},
+				NewChatMember: &telego.ChatMemberAdministrator{
+					Status:             telego.MemberStatusAdministrator,
+					User:               telego.User{ID: 999, IsBot: true},
+					CanInviteUsers:     true,
+					CanRestrictMembers: false,
+				},
+			},
+		})
+
+		// Expect owner DM + getChatAdministrators + 2 strict-ephemeral admin notices (zero public group posts).
+		h.caller.assertExactMethods(t, "sendMessage", "getChatAdministrators", "sendMessage", "sendMessage")
+		h.caller.mu.Lock()
+		bodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendMessage"]...)
+		h.caller.mu.Unlock()
+		if len(bodies) != 3 {
+			t.Fatalf("sendMessage count = %d, want 3", len(bodies))
+		}
+		var dm map[string]any
+		if err := json.Unmarshal(bodies[0], &dm); err != nil {
+			t.Fatalf("unmarshal owner DM: %v", err)
+		}
+		if dm["chat_id"] != float64(77) {
+			t.Fatalf("owner DM chat_id = %v, want 77", dm["chat_id"])
+		}
+		if !strings.Contains(string(bodies[0]), "creator:pick:group:-10096") || !strings.Contains(string(bodies[0]), "?group=-10096") {
+			t.Fatalf("owner DM = %s, want Open group settings callback and Settings App ?group=-10096 link", bodies[0])
+		}
+		for i := 1; i <= 2; i++ {
+			var msg map[string]any
+			if err := json.Unmarshal(bodies[i], &msg); err != nil {
+				t.Fatalf("unmarshal admin msg[%d]: %v", i, err)
+			}
+			if msg["chat_id"] != float64(-10096) || msg["message_thread_id"] != float64(44) {
+				t.Fatalf("admin msg[%d] chat/thread = (%v,%v), want (-10096, 44)", i, msg["chat_id"], msg["message_thread_id"])
+			}
+			if _, ok := msg["ephemeral_message_parameters"].(map[string]any); !ok {
+				t.Fatalf("admin msg[%d] missing ephemeral_message_parameters: %s", i, bodies[i])
+			}
+		}
+	})
+
+	t.Run("admin_lookup_error_still_sends_owner_dm_without_public_spam", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.caller.setMethodError("getChatAdministrators", errors.New("telegram timeout"))
+		h.store.setOwnedCreator(core.Creator{ID: "creator-1", TwitchLogin: "streamer", OwnerTelegramID: 77})
+		h.store.setManagedGroup(core.ManagedGroup{ChatID: -10098, CreatorID: "creator-1", GroupName: "VIP", Policy: core.GroupPolicyObserve})
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 1451,
+			MyChatMember: &telego.ChatMemberUpdated{
+				Chat: telego.Chat{ID: -10098, Type: telego.ChatTypeSupergroup, Title: "VIP"},
+				From: telego.User{ID: 77, LanguageCode: "en"},
+				OldChatMember: &telego.ChatMemberAdministrator{
+					Status:             telego.MemberStatusAdministrator,
+					User:               telego.User{ID: 999, IsBot: true},
+					CanInviteUsers:     true,
+					CanRestrictMembers: true,
+				},
+				NewChatMember: &telego.ChatMemberAdministrator{
+					Status:             telego.MemberStatusAdministrator,
+					User:               telego.User{ID: 999, IsBot: true},
+					CanInviteUsers:     false,
+					CanRestrictMembers: true,
+				},
+			},
+		})
+
+		h.caller.assertExactMethods(t, "sendMessage", "getChatAdministrators")
+	})
+
+	t.Run("admin_lookup_error_without_owner_falls_back_to_group_post", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.caller.setMethodError("getChatAdministrators", errors.New("telegram timeout"))
+		h.store.setManagedGroup(core.ManagedGroup{ChatID: -10099, CreatorID: "missing-creator", GroupName: "VIP", Policy: core.GroupPolicyObserve})
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 1452,
+			MyChatMember: &telego.ChatMemberUpdated{
+				Chat: telego.Chat{ID: -10099, Type: telego.ChatTypeSupergroup, Title: "VIP"},
+				From: telego.User{ID: 77, LanguageCode: "en"},
+				OldChatMember: &telego.ChatMemberAdministrator{
+					Status:             telego.MemberStatusAdministrator,
+					User:               telego.User{ID: 999, IsBot: true},
+					CanInviteUsers:     true,
+					CanRestrictMembers: true,
+				},
+				NewChatMember: &telego.ChatMemberAdministrator{
+					Status:             telego.MemberStatusAdministrator,
+					User:               telego.User{ID: 999, IsBot: true},
+					CanInviteUsers:     false,
+					CanRestrictMembers: true,
+				},
+			},
+		})
+
+		h.caller.assertExactMethods(t, "getChatAdministrators", "sendMessage")
+		var msg map[string]any
+		if err := json.Unmarshal(h.caller.lastSendMessageBody(), &msg); err != nil {
+			t.Fatalf("unmarshal fallback group msg: %v", err)
+		}
+		if msg["chat_id"] != float64(-10099) {
+			t.Fatalf("fallback msg chat_id = %v, want -10099", msg["chat_id"])
+		}
+	})
+}
+
+func TestRegisterTelegramHandlersViewerOpenCallbackSendsNewMessagePreservingNotice(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.store.setViewerIdentity(core.UserIdentity{
+		TelegramUserID:    55,
+		TwitchUserID:      "tw-55",
+		TwitchLogin:       "viewer55",
+		TwitchDisplayName: "Viewer55",
+	})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 147,
+		CallbackQuery: &telego.CallbackQuery{
+			ID:   "cb-viewer-open",
+			Data: viewerOpenCallback(),
+			From: telego.User{ID: 55, LanguageCode: "en"},
+			Message: &telego.Message{
+				MessageID: 99,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+			},
+		},
+	})
+
+	if h.caller.lastEditMessageBody() != nil {
+		t.Fatalf("viewer:open edited notice in place (%s), want new message so notice is preserved", h.caller.lastEditMessageBody())
+	}
+	h.caller.mu.Lock()
+	richCount := len(h.caller.requestBodies["sendRichMessage"])
+	sendCount := len(h.caller.requestBodies["sendMessage"])
+	h.caller.mu.Unlock()
+	if richCount+sendCount != 1 {
+		t.Fatalf("send count = %d (rich=%d, plain=%d), want 1 new viewer dashboard message", richCount+sendCount, richCount, sendCount)
+	}
+}
+
+func TestRegisterTelegramHandlersCreatorReconnectRequiredShowsFullDashboardAndLocalizedMenuButton(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.controller.cfg.WebAppPath = "/app/creator"
+	h.store.setOwnedCreator(core.Creator{
+		ID:              "creator-1",
+		TwitchLogin:     "streamer",
+		OwnerTelegramID: 77,
+		AuthStatus:      core.CreatorAuthReconnectRequired,
+		AuthStatusAt:    time.Date(2026, time.March, 11, 9, 30, 0, 0, time.UTC),
+	})
+	h.store.setManagedGroup(core.ManagedGroup{ChatID: -10097, CreatorID: "creator-1", GroupName: "VIP", Policy: core.GroupPolicyObserve})
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 146,
+		Message: &telego.Message{
+			MessageID: 12,
+			Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+			From:      &telego.User{ID: 77, LanguageCode: "it"},
+			Text:      "/creator",
+		},
+	})
+
+	h.caller.mu.Lock()
+	menuBodies := append([]json.RawMessage(nil), h.caller.requestBodies["setChatMenuButton"]...)
+	richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+	h.caller.mu.Unlock()
+
+	if len(menuBodies) != 1 || !strings.Contains(string(menuBodies[0]), `"text":"Impostazioni"`) {
+		t.Fatalf("setChatMenuButton bodies = %s, want localized Italian Impostazioni label", menuBodies)
+	}
+	if len(richBodies) != 1 {
+		t.Fatalf("sendRichMessage count = %d, want 1 rich creator dashboard", len(richBodies))
+	}
+	dash := string(richBodies[0])
+	if !strings.Contains(dash, "Ricollega account creator") || !strings.Contains(dash, "Copia link di accesso") || !strings.Contains(dash, "creator:open:groups") || !strings.Contains(dash, "reset:open") {
+		t.Fatalf("creator dashboard during reconnect_required = %s, want Reconnect + Copy login link + Manage groups + Reset", dash)
+	}
 }

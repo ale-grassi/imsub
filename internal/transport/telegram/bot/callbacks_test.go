@@ -16,6 +16,7 @@ func TestParseCallbackAction(t *testing.T) {
 		ok   bool
 	}{
 		{name: "viewer refresh", in: "viewer:refresh", want: callbackAction{domain: callbackDomainViewer, verb: callbackVerbRefresh}, ok: true},
+		{name: "viewer open", in: "viewer:open", want: callbackAction{domain: callbackDomainViewer, verb: callbackVerbOpen}, ok: true},
 		{name: "creator refresh", in: "creator:refresh", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbRefresh}, ok: true},
 		{name: "creator reconnect", in: "creator:reconnect", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbReconnect}, ok: true},
 		{name: "creator menu", in: "creator:menu", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbMenu}, ok: true},
@@ -35,6 +36,7 @@ func TestParseCallbackAction(t *testing.T) {
 		{name: "creator execute group policy", in: "creator:exec:policy:grace_7d:123", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetPolicy, policy: core.GroupPolicyGraceWeek, chatID: 123}, ok: true},
 		{name: "creator execute group language", in: "creator:exec:language:it:123", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetLanguage, language: "it", chatID: 123}, ok: true},
 		{name: "creator execute member tags", in: "creator:exec:member_tags:on:123", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetMemberTags, toggle: "on", chatID: 123}, ok: true},
+		{name: "creator execute join alerts", in: "creator:exec:join_alerts:off:-1001", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetJoinAlerts, toggle: "off", chatID: -1001}, ok: true},
 		{name: "creator execute grace", in: "creator:exec:grace:48h", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbExecute, target: creatorCallbackTargetGrace, grace: core.SubscriptionEndGrace48h}, ok: true},
 		{name: "group pick policy", in: "group:pick:observe:-100", want: callbackAction{domain: callbackDomainGroup, verb: callbackVerbPick, policy: core.GroupPolicyObserve, chatID: -100}, ok: true},
 		{name: "group pick policy with thread", in: "group:pick:observe_warn:-100:321", want: callbackAction{domain: callbackDomainGroup, verb: callbackVerbPick, policy: core.GroupPolicyObserveWarn, chatID: -100, threadID: 321}, ok: true},
@@ -89,6 +91,7 @@ func TestAllCallbackBuildersRoundTrip(t *testing.T) {
 
 	built := []string{
 		viewerRefreshCallback(),
+		viewerOpenCallback(),
 		creatorRefreshCallback(),
 		creatorReconnectCallback(),
 		creatorManageGroupsCallback(),
@@ -109,6 +112,7 @@ func TestAllCallbackBuildersRoundTrip(t *testing.T) {
 		creatorBlocklistToggleCallback(),
 		creatorGraceExecuteCallback(core.SubscriptionEndGrace72h),
 		creatorGroupMemberTagsExecuteCallback(-1001, "on"),
+		creatorGroupJoinAlertsExecuteCallback(-1001, "off"),
 		groupRegisterPolicyCallback(-1001, 0, core.GroupPolicyObserve),
 		groupRegisterPolicyCallback(-1001, 42, core.GroupPolicyKick),
 		resetOpenCallback(),

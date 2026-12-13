@@ -16,6 +16,7 @@ type groupsStoreStub struct {
 	ownedCreatorFn       func(context.Context, int64) (core.Creator, bool, error)
 	groupByChatFn        func(context.Context, int64) (core.ManagedGroup, bool, error)
 	upsertFn             func(context.Context, core.ManagedGroup) error
+	updateJoinAlertsFn   func(context.Context, int64, bool) error
 	trackedMemberIDsFn   func(context.Context, int64) ([]int64, error)
 	createCleanupJobFn   func(context.Context, core.MemberCleanupJob) (core.MemberCleanupJob, error)
 	deleteManagedGroupFn func(context.Context, int64) error
@@ -31,6 +32,13 @@ func (s groupsStoreStub) ManagedGroupByChatID(ctx context.Context, chatID int64)
 
 func (s groupsStoreStub) UpsertManagedGroup(ctx context.Context, group core.ManagedGroup) error {
 	return s.upsertFn(ctx, group)
+}
+
+func (s groupsStoreStub) UpdateManagedGroupAdminJoinAlertsDisabled(ctx context.Context, chatID int64, disabled bool) error {
+	if s.updateJoinAlertsFn != nil {
+		return s.updateJoinAlertsFn(ctx, chatID, disabled)
+	}
+	return nil
 }
 
 func (s groupsStoreStub) ListTrackedGroupMemberIDs(ctx context.Context, chatID int64) ([]int64, error) {
@@ -250,6 +258,91 @@ func TestHandleGroupMemberTagsUpdated(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"updated"`) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
+}
+
+func TestHandleGroupJoinAlertsUpdatedAndNotOwner(t *testing.T) {
+	t.Parallel()
+
+	t.Run("updated", func(t *testing.T) {
+		t.Parallel()
+		var savedChatID int64
+		var savedDisabled bool
+		store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1"}, true)
+		store.updateJoinAlertsFn = func(_ context.Context, chatID int64, disabled bool) error {
+			savedChatID = chatID
+			savedDisabled = disabled
+			return nil
+		}
+		ctrl := newController(t, Dependencies{GroupJoinAlerts: usecase.NewGroupJoinAlertsUpdateUseCase(store, nil)})
+		req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/join-alerts", "-100", []byte(`{"enabled":false}`))
+		rec := httptest.NewRecorder()
+		ctrl.GroupJoinAlerts(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"updated"`) {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if savedChatID != -100 || !savedDisabled {
+			t.Fatalf("saved=(%d,%t), want (-100,true)", savedChatID, savedDisabled)
+		}
+	})
+
+	t.Run("unchanged", func(t *testing.T) {
+		t.Parallel()
+		store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1", AdminJoinAlertsDisabled: false}, true)
+		ctrl := newController(t, Dependencies{GroupJoinAlerts: usecase.NewGroupJoinAlertsUpdateUseCase(store, nil)})
+		req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/join-alerts", "-100", []byte(`{"enabled":true}`))
+		rec := httptest.NewRecorder()
+		ctrl.GroupJoinAlerts(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"unchanged"`) {
+			t.Fatalf("status=%d body=%s, want 200 unchanged", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("not_owner", func(t *testing.T) {
+		t.Parallel()
+		store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -200, CreatorID: "c2"}, true)
+		ctrl := newController(t, Dependencies{GroupJoinAlerts: usecase.NewGroupJoinAlertsUpdateUseCase(store, nil)})
+		req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-200/join-alerts", "-200", []byte(`{"enabled":false}`))
+		rec := httptest.NewRecorder()
+		ctrl.GroupJoinAlerts(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("not-owner status=%d body=%s, want 403", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("not_managed", func(t *testing.T) {
+		t.Parallel()
+		store := newTestGroupsStore("c1", core.ManagedGroup{}, false)
+		ctrl := newController(t, Dependencies{GroupJoinAlerts: usecase.NewGroupJoinAlertsUpdateUseCase(store, nil)})
+		req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-300/join-alerts", "-300", []byte(`{"enabled":false}`))
+		rec := httptest.NewRecorder()
+		ctrl.GroupJoinAlerts(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("not-managed status=%d body=%s, want 404", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("invalid_body", func(t *testing.T) {
+		t.Parallel()
+		store := newTestGroupsStore("c1", core.ManagedGroup{ChatID: -100, CreatorID: "c1"}, true)
+		ctrl := newController(t, Dependencies{GroupJoinAlerts: usecase.NewGroupJoinAlertsUpdateUseCase(store, nil)})
+		req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/join-alerts", "-100", []byte(`{not-json`))
+		rec := httptest.NewRecorder()
+		ctrl.GroupJoinAlerts(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid-body status=%d body=%s, want 400", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("service_unavailable", func(t *testing.T) {
+		t.Parallel()
+		ctrl := newController(t, Dependencies{})
+		req := requestWithChatID(t, http.MethodPut, "/app/creator/api/groups/-100/join-alerts", "-100", []byte(`{"enabled":false}`))
+		rec := httptest.NewRecorder()
+		ctrl.GroupJoinAlerts(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("unconfigured status=%d body=%s, want 503", rec.Code, rec.Body.String())
+		}
+	})
 }
 
 func TestHandleGroupUnregisterUnregistered(t *testing.T) {

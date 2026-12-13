@@ -39,24 +39,25 @@ type CreatorSummary struct {
 
 // GroupSummary describes a Telegram group and its ImSub management state.
 type GroupSummary struct {
-	ChatID            int64  `json:"chat_id"`
-	Title             string `json:"title"`
-	Type              string `json:"type"`
-	IsForum           bool   `json:"is_forum"`
-	Linked            bool   `json:"linked"`
-	CreatorID         string `json:"creator_id,omitempty"`
-	CreatorLogin      string `json:"creator_login,omitempty"`
-	OwnerTelegramID   int64  `json:"owner_telegram_id,omitempty"`
-	Policy            string `json:"policy,omitempty"`
-	Language          string `json:"language,omitempty"`
-	MemberTags        bool   `json:"member_tags"`
-	TrackedCount      int    `json:"tracked_count"`
-	UntrackedCount    int    `json:"untracked_count"`
-	ActiveMemberCount int    `json:"active_member_count"`
-	BotStatus         string `json:"bot_status"`
-	BotCanInvite      bool   `json:"bot_can_invite"`
-	BotCanRestrict    bool   `json:"bot_can_restrict"`
-	BotCanManageTags  bool   `json:"bot_can_manage_tags"`
+	ChatID                  int64  `json:"chat_id"`
+	Title                   string `json:"title"`
+	Type                    string `json:"type"`
+	IsForum                 bool   `json:"is_forum"`
+	Linked                  bool   `json:"linked"`
+	CreatorID               string `json:"creator_id,omitempty"`
+	CreatorLogin            string `json:"creator_login,omitempty"`
+	OwnerTelegramID         int64  `json:"owner_telegram_id,omitempty"`
+	Policy                  string `json:"policy,omitempty"`
+	Language                string `json:"language,omitempty"`
+	MemberTags              bool   `json:"member_tags"`
+	AdminJoinAlertsDisabled bool   `json:"admin_join_alerts_disabled"`
+	TrackedCount            int    `json:"tracked_count"`
+	UntrackedCount          int    `json:"untracked_count"`
+	ActiveMemberCount       int    `json:"active_member_count"`
+	BotStatus               string `json:"bot_status"`
+	BotCanInvite            bool   `json:"bot_can_invite"`
+	BotCanRestrict          bool   `json:"bot_can_restrict"`
+	BotCanManageTags        bool   `json:"bot_can_manage_tags"`
 }
 
 // UserSummary describes a Telegram user's linked Twitch identity, creator status,
@@ -195,6 +196,7 @@ func (w *World) buildSummaryLocked(tgSnap tgfake.Snapshot, twSnap twitchfake.Sna
 			gs.Policy = w.mr.HGet(gKey, "policy")
 			gs.Language = w.mr.HGet(gKey, "language")
 			gs.MemberTags = w.mr.HGet(gKey, "member_tag_sync_enabled") == "1"
+			gs.AdminJoinAlertsDisabled = w.mr.HGet(gKey, "admin_join_alerts_disabled") == "1"
 			tracked, _ := w.mr.Members("imsub:group:tracked:" + strconv.FormatInt(ch.ID, 10))
 			untracked, _ := w.mr.Members("imsub:group:untracked:" + strconv.FormatInt(ch.ID, 10))
 			gs.TrackedCount = len(tracked)

@@ -192,6 +192,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	groupPolicyUpdateUC := usecase.NewGroupPolicyUpdateUseCase(s, eventSink)
 	groupLanguageUpdateUC := usecase.NewGroupLanguageUpdateUseCase(s, eventSink)
 	groupMemberTagUpdateUC := usecase.NewGroupMemberTagUpdateUseCase(s, eventSink)
+	groupJoinAlertsUpdateUC := usecase.NewGroupJoinAlertsUpdateUseCase(s, eventSink)
 	groupGraceUpdateUC := usecase.NewGroupGraceUpdateUseCase(s, eventSink)
 	creatorGraceUpdateUC := usecase.NewCreatorGraceUpdateUseCase(s, eventSink)
 	creatorActivationUC := usecase.NewCreatorActivationUseCase(eventSubSvc, eventSink)
@@ -244,6 +245,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		GroupPolicyUpdate:      groupPolicyUpdateUC,
 		GroupLanguageUpdate:    groupLanguageUpdateUC,
 		GroupMemberTagSync:     groupMemberTagUpdateUC,
+		GroupJoinAlertsUpdate:  groupJoinAlertsUpdateUC,
 		GroupGraceUpdate:       groupGraceUpdateUC,
 		GroupBootstrap:         groupBootstrapSvc,
 		CreatorActivation:      creatorActivationUC,
@@ -314,6 +316,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		GroupPolicy:         groupPolicyUpdateUC,
 		GroupLanguage:       groupLanguageUpdateUC,
 		GroupMemberTags:     groupMemberTagUpdateUC,
+		GroupJoinAlerts:     groupJoinAlertsUpdateUC,
 		GroupGrace:          groupGraceUpdateUC,
 		GroupUnregister:     groupUnregistrationUC,
 		Grace:               creatorGraceUpdateUC,
@@ -352,6 +355,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 			WebAppGroupPolicy:     webAppController.GroupPolicy,
 			WebAppGroupLanguage:   webAppController.GroupLanguage,
 			WebAppGroupMemberTags: webAppController.GroupMemberTags,
+			WebAppGroupJoinAlerts: webAppController.GroupJoinAlerts,
 			WebAppGroupGrace:      webAppController.GroupGrace,
 			WebAppGroupUnregister: webAppController.GroupUnregister,
 			WebAppGrace:           webAppController.Grace,

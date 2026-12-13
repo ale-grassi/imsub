@@ -104,19 +104,20 @@ func newRouteTestHarnessWithCleaner(t *testing.T, cleaner usecaseGroupUnregistra
 		Config: config.Config{
 			PublicBaseURL: "https://example.com",
 		},
-		Store:               store,
-		TelegramLimiter:     limiter,
-		TelegramBot:         bot,
-		TelegramHandler:     bh,
-		TelegramClient:      tgClient,
-		TelegramGroups:      tgGroups,
-		CreatorStatus:       usecase.NewCreatorStatusUseCase(core.NewCreatorService(store, routeTestEventSubChecker{}, nil), eventSink),
-		GroupRegistration:   usecase.NewGroupRegistrationUseCase(store, eventSink),
-		GroupUnregistration: usecase.NewGroupUnregistrationUseCase(store, cleaner, nil, eventSink),
-		GroupPolicyUpdate:   usecase.NewGroupPolicyUpdateUseCase(store, eventSink),
-		GroupLanguageUpdate: usecase.NewGroupLanguageUpdateUseCase(store, eventSink),
-		Privacy:             usecase.NewPrivacyUseCase(store, "v1", 24*time.Hour),
-		Events:              eventSink,
+		Store:                 store,
+		TelegramLimiter:       limiter,
+		TelegramBot:           bot,
+		TelegramHandler:       bh,
+		TelegramClient:        tgClient,
+		TelegramGroups:        tgGroups,
+		CreatorStatus:         usecase.NewCreatorStatusUseCase(core.NewCreatorService(store, routeTestEventSubChecker{}, nil), eventSink),
+		GroupRegistration:     usecase.NewGroupRegistrationUseCase(store, eventSink),
+		GroupUnregistration:   usecase.NewGroupUnregistrationUseCase(store, cleaner, nil, eventSink),
+		GroupPolicyUpdate:     usecase.NewGroupPolicyUpdateUseCase(store, eventSink),
+		GroupLanguageUpdate:   usecase.NewGroupLanguageUpdateUseCase(store, eventSink),
+		GroupJoinAlertsUpdate: usecase.NewGroupJoinAlertsUpdateUseCase(store, eventSink),
+		Privacy:               usecase.NewPrivacyUseCase(store, "v1", 24*time.Hour),
+		Events:                eventSink,
 	})
 	controller.SetViewerAccessUseCase(usecase.NewViewerAccessUseCase(core.NewViewerService(store, controller.ViewerGroupOps(), nil, nil, nil), nil, eventSink))
 	controller.SetResetUseCase(usecase.NewResetUseCase(core.NewResetService(store, controller.KickFromGroup, nil, nil), eventSink))
@@ -1064,6 +1065,21 @@ func (s *routeTestStore) UpdateManagedGroupMemberTagSyncEnabled(_ context.Contex
 		return nil
 	}
 	group.MemberTagSyncEnabled = enabled
+	s.managedGroupsByChatID[chatID] = group
+	return nil
+}
+
+func (s *routeTestStore) UpdateManagedGroupAdminJoinAlertsDisabled(_ context.Context, chatID int64, disabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.managedGroupsByChatID == nil {
+		return nil
+	}
+	group, ok := s.managedGroupsByChatID[chatID]
+	if !ok {
+		return nil
+	}
+	group.AdminJoinAlertsDisabled = disabled
 	s.managedGroupsByChatID[chatID] = group
 	return nil
 }

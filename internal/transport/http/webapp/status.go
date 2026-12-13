@@ -19,11 +19,12 @@ type statusCreatorJSON struct {
 }
 
 type statusGroupJSON struct {
-	ChatID               int64  `json:"chat_id"`
-	GroupName            string `json:"group_name"`
-	Language             string `json:"language"`
-	Policy               string `json:"policy"`
-	MemberTagSyncEnabled bool   `json:"member_tag_sync_enabled"`
+	ChatID                 int64  `json:"chat_id"`
+	GroupName              string `json:"group_name"`
+	Language               string `json:"language"`
+	Policy                 string `json:"policy"`
+	MemberTagSyncEnabled   bool   `json:"member_tag_sync_enabled"`
+	AdminJoinAlertsEnabled bool   `json:"admin_join_alerts_enabled"`
 	// SubscriptionEndGrace is the raw override for this group: empty means
 	// "inherit the creator's default" (statusCreatorJSON.SubscriptionEndGrace).
 	SubscriptionEndGrace string `json:"subscription_end_grace"`
@@ -70,12 +71,13 @@ func (c *Controller) handleStatus(w http.ResponseWriter, r *http.Request) {
 	groups := make([]statusGroupJSON, 0, len(result.Groups))
 	for _, g := range result.Groups {
 		item := statusGroupJSON{
-			ChatID:               g.ChatID,
-			GroupName:            g.GroupName,
-			Language:             g.Language,
-			Policy:               string(g.Policy),
-			MemberTagSyncEnabled: g.MemberTagSyncEnabled,
-			SubscriptionEndGrace: string(g.SubscriptionEndGraceOverride),
+			ChatID:                 g.ChatID,
+			GroupName:              g.GroupName,
+			Language:               g.Language,
+			Policy:                 string(g.Policy),
+			MemberTagSyncEnabled:   g.MemberTagSyncEnabled,
+			AdminJoinAlertsEnabled: g.AdminJoinAlertsEnabled(),
+			SubscriptionEndGrace:   string(g.SubscriptionEndGraceOverride),
 		}
 		if c.groupMemberCounter != nil {
 			if tracked, countErr := c.groupMemberCounter.CountTrackedGroupMembers(r.Context(), g.ChatID); countErr == nil {

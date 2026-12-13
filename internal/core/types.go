@@ -121,10 +121,17 @@ type ManagedGroup struct {
 	Language                     string
 	Policy                       GroupPolicy
 	MemberTagSyncEnabled         bool
+	AdminJoinAlertsDisabled      bool
 	SubscriptionEndGraceOverride SubscriptionEndGrace
 	RegistrationThreadID         int
 	RegisteredAt                 time.Time
 	UpdatedAt                    time.Time
+}
+
+// AdminJoinAlertsEnabled reports whether human group admins receive ephemeral
+// join alerts when unverified members enter the group.
+func (g ManagedGroup) AdminJoinAlertsEnabled() bool {
+	return !g.AdminJoinAlertsDisabled
 }
 
 // UntrackedGroupMember represents a user observed in a managed group but not

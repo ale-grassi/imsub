@@ -76,6 +76,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `creatorCallbackTargetPolicy` | `policy` |  |
 | `creatorCallbackTargetLanguage` | `language` |  |
 | `creatorCallbackTargetMemberTags` | `member_tags` |  |
+| `creatorCallbackTargetJoinAlerts` | `join_alerts` |  |
 | `creatorCallbackTargetGroupGrace` | `group_grace` |  |
 
 ### Reset Scopes
@@ -202,6 +203,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `PUT {WebAppPath}/api/groups/{chatID}/policy` | yes (public limiter) | WebAppGroupPolicy |
 | `PUT {WebAppPath}/api/groups/{chatID}/language` | yes (public limiter) | WebAppGroupLanguage |
 | `PUT {WebAppPath}/api/groups/{chatID}/member-tags` | yes (public limiter) | WebAppGroupMemberTags |
+| `PUT {WebAppPath}/api/groups/{chatID}/join-alerts` | yes (public limiter) | WebAppGroupJoinAlerts |
 | `PUT {WebAppPath}/api/groups/{chatID}/grace` | yes (public limiter) | WebAppGroupGrace |
 | `DELETE {WebAppPath}/api/groups/{chatID}` | yes (public limiter) | WebAppGroupUnregister |
 | `PUT {WebAppPath}/api/grace` | yes (public limiter) | WebAppGrace |

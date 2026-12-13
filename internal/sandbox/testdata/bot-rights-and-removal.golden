@@ -14,7 +14,7 @@ MEMBERS: 100:creator, 200:member, 999:left
   #4 Alice: /linkgroup
   #5 ImSub [edited]: <tg-emoji emoji-id="5206607081334906820">✅</tg-emoji> <b>Group linked</b>\n\nSubscribers can now use the bot to connect to this group through <b>@imsub_sandbox_bot</b> or <b>t.me/imsub_sandbox_bot</b>.\n\n<b>Unverified members:</b> Allow
     BTNS: Copy bot link(copy:https://t.me/imsub_sandbox_bot)
-  #9 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Group functionality compromised</b>\n\nImSub is missing required permissions in this group. Subscription-based access control may not work correctly until the permissions are restored.\n\n<b>Missing permissions</b>\n• <b>Grant the Ban Users admin permission.</b> This is required to remove users whose subscription ends.
+  #10 ImSub [ephemeral->100]: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Group functionality compromised</b>\n\nImSub is missing required permissions in this group. Subscription-based access control may not work correctly until the permissions are restored.\n\n<b>Missing permissions</b>\n• <b>Grant the Ban Users admin permission.</b> This is required to remove users whose subscription ends.
 
 [CHAT 100 (private) "Alice"]
   #1 Alice: /creator
@@ -25,8 +25,11 @@ MEMBERS: 100:creator, 200:member, 999:left
     BTNS: Link a group(callback:creator:open:link_group)[primary]
     BTNS: ⚙️ Open Settings App(webapp:https://sandbox.local/app/creator/)[success]
     BTNS: Refresh(callback:creator:refresh) | Delete my data(callback:reset:open)
-  #10 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Group functionality compromised</b>\n\nImSub is missing required permissions in <b>VIP Lounge</b>. Subscription-based access control may not work correctly until the permissions are restored.\n\n<b>Missing permissions</b>\n• <b>Grant the Ban Users admin permission.</b> This is required to remove users whose subscription ends.
+  #9 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Group functionality compromised</b>\n\nImSub is missing required permissions in <b>VIP Lounge</b>. Subscription-based access control may not work correctly until the permissions are restored.\n\n<b>Missing permissions</b>\n• <b>Grant the Ban Users admin permission.</b> This is required to remove users whose subscription ends.
+    BTNS: Open group settings(callback:creator:pick:group:-1001)[primary]
+    BTNS: ⚙️ Open Settings App(webapp:https://sandbox.local/app/creator/?group=-1001)[success]
   #11 ImSub: <tg-emoji emoji-id="5447644880824181073">⚠️</tg-emoji> <b>Group unlinked automatically</b>\n\nImSub was removed from <b>VIP Lounge</b>, so this group is no longer linked to your creator setup.
+    BTNS: Link a group(callback:creator:open:link_group)[primary]
 
 [CHAT 200 (private) "Bob"]
   #6 Bob: /start

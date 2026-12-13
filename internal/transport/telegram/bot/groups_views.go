@@ -90,8 +90,28 @@ func buildGroupCompromisedView(lang, missing string) sharedView {
 	return sharedScreenViewFromHTML(telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupCompromised), missing)), nil, nil, false)
 }
 
-func buildGroupCompromisedOwnerView(lang, groupName, missing string) sharedView {
-	return sharedScreenViewFromHTML(telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupCompromisedOwnerDM), html.EscapeString(groupName), missing)), nil, nil, false)
+func buildGroupCompromisedOwnerView(lang string, chatID int64, groupName, missing, webAppURL string) sharedView {
+	var actions []telegramui.ActionGroup
+	if chatID != 0 {
+		openSettingsBtn := creatorIconActionItem(i18n.Translate(lang, btnOpenGroupSettings), creatorGroupPickCallback(chatID), iconManage)
+		openSettingsBtn.Style = telegramui.StylePrimary
+		actions = append(actions, telegramui.ActionGroup{Items: []telegramui.ActionItem{openSettingsBtn}})
+		if target := strings.TrimSpace(webAppURL); target != "" {
+			actions = append(actions, telegramui.ActionGroup{Items: []telegramui.ActionItem{{
+				Kind:      telegramui.ActionKindWebApp,
+				Label:     i18n.Translate(lang, "btn_open_settings_app"),
+				Target:    fmt.Sprintf("%s/?group=%d", strings.TrimRight(target, "/"), chatID),
+				Style:     telegramui.StyleSuccess,
+				Available: true,
+			}}})
+		}
+	}
+	return sharedScreenViewFromHTML(
+		telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupCompromisedOwnerDM), html.EscapeString(groupName), missing)),
+		actions,
+		nil,
+		true,
+	)
 }
 
 func formatMissingRequiredPermissions(lang string, caps membershipCapabilitySnapshot) string {
@@ -118,17 +138,28 @@ func permissionShortLabel(lang, key string) string {
 	return text
 }
 
-func buildGroupJoinNoticeUserView(lang string, policy core.GroupPolicy, botUsername string) sharedView {
+func verifyDeepLinkTarget(botUsername string, chatID int64) string {
+	_, link := botEntryLinks(botUsername)
+	if link == "" {
+		return ""
+	}
+	if chatID != 0 {
+		return fmt.Sprintf("https://%s?start=verify_%d", link, chatID)
+	}
+	return "https://" + link + "?start=verify"
+}
+
+func buildGroupJoinNoticeUserView(lang string, chatID int64, policy core.GroupPolicy, botUsername string) sharedView {
 	key := msgGroupJoinNoticeUserAllow
 	if policy == core.GroupPolicyGraceWeek {
 		key = msgGroupJoinNoticeUserGrace
 	}
 	var actions []telegramui.ActionGroup
-	if _, link := botEntryLinks(botUsername); link != "" {
+	if target := verifyDeepLinkTarget(botUsername, chatID); target != "" {
 		actions = []telegramui.ActionGroup{{Items: []telegramui.ActionItem{{
 			Kind:        telegramui.ActionKindURL,
 			Label:       i18n.Translate(lang, btnVerifySubscription),
-			Target:      "https://" + link + "?start=verify",
+			Target:      target,
 			IconEmojiID: iconExternalLink,
 			Style:       telegramui.StylePrimary,
 			Available:   true,
@@ -137,12 +168,23 @@ func buildGroupJoinNoticeUserView(lang string, policy core.GroupPolicy, botUsern
 	return sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, key)), actions, nil, true)
 }
 
-func buildGroupJoinNoticeUserKickDMView(lang, groupName string) sharedView {
+func buildGroupJoinNoticeUserKickDMView(lang string, chatID int64, groupName, botUsername string) sharedView {
 	groupName = strings.TrimSpace(groupName)
 	if groupName == "" {
 		groupName = "-"
 	}
-	return sharedScreenViewFromHTML(telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupJoinNoticeUserKickDM), html.EscapeString(groupName))), nil, nil, true)
+	var actions []telegramui.ActionGroup
+	if target := verifyDeepLinkTarget(botUsername, chatID); target != "" {
+		actions = []telegramui.ActionGroup{{Items: []telegramui.ActionItem{{
+			Kind:        telegramui.ActionKindURL,
+			Label:       i18n.Translate(lang, btnVerifySubscription),
+			Target:      target,
+			IconEmojiID: iconExternalLink,
+			Style:       telegramui.StylePrimary,
+			Available:   true,
+		}}}}
+	}
+	return sharedScreenViewFromHTML(telegramui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgGroupJoinNoticeUserKickDM), html.EscapeString(groupName))), actions, nil, true)
 }
 
 func buildGroupJoinNoticeAdminView(lang string, policy core.GroupPolicy, memberUserID int64, memberLabel string) sharedView {

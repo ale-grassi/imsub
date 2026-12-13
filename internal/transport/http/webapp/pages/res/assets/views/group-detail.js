@@ -192,6 +192,7 @@ function renderLoaded(app, group, creator, viewState, { rerender, reloadHealth }
   const currentPolicy = group.policy === "observe_warn" ? "observe" : group.policy;
   const membersMeta = groupMembersMeta(group);
   const disableTagSwitch = missingTagPerm && !group.member_tag_sync_enabled;
+  const joinAlertsEnabled = group.admin_join_alerts_enabled !== false;
 
   const el = document.createElement("div");
   el.className = "page";
@@ -250,6 +251,22 @@ function renderLoaded(app, group, creator, viewState, { rerender, reloadHealth }
       }
     </div>
     <p class="section-caption">${escapeHTML(t("member_tags_caption"))}</p>
+
+    <h2 class="section-title">${escapeHTML(t("section_join_alerts"))}</h2>
+    <div class="card">
+      <div class="toggle-row">
+        <span class="toggle-label" id="join-alerts-label">${escapeHTML(t("join_alerts_label"))}</span>
+        <button
+          class="switch${joinAlertsEnabled ? " on" : ""}"
+          type="button"
+          role="switch"
+          aria-checked="${joinAlertsEnabled}"
+          aria-labelledby="join-alerts-label"
+          data-join-alerts="${!joinAlertsEnabled}"
+        ><span class="switch-thumb"></span></button>
+      </div>
+    </div>
+    <p class="section-caption">${escapeHTML(t("join_alerts_caption"))}</p>
 
     <h2 class="section-title">${escapeHTML(t("section_group_grace"))}</h2>
     <div class="card option-card" role="radiogroup" aria-label="${escapeHTML(t("section_group_grace"))}">
@@ -438,6 +455,32 @@ function renderLoaded(app, group, creator, viewState, { rerender, reloadHealth }
         if (isCurrent()) rerender(sel);
       } catch (err) {
         handleMutationError(err, "err_update_tags");
+      } finally {
+        endMutation();
+      }
+    });
+  }
+
+  const joinAlertsBtn = el.querySelector("[data-join-alerts]");
+  if (joinAlertsBtn) {
+    joinAlertsBtn.addEventListener("click", async () => {
+      if (viewState.inFlight) return;
+      const nextEnabled = joinAlertsBtn.dataset.joinAlerts === "true";
+      const sel = "[data-join-alerts]";
+      applyBusyState(true, sel);
+      beginMutation();
+      try {
+        await api.updateGroupJoinAlerts(group.chat_id, nextEnabled);
+        updateCachedGroup((g) => {
+          g.admin_join_alerts_enabled = nextEnabled;
+        });
+        viewState.inFlight = false;
+        viewState.activeSelector = null;
+        hapticNotify("success");
+        showToast(t("saved"));
+        if (isCurrent()) rerender(sel);
+      } catch (err) {
+        handleMutationError(err, "err_update_join_alerts");
       } finally {
         endMutation();
       }

@@ -226,6 +226,47 @@ func TestBuildGroupBotRemovedOwnerViewEscapesGroupName(t *testing.T) {
 	if strings.Contains(view.text, "<VIP>") {
 		t.Fatalf("buildGroupBotRemovedOwnerView() text = %q, did not expect raw group name", view.text)
 	}
+	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) != 1 || view.opts.Markup.InlineKeyboard[0][0].CallbackData != creatorLinkGroupOpenCallback() {
+		t.Fatalf("buildGroupBotRemovedOwnerView() markup = %+v, want link-group button", view.opts.Markup)
+	}
+}
+
+func TestBuildP2ActionableNotificationViews(t *testing.T) {
+	t.Parallel()
+
+	kickDM := buildGroupJoinNoticeUserKickDMView("en", -1001, "VIP", "imsub_bot")
+	if kickDM.opts.Markup == nil || kickDM.opts.Markup.InlineKeyboard[0][0].URL != "https://t.me/imsub_bot?start=verify_-1001" {
+		t.Fatalf("kick DM markup = %+v, want verify_-1001 deep link", kickDM.opts.Markup)
+	}
+
+	compromisedDM := buildGroupCompromisedOwnerView("en", -1001, "VIP", "• Invite", "https://example.com/app/creator/")
+	if compromisedDM.opts.Markup == nil || len(compromisedDM.opts.Markup.InlineKeyboard) != 2 {
+		t.Fatalf("compromised owner DM markup = %+v, want 2 action rows", compromisedDM.opts.Markup)
+	}
+	if got := compromisedDM.opts.Markup.InlineKeyboard[0][0].CallbackData; got != creatorGroupPickCallback(-1001) {
+		t.Fatalf("compromised owner DM button[0] = %q, want %q", got, creatorGroupPickCallback(-1001))
+	}
+	if got := compromisedDM.opts.Markup.InlineKeyboard[1][0].WebApp; got == nil || got.URL != "https://example.com/app/creator/?group=-1001" {
+		t.Fatalf("compromised owner DM button[1] webApp = %+v, want group detail deep link", got)
+	}
+
+	subEnd := buildSubscriptionEndView("en", "streamer1")
+	if subEnd.opts.Markup == nil || len(subEnd.opts.Markup.InlineKeyboard) != 2 {
+		t.Fatalf("subEnd markup = %+v, want Subscribe + Viewer dashboard rows", subEnd.opts.Markup)
+	}
+	if got := subEnd.opts.Markup.InlineKeyboard[1][0].CallbackData; got != viewerOpenCallback() {
+		t.Fatalf("subEnd button[1] = %q, want %q", got, viewerOpenCallback())
+	}
+
+	unlinkedDM := buildCreatorUnlinkedCleanedUpView("en", "Alpha")
+	if unlinkedDM.opts.Markup == nil || unlinkedDM.opts.Markup.InlineKeyboard[0][0].CallbackData != creatorMenuCallback() {
+		t.Fatalf("unlinked cleanup DM markup = %+v, want creator:menu button", unlinkedDM.opts.Markup)
+	}
+
+	reconnCleanedDM := buildCreatorReconnectCleanedUpView("en", "Alpha", []string{"VIP"})
+	if reconnCleanedDM.opts.Markup == nil || reconnCleanedDM.opts.Markup.InlineKeyboard[0][0].CallbackData != creatorMenuCallback() {
+		t.Fatalf("reconnect cleanup DM markup = %+v, want creator:menu button", reconnCleanedDM.opts.Markup)
+	}
 }
 
 func TestSharedScreenViewFromHTMLNormalizesHeader(t *testing.T) {

@@ -88,6 +88,8 @@ const (
 	btnChooseAnotherGroup   = "btn_choose_another_group"
 	btnOpenCreatorDashboard = "btn_open_creator_dashboard"
 	btnOpenViewerDashboard  = "btn_open_viewer_dashboard"
+	btnMenuSettings         = "btn_menu_settings"
+	btnOpenGroupSettings    = "btn_open_group_settings"
 	btnLinkGroup            = "btn_link_group"
 	btnPickGroupToLink      = "btn_pick_group_to_link"
 	btnVerifySubscription   = "btn_verify_subscription"
@@ -97,6 +99,8 @@ const (
 	btnGroupPolicyGrace     = "btn_group_policy_grace"
 	btnMemberTagSyncEnable  = "btn_member_tag_sync_enable"
 	btnMemberTagSyncDisable = "btn_member_tag_sync_disable"
+	btnJoinAlertsEnable     = "btn_join_alerts_enable"
+	btnJoinAlertsDisable    = "btn_join_alerts_disable"
 	btnPrivacyPolicy        = "btn_privacy_policy"
 )
 
@@ -123,6 +127,7 @@ type Dependencies struct {
 	GroupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
 	GroupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
 	GroupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	GroupJoinAlertsUpdate  *usecase.GroupJoinAlertsUpdateUseCase
 	GroupGraceUpdate       *usecase.GroupGraceUpdateUseCase
 	GroupBootstrap         *core.GroupBootstrapService
 	CreatorActivation      *usecase.CreatorActivationUseCase
@@ -185,6 +190,7 @@ type Bot struct {
 	groupPolicyUpdate      *usecase.GroupPolicyUpdateUseCase
 	groupLanguageUpdate    *usecase.GroupLanguageUpdateUseCase
 	groupMemberTagSync     *usecase.GroupMemberTagUpdateUseCase
+	groupJoinAlertsUpdate  *usecase.GroupJoinAlertsUpdateUseCase
 	groupGraceUpdate       *usecase.GroupGraceUpdateUseCase
 	groupBootstrap         *core.GroupBootstrapService
 	creatorActivation      *usecase.CreatorActivationUseCase
@@ -241,6 +247,7 @@ func New(deps Dependencies) *Bot {
 		groupPolicyUpdate:      deps.GroupPolicyUpdate,
 		groupLanguageUpdate:    deps.GroupLanguageUpdate,
 		groupMemberTagSync:     deps.GroupMemberTagSync,
+		groupJoinAlertsUpdate:  deps.GroupJoinAlertsUpdate,
 		groupGraceUpdate:       deps.GroupGraceUpdate,
 		groupBootstrap:         deps.GroupBootstrap,
 		creatorActivation:      deps.CreatorActivation,

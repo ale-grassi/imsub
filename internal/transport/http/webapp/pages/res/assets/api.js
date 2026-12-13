@@ -129,6 +129,8 @@ export const api = {
     request(`/groups/${chatID}/language`, { method: "PUT", body: { language } }),
   updateGroupMemberTags: (chatID, enabled) =>
     request(`/groups/${chatID}/member-tags`, { method: "PUT", body: { enabled } }),
+  updateGroupJoinAlerts: (chatID, enabled) =>
+    request(`/groups/${chatID}/join-alerts`, { method: "PUT", body: { enabled } }),
   updateGroupGrace: (chatID, grace) =>
     request(`/groups/${chatID}/grace`, { method: "PUT", body: { grace } }),
   unregisterGroup: (chatID, action) =>
