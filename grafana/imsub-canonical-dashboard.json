@@ -1707,8 +1707,8 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_telegram_webhook_updates_total[$__rate_interval])) by (kind)",
-          "legendFormat": "{{kind}}",
+          "expr": "sum(increase(imsub_telegram_webhook_updates_total[$__rate_interval])) by (result)",
+          "legendFormat": "{{result}}",
           "range": true,
           "refId": "A"
         }
@@ -2102,8 +2102,8 @@
       "targets": [
         {
           "editorMode": "code",
-          "expr": "sum(increase(imsub_reconciliation_repairs_total[$__rate_interval])) by (kind)",
-          "legendFormat": "{{kind}}",
+          "expr": "sum(increase(imsub_reconciliation_repairs_total[$__rate_interval])) by (repair, outcome)",
+          "legendFormat": "{{repair}} \u00b7 {{outcome}}",
           "range": true,
           "refId": "A"
         }
@@ -2780,7 +2780,7 @@
         },
         {
           "editorMode": "code",
-          "expr": "sum(rate(imsub_group_unregistrations_total[$__rate_interval])) by (outcome)",
+          "expr": "sum(increase(imsub_group_unregistrations_total[$__rate_interval])) by (outcome)",
           "legendFormat": "unregister / {{outcome}}",
           "range": true,
           "refId": "B"
@@ -7024,7 +7024,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Share of managed-group and creator reads served from the in-process cache. A sustained low ratio means writes are invalidating faster than jobs re-read, or the TTL backstop is expiring between reads.",
+      "description": "Creator Mini App page, asset, and API request volume by route pattern (including status, health checks, policy, language, member tags, join alerts, grace, and blocklist endpoints).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -7086,7 +7086,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Share of managed-group and creator reads served from the in-process cache. A sustained low ratio means writes are invalidating faster than jobs re-read, or the TTL backstop is expiring between reads.",
+      "description": "Creator Mini App client and server error responses (4xx/5xx) by route and HTTP status code.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -7148,7 +7148,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Share of managed-group and creator reads served from the in-process cache. A sustained low ratio means writes are invalidating faster than jobs re-read, or the TTL backstop is expiring between reads.",
+      "description": "Scheduled execution outcomes for stale creator cleanup, dead managed-group cleanup, and privacy retention sweeps.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -7210,7 +7210,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Share of managed-group and creator reads served from the in-process cache. A sustained low ratio means writes are invalidating faster than jobs re-read, or the TTL backstop is expiring between reads.",
+      "description": "Per-kind items processed or purged by lifecycle cleanup jobs (stale creators, dead groups, expired untracked members, orphan consents, stale receipts, and resolved feedback reports).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -7265,6 +7265,473 @@
         }
       ],
       "title": "Lifecycle Cleanup Items",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "95th-percentile HTTP response latency across Creator Mini App pages and API endpoints.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 342
+      },
+      "id": 985,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(imsub_http_request_duration_seconds_bucket{route=~\".*/app/creator.*\"}[$__rate_interval])))",
+          "legendFormat": "{{route}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Mini App p95 Latency by Route",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Outcomes of subscription-end workflow enforcement (immediate removal, grace scheduled, grace expired, or skipped).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 342
+      },
+      "id": 986,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (result) (increase(imsub_subscription_end_total[$__rate_interval]))",
+          "legendFormat": "{{result}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Subscription-End Outcomes",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Rolling 24-hour unique Telegram users interacting with the bot via commands or callbacks (tracked in Redis and exported via sync_product_metrics_snapshot).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 342
+      },
+      "id": 987,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "imsub_telegram_daily_active_users",
+          "legendFormat": "24h active users",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Telegram 24h Active Users (Prometheus)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 350
+      },
+      "id": 990,
+      "panels": [],
+      "title": "User & Creator Feedback (/report)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Current count of unresolved /report submissions waiting for periodic review via 'imsub admin reports'.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              },
+              {
+                "color": "orange",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 15
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 0,
+        "y": 351
+      },
+      "id": 991,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": true,
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "imsub_feedback_reports_open or vector(0)",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Open Feedback Reports",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Total user and creator feedback messages successfully saved via /report during the selected time range.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 4,
+        "y": 351
+      },
+      "id": 992,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": true,
+        "textMode": "auto"
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(imsub_feedback_reports_total{outcome=\"submitted\"}[$__range])) or vector(0)",
+          "instant": false,
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Submitted Feedback (Range)",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "All /report attempts broken down by submitter role (viewer, creator, both, unlinked, unknown) and outcome (submitted, empty, too_long, rate_limited, failed).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 351
+      },
+      "id": 993,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (role, outcome) (increase(imsub_feedback_reports_total[$__rate_interval]))",
+          "legendFormat": "{{role}} \u00b7 {{outcome}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Feedback Submissions by Role & Outcome",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Open /report feedback count over time. Drops when reports are resolved via 'imsub admin reports -resolve <id>' or erased on /reset.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "lineWidth": 2,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 351
+      },
+      "id": 994,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "imsub_feedback_reports_open",
+          "legendFormat": "Open reports",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Open Feedback Backlog Trend",
       "type": "timeseries"
     }
   ],
@@ -7517,6 +7984,6 @@
   "timezone": "",
   "title": "ImSub Canonical",
   "uid": "imsub-canonical",
-  "version": 14,
+  "version": 15,
   "weekStart": ""
 }
