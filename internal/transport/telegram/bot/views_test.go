@@ -137,21 +137,24 @@ func TestBuildTextViewCreatorReconnectMismatchReturnsText(t *testing.T) {
 
 func TestBuildSubscriptionEndViewIncludesSubscribeMarkup(t *testing.T) {
 	t.Parallel()
-	view := buildSubscriptionEndView("en", "streamer1")
-	if view.text == "" || view.opts.Markup == nil {
-		t.Fatalf("buildSubscriptionEndView() = %+v, want text and markup", view)
+	view := buildSubscriptionEndView("en", "streamer1", []string{"VIP Lounge"})
+	if view.text == "" || view.opts.Markup == nil || view.opts.RichMessage == nil {
+		t.Fatalf("buildSubscriptionEndView() = %+v, want text, markup, and rich message", view)
+	}
+	if !strings.Contains(view.text, "VIP Lounge") {
+		t.Fatalf("buildSubscriptionEndView() text = %q, want affected group name", view.text)
 	}
 }
 
 func TestBuildSubscriptionEndViewEscapesBroadcasterLogin(t *testing.T) {
 	t.Parallel()
 
-	view := buildSubscriptionEndView("en", "<streamer>")
-	if !strings.Contains(view.text, "&lt;streamer&gt;") {
-		t.Fatalf("buildSubscriptionEndView() text = %q, want escaped broadcaster login", view.text)
+	view := buildSubscriptionEndView("en", "<streamer>", []string{"<VIP>"})
+	if !strings.Contains(view.text, "&lt;streamer&gt;") || !strings.Contains(view.text, "&lt;VIP&gt;") {
+		t.Fatalf("buildSubscriptionEndView() text = %q, want escaped broadcaster login and group name", view.text)
 	}
-	if strings.Contains(view.text, "<streamer>") {
-		t.Fatalf("buildSubscriptionEndView() text = %q, did not expect raw broadcaster login", view.text)
+	if strings.Contains(view.text, "<streamer>") || strings.Contains(view.text, "<VIP>") {
+		t.Fatalf("buildSubscriptionEndView() text = %q, did not expect raw values", view.text)
 	}
 }
 
@@ -184,8 +187,8 @@ func TestBuildSubscriptionStartViewIncludesJoinButtons(t *testing.T) {
 			InviteLink:  "https://t.me/+invite",
 		}},
 	})
-	if view.text == "" || view.opts.Markup == nil {
-		t.Fatalf("buildSubscriptionStartView() = %+v, want text and markup", view)
+	if view.text == "" || view.opts.Markup == nil || view.opts.RichMessage == nil {
+		t.Fatalf("buildSubscriptionStartView() = %+v, want text, markup, and rich message", view)
 	}
 	if !strings.Contains(view.text, "New subscription active") {
 		t.Fatalf("buildSubscriptionStartView() text = %q, want notification intro", view.text)
@@ -234,9 +237,9 @@ func TestBuildGroupBotRemovedOwnerViewEscapesGroupName(t *testing.T) {
 func TestBuildP2ActionableNotificationViews(t *testing.T) {
 	t.Parallel()
 
-	kickDM := buildGroupJoinNoticeUserKickDMView("en", -1001, "VIP", "imsub_bot")
-	if kickDM.opts.Markup == nil || kickDM.opts.Markup.InlineKeyboard[0][0].URL != "https://t.me/imsub_bot?start=verify_-1001" {
-		t.Fatalf("kick DM markup = %+v, want verify_-1001 deep link", kickDM.opts.Markup)
+	kickDM := buildGroupJoinNoticeUserKickDMView("en", -1001, "VIP", "imsub_bot", "0123456789abcdef")
+	if kickDM.opts.Markup == nil || kickDM.opts.Markup.InlineKeyboard[0][0].URL != "https://t.me/imsub_bot?start=verify_-1001_0123456789abcdef" {
+		t.Fatalf("kick DM markup = %+v, want signed verify_-1001 deep link", kickDM.opts.Markup)
 	}
 
 	compromisedDM := buildGroupCompromisedOwnerView("en", -1001, "VIP", "• Invite", "https://example.com/app/creator/")
@@ -250,7 +253,7 @@ func TestBuildP2ActionableNotificationViews(t *testing.T) {
 		t.Fatalf("compromised owner DM button[1] webApp = %+v, want group detail deep link", got)
 	}
 
-	subEnd := buildSubscriptionEndView("en", "streamer1")
+	subEnd := buildSubscriptionEndView("en", "streamer1", []string{"VIP"})
 	if subEnd.opts.Markup == nil || len(subEnd.opts.Markup.InlineKeyboard) != 2 {
 		t.Fatalf("subEnd markup = %+v, want Subscribe + Viewer dashboard rows", subEnd.opts.Markup)
 	}
@@ -266,6 +269,36 @@ func TestBuildP2ActionableNotificationViews(t *testing.T) {
 	reconnCleanedDM := buildCreatorReconnectCleanedUpView("en", "Alpha", []string{"VIP"})
 	if reconnCleanedDM.opts.Markup == nil || reconnCleanedDM.opts.Markup.InlineKeyboard[0][0].CallbackData != creatorMenuCallback() {
 		t.Fatalf("reconnect cleanup DM markup = %+v, want creator:menu button", reconnCleanedDM.opts.Markup)
+	}
+}
+
+func TestFormatAffectedGroupNamesSortsDedupsAndCaps(t *testing.T) {
+	t.Parallel()
+
+	got := formatAffectedGroupNames([]string{"Zeta", "Alpha", "Zeta", " ", "Delta", "Beta", "Gamma", "Epsilon", "Omega"})
+	want := "Alpha, Beta, Delta, Epsilon, Gamma +2"
+	if got != want {
+		t.Fatalf("formatAffectedGroupNames() = %q, want %q", got, want)
+	}
+}
+
+func TestBuildViewerVerifyNotSubscribedViewLongCreatorNameFallback(t *testing.T) {
+	t.Parallel()
+
+	longCreator := core.Creator{
+		ID:                "c1",
+		TwitchLogin:       "verylongstreamerlogin",
+		TwitchDisplayName: "SuperDuperExtremelyLongStreamerName",
+	}
+	view := buildViewerVerifyNotSubscribedView("en", core.UserIdentity{TwitchLogin: "viewer"}, core.JoinTargets{}, longCreator, "", -1001, "0123456789abcdef")
+	if view.opts.Markup == nil || len(view.opts.Markup.InlineKeyboard) < 2 {
+		t.Fatalf("markup = %+v, want subscribe + check-again/wrong-account rows", view.opts.Markup)
+	}
+	if got := view.opts.Markup.InlineKeyboard[0][0].Text; got != "Subscribe on Twitch" {
+		t.Fatalf("long creator subscribe button = %q, want fallback %q", got, "Subscribe on Twitch")
+	}
+	if got := view.opts.Markup.InlineKeyboard[1][1].Text; got != "Wrong account?" {
+		t.Fatalf("second row button[1] = %q, want %q", got, "Wrong account?")
 	}
 }
 

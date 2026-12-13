@@ -17,6 +17,9 @@ func TestParseCallbackAction(t *testing.T) {
 	}{
 		{name: "viewer refresh", in: "viewer:refresh", want: callbackAction{domain: callbackDomainViewer, verb: callbackVerbRefresh}, ok: true},
 		{name: "viewer open", in: "viewer:open", want: callbackAction{domain: callbackDomainViewer, verb: callbackVerbOpen}, ok: true},
+		{name: "viewer verify", in: "viewer:verify:-1001:0123456789abcdef", want: callbackAction{domain: callbackDomainViewer, verb: callbackVerbVerify, chatID: -1001, toggle: "0123456789abcdef"}, ok: true},
+		{name: "viewer verify missing sig rejected", in: "viewer:verify:-1001", ok: false},
+		{name: "viewer verify bad hex rejected", in: "viewer:verify:-1001:zzzzzzzzzzzzzzzz", ok: false},
 		{name: "creator refresh", in: "creator:refresh", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbRefresh}, ok: true},
 		{name: "creator reconnect", in: "creator:reconnect", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbReconnect}, ok: true},
 		{name: "creator menu", in: "creator:menu", want: callbackAction{domain: callbackDomainCreator, verb: callbackVerbMenu}, ok: true},
@@ -92,6 +95,7 @@ func TestAllCallbackBuildersRoundTrip(t *testing.T) {
 	built := []string{
 		viewerRefreshCallback(),
 		viewerOpenCallback(),
+		viewerVerifyCallback(-1001, "0123456789abcdef"),
 		creatorRefreshCallback(),
 		creatorReconnectCallback(),
 		creatorManageGroupsCallback(),

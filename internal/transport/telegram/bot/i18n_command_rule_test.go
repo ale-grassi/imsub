@@ -36,6 +36,7 @@ var i18nPrivateKeys = map[string]struct{}{
 	"linked_status_with_subs_body_html_no_account":           {},
 	"linked_status_with_subs_no_groups_body_html_no_account": {},
 	"sub_end_partial":                                        {},
+	"viewer_verify_not_subscribed_body_html":                 {},
 }
 
 // i18n keys sent only in group chats. Every slash-command must be wrapped in
@@ -46,7 +47,6 @@ var i18nGroupKeys = map[string]struct{}{
 	"group_permissions_blocked_html":     {},
 	"group_policy_existing_members_html": {},
 	"group_already_linked":               {},
-	"group_different_linked":             {},
 	"group_taken_by_other":               {},
 }
 

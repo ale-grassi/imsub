@@ -189,7 +189,7 @@ func (c *Bot) handleCreatorCallback(ctx context.Context, userID int64, editMsgID
 		case creatorCallbackTargetGrace:
 			return callbackNoAckAfterRender(c.updateCreatorGrace(ctx, userID, editMsgID, lang, action.grace))
 		}
-	case callbackVerbExport:
+	case callbackVerbExport, callbackVerbVerify:
 		c.log().Warn("unsupported creator callback verb", "telegram_user_id", userID, "verb", action.verb)
 		return noCallbackFeedback()
 	default:

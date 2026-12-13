@@ -533,11 +533,12 @@ func (c *Bot) dispatchGroupJoinEphemeralNotices(ctx context.Context, group core.
 func (c *Bot) sendGroupJoinEphemeralNotices(ctx context.Context, group core.ManagedGroup, telegramUserID int64, memberLabel string, kicked bool) {
 	lang := c.groupChatLanguage(ctx, group.ChatID, group.Language)
 	botUsername := c.BotUsername(ctx)
+	verifyToken := c.verifyGroupToken(group.ChatID, telegramUserID)
 	if kicked {
-		dmView := buildGroupJoinNoticeUserKickDMView(lang, group.ChatID, singleManagedGroupLabel(group), botUsername)
+		dmView := buildGroupJoinNoticeUserKickDMView(lang, group.ChatID, singleManagedGroupLabel(group), botUsername, verifyToken)
 		c.sendMsg(ctx, telegramUserID, dmView.text, &dmView.opts)
 	} else {
-		userView := buildGroupJoinNoticeUserView(lang, group.ChatID, group.Policy, botUsername)
+		userView := buildGroupJoinNoticeUserView(lang, group.ChatID, group.Policy, botUsername, verifyToken)
 		userView.opts.MessageThreadID = group.RegistrationThreadID
 		userView.opts.EphemeralUserID = telegramUserID
 		userView.opts.EphemeralStrict = true

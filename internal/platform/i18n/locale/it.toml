@@ -32,7 +32,7 @@ other = "Dashboard viewer"
 other = "Aggiorna"
 
 [btn_reconnect_creator]
-other = "Ricollega account creator"
+other = "Ricollega Twitch"
 
 [btn_manage_groups]
 other = "Gestisci gruppi"
@@ -65,6 +65,12 @@ other = "Impostazioni"
 [btn_open_group_settings]
 other = "Apri impostazioni gruppo"
 
+[btn_check_again]
+other = "Controlla di nuovo"
+
+[btn_wrong_account]
+other = "Account sbagliato?"
+
 [btn_join_alerts_enable]
 other = "Attiva avvisi admin all'ingresso"
 
@@ -72,7 +78,7 @@ other = "Attiva avvisi admin all'ingresso"
 other = "Disattiva avvisi admin all'ingresso"
 
 [btn_grace_period_off]
-other = "Rimuovi subito"
+other = "Nessun periodo di grazia"
 
 [btn_grace_period_24h]
 other = "Mantieni 1 giorno"
@@ -156,6 +162,10 @@ other = "Esporta i miei dati"
 [btn_subscribe]
 other = "Abbonati su Twitch"
 
+[btn_subscribe_creator]
+description = "URL button label prompting a viewer to subscribe to a specific creator on Twitch"
+other = "Abbonati a %s su Twitch"
+
 # Callback condivise
 [cb_refreshed]
 other = "✅ Stato aggiornato"
@@ -199,7 +209,7 @@ other = "Setup completato"
 
 [creator_registered_no_group_title]
 description = "Header title for creator status when no managed groups are linked yet"
-other = "Setup creator non completato"
+other = "Manca poco — collega un gruppo"
 
 # Requirements
 [creator_dashboard_setup_status]
@@ -264,8 +274,20 @@ description = "Details label showing count of unverified members affected by a p
 other = "Membri non verificati interessati"
 
 [label_affected_tracked]
-description = "Details label showing count of tracked members in a group"
+description = "Details label showing count of verified members in a group"
 other = "Membri verificati"
+
+[label_affected_groups]
+description = "Details label listing Telegram groups affected by a subscription expiration or grace period"
+other = "Gruppi interessati"
+
+[label_removed_immediately]
+description = "Details label listing Telegram groups from which the viewer was removed immediately"
+other = "Rimossi subito"
+
+[label_grace_bucket]
+description = "Details label for a grace-period group bucket when multiple grace deadlines apply"
+other = "Grazia (%dh rimaste)"
 
 [value_connected]
 description = "Status value indicating Twitch connection is active"
@@ -289,7 +311,7 @@ other = "• A fine abbonamento: ▶️ <b>%s</b>"
 
 [creator_grace_disabled]
 description = "Details row showing grace period is disabled"
-other = "• A fine abbonamento: ⏸️ <b>Rimuovi subito</b>"
+other = "• A fine abbonamento: ⏸️ <b>Nessun periodo di grazia</b>"
 
 [creator_blocklist_enabled]
 description = "Details row showing Twitch ban removal sync is enabled"
@@ -449,7 +471,7 @@ other = "Disattivati"
 # Body
 [creator_group_member_tags_body]
 description = "Body text explaining what enabling or disabling member tag sync does"
-other = "Se attivi questa opzione, ImSub sovrascriverà i tag membri esistenti in questo gruppo, imposterà i membri verificati con il display name Twitch, marcherà i membri non verificati come <code>Untracked</code> ed eseguirà una sincronizzazione completa dei membri attuali.\n\nSe la disattivi in seguito, ImSub rimuoverà solo i tag che aveva scritto in precedenza."
+other = "Se attivi questa opzione, ImSub sovrascriverà i tag membri esistenti in questo gruppo, imposterà i membri verificati con il display name Twitch, applicherà il tag <code>Untracked</code> ai membri non verificati ed eseguirà una sincronizzazione completa dei membri attuali.\n\nSe la disattivi in seguito, ImSub rimuoverà solo i tag che aveva scritto in precedenza."
 
 # Actions / Navigation
 # Usa i button shared:
@@ -910,10 +932,6 @@ other = "⚠️ <b>Gruppo scollegato automaticamente</b>\n\nImSub è stato rimos
 description = "Reply shown when a creator tries to link a Telegram group that is already linked to the same creator account"
 other = "⚠️ Questo gruppo è già collegato a <b>%s</b>.\n\nUsa <code>/unlinkgroup</code> prima di apportare modifiche."
 
-[group_different_linked]
-description = "Reply shown when the creator account already manages a different Telegram group and must unlink it first"
-other = "⚠️ Il tuo account creator <b>%s</b> è già collegato al gruppo <b>%s</b>.\n\nUsa <code>/unlinkgroup</code> in quel gruppo prima di collegarne uno nuovo."
-
 [group_taken_by_other]
 description = "Reply shown when a Telegram group is already linked to another creator account"
 other = "⚠️ Questo gruppo è già collegato a un altro account creator (<b>%s</b>).\n\nOgni gruppo può essere collegato a un solo creator. L'altro creator deve prima usare <code>/unlinkgroup</code>."
@@ -941,7 +959,23 @@ other = "<b>Abbonamenti attivi</b>\n%s\n\n<i>Se un link scade, tocca <b>Aggiorna
 
 [linked_status_with_subs_no_groups_body_html_no_account]
 description = "Viewer status body shown when subscriptions exist but there are no additional Telegram groups available to join"
-other = "<b>Nessun nuovo gruppo Telegram disponibile</b>\nHai abbonamenti attivi, ma al momento non ci sono nuovi gruppi Telegram riservati agli abbonati a cui unirti.\n\n<b>Abbonamenti attivi</b>\n%s\n\n<i>Tocca <b>Aggiorna</b> per controllare di nuovo, oppure usa /reset se questo è l'account Twitch sbagliato.</i>"
+other = "<b>Nessun nuovo gruppo a cui unirti ora</b>\nPotresti essere già nei tuoi gruppi disponibili, oppure al momento non ci sono altri gruppi pronti a cui unirti.\n\n<b>Abbonamenti attivi</b>\n%s\n\n<i>Tocca <b>Aggiorna</b> per controllare di nuovo, oppure usa /reset se questo è l'account Twitch sbagliato.</i>"
+
+[viewer_verify_verified_notice_html]
+description = "Confirmation notice shown when a viewer verifies subscription access for a specific group"
+other = "✅ <b>Abbonamento verificato</b> — hai accesso attivo a <b>%s</b>."
+
+[viewer_verify_verified_generic_notice_html]
+description = "Confirmation notice shown when a viewer verifies subscription access without revealing a group name"
+other = "✅ <b>Abbonamento verificato!</b>"
+
+[viewer_verify_not_subscribed_title]
+description = "Heading shown when a viewer opens a group verification deep link without an active Twitch subscription to that group's creator"
+other = "Abbonamento richiesto"
+
+[viewer_verify_not_subscribed_body_html]
+description = "Body shown when a viewer opens a group verification deep link without an active Twitch subscription to that group's creator"
+other = "Il tuo account Twitch collegato non risulta attualmente abbonato a <b>%s</b>.\n\nAbbonati su Twitch qui sotto, poi tocca <b>Controlla di nuovo</b>. Usa /reset se questo è l'account Twitch sbagliato."
 
 # Reset, export e cancellazione account
 [reset_choose_scope_html]

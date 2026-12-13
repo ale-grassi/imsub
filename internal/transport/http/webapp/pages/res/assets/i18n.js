@@ -50,7 +50,7 @@ const STRINGS = {
 
     section_grace: "After a subscription ends",
     grace_caption: "Keep viewers in your groups for a grace window after their Twitch sub ends. They cannot generate new invite links during grace.",
-    grace_off: "Remove immediately",
+    grace_off: "No grace period",
     grace_24h: "24 hours",
     grace_48h: "48 hours",
     grace_72h: "72 hours",
@@ -184,7 +184,7 @@ const STRINGS = {
 
     section_grace: "A fine abbonamento",
     grace_caption: "Mantieni i viewer nei tuoi gruppi per un periodo di grazia dopo la fine dell'abbonamento Twitch. Durante la grazia non possono creare nuovi inviti.",
-    grace_off: "Rimuovi subito",
+    grace_off: "Nessun periodo di grazia",
     grace_24h: "24 ore",
     grace_48h: "48 ore",
     grace_72h: "72 ore",

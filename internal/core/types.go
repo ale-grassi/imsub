@@ -167,4 +167,5 @@ type OAuthStatePayload struct {
 	PromptMessageID int       `json:"prompt_message_id,omitempty"`
 	Reconnect       bool      `json:"reconnect,omitempty"`
 	CodeVerifier    string    `json:"code_verifier,omitempty"`
+	VerifyChatID    int64     `json:"verify_chat_id,omitempty"`
 }

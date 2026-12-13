@@ -41,7 +41,6 @@ const (
 	msgGroupNotCreator            = "group_not_creator"
 	msgGroupRegistered            = "group_registered"
 	msgGroupAlreadyLinked         = "group_already_linked"
-	msgGroupDifferentLinked       = "group_different_linked"
 	msgGroupTakenByOther          = "group_taken_by_other"
 	msgGroupWarnPublic            = "group_warn_public"          //nolint:gosec // i18n key, not a credential
 	msgGroupWarnJoinByReq         = "group_warn_join_by_request" //nolint:gosec // i18n key, not a credential
@@ -90,6 +89,9 @@ const (
 	btnOpenViewerDashboard  = "btn_open_viewer_dashboard"
 	btnMenuSettings         = "btn_menu_settings"
 	btnOpenGroupSettings    = "btn_open_group_settings"
+	btnCheckAgain           = "btn_check_again"
+	btnWrongAccount         = "btn_wrong_account"
+	btnSubscribeCreator     = "btn_subscribe_creator"
 	btnLinkGroup            = "btn_link_group"
 	btnPickGroupToLink      = "btn_pick_group_to_link"
 	btnVerifySubscription   = "btn_verify_subscription"

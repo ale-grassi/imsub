@@ -138,24 +138,24 @@ func permissionShortLabel(lang, key string) string {
 	return text
 }
 
-func verifyDeepLinkTarget(botUsername string, chatID int64) string {
+func verifyDeepLinkTarget(botUsername string, chatID int64, verifyToken string) string {
 	_, link := botEntryLinks(botUsername)
 	if link == "" {
 		return ""
 	}
-	if chatID != 0 {
-		return fmt.Sprintf("https://%s?start=verify_%d", link, chatID)
+	if chatID != 0 && strings.TrimSpace(verifyToken) != "" {
+		return fmt.Sprintf("https://%s?start=verify_%d_%s", link, chatID, verifyToken)
 	}
 	return "https://" + link + "?start=verify"
 }
 
-func buildGroupJoinNoticeUserView(lang string, chatID int64, policy core.GroupPolicy, botUsername string) sharedView {
+func buildGroupJoinNoticeUserView(lang string, chatID int64, policy core.GroupPolicy, botUsername, verifyToken string) sharedView {
 	key := msgGroupJoinNoticeUserAllow
 	if policy == core.GroupPolicyGraceWeek {
 		key = msgGroupJoinNoticeUserGrace
 	}
 	var actions []telegramui.ActionGroup
-	if target := verifyDeepLinkTarget(botUsername, chatID); target != "" {
+	if target := verifyDeepLinkTarget(botUsername, chatID, verifyToken); target != "" {
 		actions = []telegramui.ActionGroup{{Items: []telegramui.ActionItem{{
 			Kind:        telegramui.ActionKindURL,
 			Label:       i18n.Translate(lang, btnVerifySubscription),
@@ -168,13 +168,13 @@ func buildGroupJoinNoticeUserView(lang string, chatID int64, policy core.GroupPo
 	return sharedScreenViewFromHTML(telegramui.TrustedHTML(i18n.Translate(lang, key)), actions, nil, true)
 }
 
-func buildGroupJoinNoticeUserKickDMView(lang string, chatID int64, groupName, botUsername string) sharedView {
+func buildGroupJoinNoticeUserKickDMView(lang string, chatID int64, groupName, botUsername, verifyToken string) sharedView {
 	groupName = strings.TrimSpace(groupName)
 	if groupName == "" {
 		groupName = "-"
 	}
 	var actions []telegramui.ActionGroup
-	if target := verifyDeepLinkTarget(botUsername, chatID); target != "" {
+	if target := verifyDeepLinkTarget(botUsername, chatID, verifyToken); target != "" {
 		actions = []telegramui.ActionGroup{{Items: []telegramui.ActionItem{{
 			Kind:        telegramui.ActionKindURL,
 			Label:       i18n.Translate(lang, btnVerifySubscription),

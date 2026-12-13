@@ -1142,7 +1142,10 @@ func TestSubscriptionGraceTaskEnforcesDueJobs(t *testing.T) {
 			return nil
 		},
 		listManagedGroupsByFn: func(_ context.Context, creatorID string) ([]core.ManagedGroup, error) {
-			return []core.ManagedGroup{{ChatID: 100, CreatorID: creatorID}, {ChatID: 101, CreatorID: creatorID}}, nil
+			return []core.ManagedGroup{
+				{ChatID: 100, CreatorID: creatorID, GroupName: "VIP Lounge"},
+				{ChatID: 101, CreatorID: creatorID, GroupName: "Patrons"},
+			}, nil
 		},
 		removeTrackedMemberFn: func(_ context.Context, chatID, telegramUserID int64) error {
 			removed++
@@ -1167,6 +1170,9 @@ func TestSubscriptionGraceTaskEnforcesDueJobs(t *testing.T) {
 	}
 	if len(notifier.results) != 1 || notifier.results[0].TelegramUserID != 7 {
 		t.Fatalf("notifications = %+v, want one result for telegram user 7", notifier.results)
+	}
+	if got := notifier.results[0].GroupNames; len(got) != 2 || got[0] != "VIP Lounge" || got[1] != "Patrons" {
+		t.Fatalf("notification GroupNames = %v, want [VIP Lounge Patrons]", got)
 	}
 }
 

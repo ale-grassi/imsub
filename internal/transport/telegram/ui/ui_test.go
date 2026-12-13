@@ -62,7 +62,7 @@ func TestLinkedStatusDetailsNoGroupsMessage(t *testing.T) {
 	}
 
 	got := LinkedStatusDetailsHTML("en", []string{"Creator One"}, false)
-	if !strings.Contains(got, "No new Telegram groups available") {
-		t.Errorf("LinkedStatusDetailsHTML(%q, %v, %t) = %q, want message containing %q", "en", []string{"Creator One"}, false, got, "No new Telegram groups available")
+	if !strings.Contains(got, "No new groups to join right now") {
+		t.Errorf("LinkedStatusDetailsHTML(%q, %v, %t) = %q, want message containing %q", "en", []string{"Creator One"}, false, got, "No new groups to join right now")
 	}
 }

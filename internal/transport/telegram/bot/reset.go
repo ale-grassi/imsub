@@ -62,7 +62,7 @@ func (c *Bot) handleResetAction(ctx context.Context, telegramUserID int64, editM
 		return callbackNoAckAfterRender(c.executeReset(ctx, telegramUserID, editMsgID, lang, action.scope, action.resetAction))
 	case callbackVerbExport:
 		return c.exportMyData(ctx, telegramUserID, lang)
-	case callbackVerbRefresh, callbackVerbReconnect:
+	case callbackVerbRefresh, callbackVerbReconnect, callbackVerbVerify:
 		c.log().Warn("unsupported reset callback verb", "telegram_user_id", telegramUserID, "verb", action.verb)
 		return noCallbackFeedback()
 	default:

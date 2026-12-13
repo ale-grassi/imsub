@@ -3,9 +3,9 @@ package bot
 import (
 	"fmt"
 	"html"
-	"imsub/internal/platform/clock"
 	"math"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -172,19 +172,28 @@ func buildCreatorLinkErrorView(lang string) sharedView {
 	)
 }
 
-func buildSubscriptionEndView(lang, broadcasterLogin string) sharedView {
+const (
+	labelAffectedGroups     = "label_affected_groups"
+	labelRemovedImmediately = "label_removed_immediately"
+	labelGraceBucket        = "label_grace_bucket"
+
+	maxDisplayedAffectedGroups = 5
+)
+
+func buildSubscriptionEndView(lang, broadcasterLogin string, groupNames []string) sharedView {
 	return buildSubscriptionNoticeView(
 		fmt.Sprintf(i18n.Translate(lang, msgSubEndPartial), html.EscapeString(broadcasterLogin)),
 		lang,
 		broadcasterLogin,
+		affectedGroupsDetailItems(lang, groupNames),
 	)
 }
 
-func buildSubscriptionGraceStartView(lang, broadcasterLogin string, dueAt time.Time) sharedView {
-	return buildSubscriptionGraceStartViewAt(lang, broadcasterLogin, dueAt, clock.Now())
+func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now time.Time, groupNames []string) sharedView {
+	return buildSubscriptionGraceStartViewWithDetails(lang, broadcasterLogin, dueAt, now, affectedGroupsDetailItems(lang, groupNames))
 }
 
-func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now time.Time) sharedView {
+func buildSubscriptionGraceStartViewWithDetails(lang, broadcasterLogin string, dueAt, now time.Time, details []ui.DetailItem) sharedView {
 	remainingHours := graceRemainingHours(dueAt, now)
 	return buildSubscriptionNoticeView(
 		fmt.Sprintf(
@@ -194,23 +203,42 @@ func buildSubscriptionGraceStartViewAt(lang, broadcasterLogin string, dueAt, now
 		),
 		lang,
 		broadcasterLogin,
+		details,
 	)
 }
 
-func buildSubscriptionGraceExpiredView(lang, broadcasterLogin string) sharedView {
-	return buildSubscriptionEndView(lang, broadcasterLogin)
+func affectedGroupsDetailItems(lang string, groupNames []string) []ui.DetailItem {
+	formatted := formatAffectedGroupNames(groupNames)
+	if formatted == "" {
+		return nil
+	}
+	return []ui.DetailItem{{
+		Label:     i18n.Translate(lang, labelAffectedGroups) + ":",
+		ValueHTML: ui.EscapeHTML(formatted),
+	}}
+}
+
+func buildSubscriptionGraceExpiredView(lang, broadcasterLogin string, groupNames []string) sharedView {
+	return buildSubscriptionEndView(lang, broadcasterLogin, groupNames)
 }
 
 func buildSubscriptionStartView(lang string, identity core.UserIdentity, broadcasterLogin string, targets core.JoinTargets) sharedView {
 	joinActions := viewerJoinActionGroups(targets, lang)
 	emoji, title, _ := splitScreenText(i18n.Translate(lang, msgSubStartHeading))
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji: emoji,
 			Title: title,
 		},
+		Details: ui.DetailsSection{
+			Items: []ui.DetailItem{{
+				Label:     i18n.Translate(lang, labelAccount) + ":",
+				ValueHTML: ui.TrustedHTML(ui.TwitchProfileHTML(identity.TwitchLogin, identity.TwitchDisplayName)),
+			}},
+		},
 		Body: []ui.BodySection{
-			{TextHTML: ui.TrustedHTML(ui.LinkedStatusAccountHTML(lang, identity.TwitchLogin, identity.TwitchDisplayName))},
 			{TextHTML: ui.TrustedHTML(fmt.Sprintf(i18n.Translate(lang, msgSubStartBodyHTML), html.EscapeString(broadcasterLogin)))},
 			{TextHTML: ui.TrustedHTML(ui.LinkedStatusDetailsHTML(lang, targets.ActiveCreatorNames, len(joinActions) > 0))},
 		},
@@ -219,7 +247,7 @@ func buildSubscriptionStartView(lang string, identity core.UserIdentity, broadca
 	}))
 }
 
-func buildSubscriptionNoticeView(textHTML, lang, broadcasterLogin string) sharedView {
+func buildSubscriptionNoticeView(textHTML, lang, broadcasterLogin string, details []ui.DetailItem) sharedView {
 	emoji, title, bodyHTML := splitScreenText(textHTML)
 	actions := make([]ui.ActionGroup, 0, 2)
 	if subGroup := subscribeActionGroup(lang, broadcasterLogin); len(subGroup.Items) > 0 {
@@ -229,13 +257,43 @@ func buildSubscriptionNoticeView(textHTML, lang, broadcasterLogin string) shared
 		creatorIconActionItem(i18n.Translate(lang, btnOpenViewerDashboard), viewerOpenCallback(), iconRefresh),
 	}})
 	return sharedViewFromRendered(ui.RenderScreen(ui.Screen{
+		Rich:           true,
+		DetailsAsTable: true,
 		Header: ui.HeaderSection{
 			Emoji:    emoji,
 			Title:    title,
 			BodyHTML: ui.TrustedHTML(bodyHTML),
 		},
+		Details: ui.DetailsSection{Items: details},
 		Actions: actions,
 	}))
+}
+
+func formatAffectedGroupNames(groupNames []string) string {
+	if len(groupNames) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(groupNames))
+	cleaned := make([]string, 0, len(groupNames))
+	for _, name := range groupNames {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	slices.Sort(cleaned)
+	if len(cleaned) > maxDisplayedAffectedGroups {
+		return fmt.Sprintf("%s +%d", strings.Join(cleaned[:maxDisplayedAffectedGroups], ", "), len(cleaned)-maxDisplayedAffectedGroups)
+	}
+	return strings.Join(cleaned, ", ")
 }
 
 func subscribeActionGroup(lang, broadcasterLogin string) ui.ActionGroup {

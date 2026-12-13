@@ -61,6 +61,7 @@ Callbacks use colon-separated tokens: `<domain>:<verb>[:...]`.
 | `callbackVerbMenu` | `menu` |  |
 | `callbackVerbExecute` | `exec` |  |
 | `callbackVerbExport` | `export` |  |
+| `callbackVerbVerify` | `verify` |  |
 
 ### Creator Targets
 

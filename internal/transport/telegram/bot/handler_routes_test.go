@@ -10,6 +10,7 @@ import (
 
 	"imsub/internal/core"
 	"imsub/internal/events"
+	"imsub/internal/usecase"
 
 	"github.com/mymmrac/telego"
 )
@@ -2501,7 +2502,406 @@ func TestRegisterTelegramHandlersCreatorReconnectRequiredShowsFullDashboardAndLo
 		t.Fatalf("sendRichMessage count = %d, want 1 rich creator dashboard", len(richBodies))
 	}
 	dash := string(richBodies[0])
-	if !strings.Contains(dash, "Ricollega account creator") || !strings.Contains(dash, "Copia link di accesso") || !strings.Contains(dash, "creator:open:groups") || !strings.Contains(dash, "reset:open") {
+	if !strings.Contains(dash, "Ricollega Twitch") || !strings.Contains(dash, "Copia link di accesso") || !strings.Contains(dash, "creator:open:groups") || !strings.Contains(dash, "reset:open") {
 		t.Fatalf("creator dashboard during reconnect_required = %s, want Reconnect + Copy login link + Manage groups + Reset", dash)
+	}
+}
+
+func TestRegisterTelegramHandlersStartVerifyDeepLink(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unsigned_or_forged_verify_link_rejected_without_enumeration", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID:    55,
+			TwitchUserID:      "tw-55",
+			TwitchLogin:       "viewer55",
+			TwitchDisplayName: "Viewer55",
+		})
+		h.store.setOwnedCreator(core.Creator{
+			ID:                "creator-1",
+			TwitchLogin:       "alpha_tv",
+			TwitchDisplayName: "AlphaTV",
+			OwnerTelegramID:   77,
+		})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -100201,
+			CreatorID: "creator-1",
+			GroupName: "Secret VIP Room",
+			Policy:    core.GroupPolicyKick,
+		})
+		otherUserSig := h.controller.verifyGroupToken(-100201, 9999)
+
+		for _, payload := range []string{"/start verify_-100201", "/start verify_-100201_0000000000000000", "/start verify_-100201_" + otherUserSig} {
+			h.handleUpdate(t, telego.Update{
+				UpdateID: 1470,
+				Message: &telego.Message{
+					MessageID: 14,
+					Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+					From:      &telego.User{ID: 55, FirstName: "Bob", LanguageCode: "en"},
+					Text:      payload,
+				},
+			})
+		}
+
+		h.caller.mu.Lock()
+		richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+		h.caller.mu.Unlock()
+		if len(richBodies) != 3 {
+			t.Fatalf("sendRichMessage count = %d, want 3 generic dashboards", len(richBodies))
+		}
+		for i, raw := range richBodies {
+			if strings.Contains(string(raw), "alpha_tv") || strings.Contains(string(raw), "Secret VIP Room") {
+				t.Fatalf("forged verify probe[%d] leaked creator or group: %s", i, raw)
+			}
+		}
+	})
+
+	t.Run("linked_non_member_not_subscribed_hides_private_group_title", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID:    55,
+			TwitchUserID:      "tw-55",
+			TwitchLogin:       "viewer55",
+			TwitchDisplayName: "Viewer55",
+		})
+		h.store.setOwnedCreator(core.Creator{
+			ID:                "creator-1",
+			TwitchLogin:       "alpha_tv",
+			TwitchDisplayName: "AlphaTV",
+			OwnerTelegramID:   77,
+		})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -100201,
+			CreatorID: "creator-1",
+			GroupName: "Secret VIP Room",
+			Policy:    core.GroupPolicyKick,
+		})
+		h.caller.setChatMember(55, json.RawMessage(`{"status":"left","user":{"id":55,"is_bot":false,"first_name":"Bob"}}`))
+		sig := h.controller.verifyGroupToken(-100201, 55)
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 148,
+			Message: &telego.Message{
+				MessageID: 15,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, FirstName: "Bob", LanguageCode: "en"},
+				Text:      "/start verify_-100201_" + sig,
+			},
+		})
+
+		h.caller.mu.Lock()
+		richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+		h.caller.mu.Unlock()
+		if len(richBodies) != 1 {
+			t.Fatalf("sendRichMessage count = %d, want 1", len(richBodies))
+		}
+		got := string(richBodies[0])
+		if !strings.Contains(got, "https://www.twitch.tv/subs/alpha_tv") || !strings.Contains(got, "viewer:verify:-100201:"+sig) {
+			t.Fatalf("verify prompt = %s, want Twitch subscribe link and signed viewer:verify callback", got)
+		}
+		if strings.Contains(got, "Secret VIP Room") {
+			t.Fatalf("verify prompt leaked private group title to non-member: %s", got)
+		}
+	})
+
+	t.Run("linked_member_not_subscribed_shows_group_and_subscribe_cta", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID:    55,
+			TwitchUserID:      "tw-55",
+			TwitchLogin:       "viewer55",
+			TwitchDisplayName: "Viewer55",
+		})
+		h.store.setOwnedCreator(core.Creator{
+			ID:                "creator-1",
+			TwitchLogin:       "alpha_tv",
+			TwitchDisplayName: "AlphaTV",
+			OwnerTelegramID:   77,
+		})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -100202,
+			CreatorID: "creator-1",
+			GroupName: "VIP Lounge",
+			Policy:    core.GroupPolicyGraceWeek,
+		})
+		h.caller.setChatMember(55, json.RawMessage(`{"status":"member","user":{"id":55,"is_bot":false,"first_name":"Bob"}}`))
+		sig := h.controller.verifyGroupToken(-100202, 55)
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 149,
+			Message: &telego.Message{
+				MessageID: 16,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, FirstName: "Bob", LanguageCode: "en"},
+				Text:      "/start verify_-100202_" + sig,
+			},
+		})
+
+		h.caller.mu.Lock()
+		richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+		h.caller.mu.Unlock()
+		if len(richBodies) != 1 {
+			t.Fatalf("sendRichMessage count = %d, want 1", len(richBodies))
+		}
+		got := string(richBodies[0])
+		if !strings.Contains(got, "VIP Lounge") || !strings.Contains(got, "https://www.twitch.tv/subs/alpha_tv") {
+			t.Fatalf("verify prompt for member = %s, want VIP Lounge and subscribe URL", got)
+		}
+	})
+
+	t.Run("linked_god_user_gets_verified_notice_not_subscribe_prompt", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		god := core.NewGodAccessChecker(55)
+		h.controller.godAccess = god
+		h.controller.SetViewerAccessUseCase(usecase.NewViewerAccessUseCase(core.NewViewerService(h.store, h.controller.ViewerGroupOps(), god, nil, nil), god, h.events))
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID:    55,
+			TwitchUserID:      "tw-55",
+			TwitchLogin:       "godviewer",
+			TwitchDisplayName: "GodViewer",
+		})
+		h.store.setOwnedCreator(core.Creator{
+			ID:                "creator-1",
+			TwitchLogin:       "alpha_tv",
+			TwitchDisplayName: "AlphaTV",
+			OwnerTelegramID:   77,
+		})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -100206,
+			CreatorID: "creator-1",
+			GroupName: "VIP Lounge",
+			Policy:    core.GroupPolicyObserve,
+		})
+		h.caller.setChatMember(55, json.RawMessage(`{"status":"member","user":{"id":55,"is_bot":false,"first_name":"God"}}`))
+		sig := h.controller.verifyGroupToken(-100206, 55)
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 1491,
+			Message: &telego.Message{
+				MessageID: 161,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, FirstName: "God", LanguageCode: "en"},
+				Text:      "/start verify_-100206_" + sig,
+			},
+		})
+
+		h.caller.mu.Lock()
+		richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+		h.caller.mu.Unlock()
+		if len(richBodies) != 1 {
+			t.Fatalf("sendRichMessage count = %d, want 1", len(richBodies))
+		}
+		got := string(richBodies[0])
+		if strings.Contains(got, "Subscription required") || !strings.Contains(got, "Subscription verified") {
+			t.Fatalf("linked god user verify response = %s, want Subscription verified notice without Subscription required", got)
+		}
+	})
+
+	t.Run("creator_owner_opening_own_verify_link_not_prompted_to_subscribe", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID:    77,
+			TwitchUserID:      "tw-77",
+			TwitchLogin:       "alpha_tv",
+			TwitchDisplayName: "AlphaTV",
+		})
+		h.store.setOwnedCreator(core.Creator{
+			ID:                "creator-1",
+			TwitchLogin:       "alpha_tv",
+			TwitchDisplayName: "AlphaTV",
+			OwnerTelegramID:   77,
+		})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -100207,
+			CreatorID: "creator-1",
+			GroupName: "VIP Lounge",
+			Policy:    core.GroupPolicyObserve,
+		})
+		sig := h.controller.verifyGroupToken(-100207, 77)
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 1492,
+			Message: &telego.Message{
+				MessageID: 162,
+				Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 77, FirstName: "Owner", LanguageCode: "en"},
+				Text:      "/start verify_-100207_" + sig,
+			},
+		})
+
+		h.caller.mu.Lock()
+		richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+		h.caller.mu.Unlock()
+		if len(richBodies) != 1 || strings.Contains(string(richBodies[0]), "https://www.twitch.tv/subs/alpha_tv") {
+			t.Fatalf("creator owner verify response = %s, should not tell owner to subscribe to themselves", richBodies)
+		}
+	})
+
+	t.Run("linked_blocked_user_does_not_get_subscribe_prompt", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID:    55,
+			TwitchUserID:      "tw-55",
+			TwitchLogin:       "viewer55",
+			TwitchDisplayName: "Viewer55",
+		})
+		h.store.setOwnedCreator(core.Creator{
+			ID:                   "creator-1",
+			TwitchLogin:          "alpha_tv",
+			TwitchDisplayName:    "AlphaTV",
+			OwnerTelegramID:      77,
+			BlocklistSyncEnabled: true,
+		})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -100203,
+			CreatorID: "creator-1",
+			GroupName: "VIP Lounge",
+			Policy:    core.GroupPolicyKick,
+		})
+		h.store.setCreatorBlocked("creator-1", "tw-55")
+		sig := h.controller.verifyGroupToken(-100203, 55)
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 150,
+			Message: &telego.Message{
+				MessageID: 17,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, FirstName: "Bob", LanguageCode: "en"},
+				Text:      "/start verify_-100203_" + sig,
+			},
+		})
+
+		h.caller.mu.Lock()
+		richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+		h.caller.mu.Unlock()
+		if len(richBodies) != 1 {
+			t.Fatalf("sendRichMessage count = %d, want 1", len(richBodies))
+		}
+		if strings.Contains(string(richBodies[0]), "https://www.twitch.tv/subs/alpha_tv") {
+			t.Fatalf("blocked user should not receive subscribe prompt: %s", richBodies[0])
+		}
+	})
+
+	t.Run("unlinked_viewer_persists_verify_chat_id_in_oauth_state", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		sig := h.controller.verifyGroupToken(-100204, 55)
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 151,
+			Message: &telego.Message{
+				MessageID: 18,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, FirstName: "Bob", LanguageCode: "en"},
+				Text:      "/start verify_-100204_" + sig,
+			},
+		})
+
+		if got := h.store.lastSavedStatePayload().VerifyChatID; got != -100204 {
+			t.Fatalf("saved OAuthStatePayload.VerifyChatID = %d, want -100204", got)
+		}
+	})
+
+	t.Run("viewer_verify_callback_rechecks_in_place_and_acks_refreshed", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setViewerIdentity(core.UserIdentity{
+			TelegramUserID:    55,
+			TwitchUserID:      "tw-55",
+			TwitchLogin:       "viewer55",
+			TwitchDisplayName: "Viewer55",
+		})
+		h.store.setOwnedCreator(core.Creator{
+			ID:                "creator-1",
+			TwitchLogin:       "alpha_tv",
+			TwitchDisplayName: "AlphaTV",
+			OwnerTelegramID:   77,
+		})
+		h.store.setManagedGroup(core.ManagedGroup{
+			ChatID:    -100205,
+			CreatorID: "creator-1",
+			GroupName: "VIP Lounge",
+			Policy:    core.GroupPolicyObserve,
+		})
+		sig := h.controller.verifyGroupToken(-100205, 55)
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 152,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-verify-recheck",
+				Data: viewerVerifyCallback(-100205, sig),
+				From: telego.User{ID: 55, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 95,
+					Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+
+		if editBody := string(h.caller.lastEditMessageBody()); !strings.Contains(editBody, "https://www.twitch.tv/subs/alpha_tv") {
+			t.Fatalf("editMessageText = %s, want subscribe CTA on recheck", editBody)
+		}
+		h.caller.mu.Lock()
+		ackBodies := append([]json.RawMessage(nil), h.caller.requestBodies["answerCallbackQuery"]...)
+		h.caller.mu.Unlock()
+		if len(ackBodies) != 1 || !strings.Contains(string(ackBodies[0]), "Status refreshed") {
+			t.Fatalf("answerCallbackQuery = %s, want Status refreshed ack", ackBodies)
+		}
+	})
+}
+
+func TestSendSubscriptionEndDMTrackedFilteringAndMixedBuckets(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	now := time.Date(2026, time.March, 11, 10, 0, 0, 0, time.UTC)
+	h.controller.now = func() time.Time { return now }
+	h.store.setManagedGroup(core.ManagedGroup{ChatID: -1001, CreatorID: "c1", GroupName: "Immediate VIP"})
+	h.store.setManagedGroup(core.ManagedGroup{ChatID: -1002, CreatorID: "c1", GroupName: "Grace 24h"})
+	h.store.setManagedGroup(core.ManagedGroup{ChatID: -1003, CreatorID: "c1", GroupName: "Grace 72h"})
+	h.store.setManagedGroup(core.ManagedGroup{ChatID: -1004, CreatorID: "c1", GroupName: "Never Joined"})
+
+	trackedSet := map[int64]struct{}{
+		-1001: {},
+		-1002: {},
+		-1003: {},
+	}
+	h.controller.sendSubscriptionEndDM(t.Context(), core.PreparedEnd{
+		Found:                 true,
+		TelegramUserID:        55,
+		Language:              "en",
+		BroadcasterLogin:      "alpha_tv",
+		ImmediateGroupChatIDs: []int64{-1001, -1004},
+		GraceBuckets: []core.GraceBucket{
+			{Grace: core.SubscriptionEndGrace72h, ChatIDs: []int64{-1003}, DueAt: now.Add(72 * time.Hour)},
+			{Grace: core.SubscriptionEndGrace24h, ChatIDs: []int64{-1002, -1004}, DueAt: now.Add(24 * time.Hour)},
+		},
+	}, trackedSet)
+
+	h.caller.mu.Lock()
+	richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+	h.caller.mu.Unlock()
+	if len(richBodies) != 1 {
+		t.Fatalf("sendRichMessage count = %d, want 1", len(richBodies))
+	}
+	got := string(richBodies[0])
+	if !strings.Contains(got, "Removed immediately") || !strings.Contains(got, "Immediate VIP") {
+		t.Fatalf("DM missing immediate-removal row: %s", got)
+	}
+	if !strings.Contains(got, "Grace (24h left)") || !strings.Contains(got, "Grace 24h") {
+		t.Fatalf("DM missing 24h grace bucket row: %s", got)
+	}
+	if !strings.Contains(got, "Grace (72h left)") || !strings.Contains(got, "Grace 72h") {
+		t.Fatalf("DM missing 72h grace bucket row: %s", got)
+	}
+	if strings.Contains(got, "Never Joined") {
+		t.Fatalf("DM listed untracked group viewer was never in: %s", got)
 	}
 }

@@ -27,6 +27,7 @@ const (
 	callbackVerbMenu      callbackVerb = "menu"
 	callbackVerbExecute   callbackVerb = "exec"
 	callbackVerbExport    callbackVerb = "export"
+	callbackVerbVerify    callbackVerb = "verify"
 )
 
 type resetScope string
@@ -82,6 +83,13 @@ var callbackRoutes = []callbackRoute{
 	// Viewer
 	{domain: callbackDomainViewer, verb: callbackVerbRefresh, arity: 2},
 	{domain: callbackDomainViewer, verb: callbackVerbOpen, arity: 2},
+	{
+		domain: callbackDomainViewer,
+		verb:   callbackVerbVerify,
+		arity:  4,
+		decode: decodeChatIDAndVerifySig,
+		encode: encodeChatIDAndVerifySig,
+	},
 
 	// Creator dashboard & top-level flows
 	{domain: callbackDomainCreator, verb: callbackVerbRefresh, arity: 2},
@@ -396,6 +404,33 @@ func parseNonZeroInt64(raw string) (int64, bool) {
 	return v, true
 }
 
+func decodeChatIDAndVerifySig(parts []string, a *callbackAction) bool {
+	chatID, ok := parseNonZeroInt64(parts[2])
+	if !ok || !validVerifySigHex(parts[3]) {
+		return false
+	}
+	a.chatID = chatID
+	a.toggle = parts[3]
+	return true
+}
+
+func encodeChatIDAndVerifySig(a callbackAction) []string {
+	return []string{strconv.FormatInt(a.chatID, 10), a.toggle}
+}
+
+func validVerifySigHex(sig string) bool {
+	if len(sig) != 16 {
+		return false
+	}
+	for i := range len(sig) {
+		c := sig[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeChatID3(parts []string, a *callbackAction) bool {
 	chatID, ok := parseNonZeroInt64(parts[3])
 	if !ok {
@@ -519,6 +554,10 @@ func viewerRefreshCallback() string {
 
 func viewerOpenCallback() string {
 	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbOpen}.String()
+}
+
+func viewerVerifyCallback(chatID int64, sig string) string {
+	return callbackAction{domain: callbackDomainViewer, verb: callbackVerbVerify, chatID: chatID, toggle: sig}.String()
 }
 
 func creatorRefreshCallback() string {

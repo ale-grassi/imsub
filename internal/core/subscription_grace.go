@@ -75,4 +75,5 @@ type ExpiredSubscriptionGraceResult struct {
 	Language         string
 	ViewerLogin      string
 	BroadcasterLogin string
+	GroupNames       []string
 }

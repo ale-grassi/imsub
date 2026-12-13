@@ -84,6 +84,18 @@ func PreviewScenarios() []PreviewScenario {
 			},
 		},
 		{
+			ID:    "viewer-verify-not-subscribed",
+			Group: "Viewer",
+			Title: "Group verification deep link when not subscribed",
+			Notes: "Privacy-safe subscribe prompt shown for /start verify_<chatID>_<sig> when the viewer is not subscribed to that group's creator.",
+			Render: func(lang string) PreviewView {
+				return previewFromShared(buildViewerVerifyNotSubscribedView(lang, core.UserIdentity{
+					TwitchLogin:       "viewer_name",
+					TwitchDisplayName: "Viewer Name",
+				}, core.JoinTargets{}, sampleCreator(), "VIP Lounge", -1001, "0123456789abcdef"))
+			},
+		},
+		{
 			ID:    "viewer-god",
 			Group: "Viewer",
 			Title: "God-listed user dashboard",
@@ -124,7 +136,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Viewer",
 			Title: "Grace period active",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildSubscriptionGraceStartViewAt(lang, "streamer_one", sampleTime(72*time.Hour), sampleTime(0)))
+				return previewFromShared(buildSubscriptionGraceStartViewAt(lang, "streamer_one", sampleTime(72*time.Hour), sampleTime(0), []string{"VIP Lounge"}))
 			},
 		},
 		{
@@ -132,7 +144,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Viewer",
 			Title: "Grace period expired",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildSubscriptionGraceExpiredView(lang, "streamer_one"))
+				return previewFromShared(buildSubscriptionGraceExpiredView(lang, "streamer_one", []string{"VIP Lounge"}))
 			},
 		},
 		{
@@ -140,7 +152,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Viewer",
 			Title: "Subscription expired",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildSubscriptionEndView(lang, "streamer_one"))
+				return previewFromShared(buildSubscriptionEndView(lang, "streamer_one", []string{"VIP Lounge"}))
 			},
 		},
 		{
@@ -552,7 +564,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "User ephemeral notice on unverified join (Allow)",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyObserve, "imsub_bot"))
+				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyObserve, "imsub_bot", "0123456789abcdef"))
 			},
 		},
 		{
@@ -560,7 +572,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "User ephemeral notice on unverified join (Remove after 7 days)",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyGraceWeek, "imsub_bot"))
+				return previewFromShared(buildGroupJoinNoticeUserView(lang, -1001, core.GroupPolicyGraceWeek, "imsub_bot", "0123456789abcdef"))
 			},
 		},
 		{
@@ -568,7 +580,7 @@ func PreviewScenarios() []PreviewScenario {
 			Group: "Group/Admin",
 			Title: "Best-effort DM after immediate unverified kick",
 			Render: func(lang string) PreviewView {
-				return previewFromShared(buildGroupJoinNoticeUserKickDMView(lang, -1001, "VIP Lounge", "imsub_bot"))
+				return previewFromShared(buildGroupJoinNoticeUserKickDMView(lang, -1001, "VIP Lounge", "imsub_bot", "0123456789abcdef"))
 			},
 		},
 		{
