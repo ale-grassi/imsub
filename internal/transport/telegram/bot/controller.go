@@ -136,6 +136,7 @@ type Dependencies struct {
 	SubscriptionEnd        *usecase.SubscriptionEndUseCase
 	Reset                  *usecase.ResetUseCase
 	Privacy                *usecase.PrivacyUseCase
+	Feedback               *usecase.FeedbackUseCase
 	MemberTagSync          *core.MemberTagSyncService
 	Events                 events.EventSink
 }
@@ -199,6 +200,7 @@ type Bot struct {
 	subscriptionEnd        *usecase.SubscriptionEndUseCase
 	reset                  *usecase.ResetUseCase
 	privacy                *usecase.PrivacyUseCase
+	feedback               *usecase.FeedbackUseCase
 	memberTagSync          *core.MemberTagSyncService
 	events                 events.EventSink
 
@@ -256,6 +258,7 @@ func New(deps Dependencies) *Bot {
 		subscriptionEnd:        deps.SubscriptionEnd,
 		reset:                  deps.Reset,
 		privacy:                deps.Privacy,
+		feedback:               deps.Feedback,
 		memberTagSync:          deps.MemberTagSync,
 		events:                 events.EnsureSink(deps.Events),
 	}

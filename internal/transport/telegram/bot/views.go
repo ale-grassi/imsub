@@ -109,13 +109,16 @@ func buildViewerGodView(lang string, targets core.JoinTargets) sharedView {
 
 func buildInfoView(lang, privacyPolicyURL string) sharedView {
 	actions := []ui.ActionGroup{
-		{Items: []ui.ActionItem{{
-			Kind:        ui.ActionKindCallback,
-			Label:       i18n.Translate(lang, btnExportData),
-			Target:      resetExportCallback(),
-			IconEmojiID: iconExportData,
-			Available:   true,
-		}}},
+		{Items: []ui.ActionItem{
+			{
+				Kind:        ui.ActionKindCallback,
+				Label:       i18n.Translate(lang, btnExportData),
+				Target:      resetExportCallback(),
+				IconEmojiID: iconExportData,
+				Available:   true,
+			},
+			callbackActionItem(i18n.Translate(lang, btnSendFeedback), reportOpenCallback()),
+		}},
 	}
 	if group, ok := privacyPolicyActionGroup(lang, privacyPolicyURL); ok {
 		actions = append(actions, group)
@@ -379,6 +382,10 @@ func renderCreatorNames(names []string) string {
 		return "• -"
 	}
 	return strings.Join(lines, "\n")
+}
+
+func callbackActionItem(label, callback string) ui.ActionItem {
+	return ui.ActionItem{Kind: ui.ActionKindCallback, Label: label, Target: callback, Available: true}
 }
 
 func botEntryLinks(botUsername string) (handle string, link string) {

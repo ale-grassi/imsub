@@ -117,6 +117,7 @@ func newRouteTestHarnessWithCleaner(t *testing.T, cleaner usecaseGroupUnregistra
 		GroupLanguageUpdate:   usecase.NewGroupLanguageUpdateUseCase(store, eventSink),
 		GroupJoinAlertsUpdate: usecase.NewGroupJoinAlertsUpdateUseCase(store, eventSink),
 		Privacy:               usecase.NewPrivacyUseCase(store, "v1", 24*time.Hour),
+		Feedback:              usecase.NewFeedbackUseCase(store, eventSink),
 		Events:                eventSink,
 	})
 	controller.SetViewerAccessUseCase(usecase.NewViewerAccessUseCase(core.NewViewerService(store, controller.ViewerGroupOps(), nil, nil, nil), nil, eventSink))
@@ -454,6 +455,12 @@ func (c *routeTestCaller) assertExactMethods(t *testing.T, want ...string) {
 	}
 }
 
+func (c *routeTestCaller) methodCount(method string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.requestBodies[method])
+}
+
 func (c *routeTestCaller) lastEditMessageBody() json.RawMessage {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -524,6 +531,10 @@ type routeTestStore struct {
 	consentOK               bool
 	privacyReceipts         []core.PrivacyReceipt
 	trackedAddCalls         int
+	feedbackReports         []core.FeedbackReport
+	feedbackPendingByUser   map[int64]bool
+	feedbackSubmissions     map[int64]int
+	deleteFeedbackErr       error
 }
 
 type routeTestUntrackedUpsert struct {
@@ -742,6 +753,16 @@ func (s *routeTestStore) SavePrivacyReceipt(_ context.Context, receipt core.Priv
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.privacyReceipts = append(s.privacyReceipts, receipt)
+	return nil
+}
+
+func (s *routeTestStore) DeleteAllUserData(_ context.Context, telegramUserID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.viewerIdentityOK && s.viewerIdentity.TelegramUserID == telegramUserID {
+		s.viewerIdentityOK = false
+		s.viewerIdentity = core.UserIdentity{}
+	}
 	return nil
 }
 
@@ -1082,6 +1103,112 @@ func (s *routeTestStore) UpdateManagedGroupAdminJoinAlertsDisabled(_ context.Con
 	group.AdminJoinAlertsDisabled = disabled
 	s.managedGroupsByChatID[chatID] = group
 	return nil
+}
+
+func (s *routeTestStore) CreateFeedbackReport(_ context.Context, report core.FeedbackReport) (core.FeedbackReport, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	report.ID = fmt.Sprintf("rpt-%d", len(s.feedbackReports)+1)
+	s.feedbackReports = append(s.feedbackReports, report)
+	return report, nil
+}
+
+func (s *routeTestStore) CountOpenFeedbackReports(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range s.feedbackReports {
+		if r.Status == core.FeedbackStatusOpen {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *routeTestStore) SetFeedbackPending(_ context.Context, userID int64, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.feedbackPendingByUser == nil {
+		s.feedbackPendingByUser = make(map[int64]bool)
+	}
+	s.feedbackPendingByUser[userID] = true
+	return nil
+}
+
+func (s *routeTestStore) ClearFeedbackPending(_ context.Context, userID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.feedbackPendingByUser, userID)
+	return nil
+}
+
+func (s *routeTestStore) ConsumeFeedbackPending(_ context.Context, userID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ok := s.feedbackPendingByUser[userID]
+	delete(s.feedbackPendingByUser, userID)
+	return ok, nil
+}
+
+func (s *routeTestStore) IsFeedbackRateLimited(_ context.Context, userID int64, maxSubmissions int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.feedbackSubmissions[userID] >= maxSubmissions, nil
+}
+
+func (s *routeTestStore) AllowFeedbackSubmission(_ context.Context, userID int64, maxSubmissions int, _ time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.feedbackSubmissions == nil {
+		s.feedbackSubmissions = make(map[int64]int)
+	}
+	s.feedbackSubmissions[userID]++
+	return s.feedbackSubmissions[userID] <= maxSubmissions, nil
+}
+
+func (s *routeTestStore) ListUserFeedbackReports(_ context.Context, userID int64) ([]core.FeedbackReport, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []core.FeedbackReport
+	for _, r := range s.feedbackReports {
+		if r.TelegramUserID == userID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *routeTestStore) CountUserFeedbackReports(_ context.Context, userID int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range s.feedbackReports {
+		if r.TelegramUserID == userID {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *routeTestStore) DeleteUserFeedbackReports(_ context.Context, userID int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deleteFeedbackErr != nil {
+		return 0, s.deleteFeedbackErr
+	}
+	kept := s.feedbackReports[:0]
+	deleted := 0
+	for _, r := range s.feedbackReports {
+		if r.TelegramUserID == userID {
+			deleted++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	s.feedbackReports = kept
+	delete(s.feedbackPendingByUser, userID)
+	delete(s.feedbackSubmissions, userID)
+	return deleted, nil
 }
 
 func (s *routeTestStore) ListManagedMemberTags(_ context.Context, chatID int64) ([]core.ManagedMemberTag, error) {

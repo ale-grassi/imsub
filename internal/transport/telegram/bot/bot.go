@@ -501,6 +501,7 @@ func (c *Bot) RegisterTelegramHandlers() {
 	c.tgHandler.HandleMessage(trackedCommand("creator", "private", c.onCreatorCommand), tghandler.And(tghandler.CommandEqual("creator"), privateOnly))
 	c.tgHandler.HandleMessage(trackedCommand("reset", "private", c.onResetCommand), tghandler.And(tghandler.CommandEqual("reset"), privateOnly))
 	c.tgHandler.HandleMessage(trackedCommand("info", "private", c.onInfoCommand), tghandler.And(tghandler.CommandEqual("info"), privateOnly))
+	c.tgHandler.HandleMessage(trackedCommand("report", "private", c.onReportCommand), tghandler.And(tghandler.CommandEqual("report"), privateOnly))
 	c.tgHandler.HandleCallbackQuery(func(ctx *tghandler.Context, query telego.CallbackQuery) error {
 		c.onCallbackQuery(ctx, query)
 		return nil
@@ -554,6 +555,9 @@ func (c *Bot) onCallbackQuery(ctx context.Context, q telego.CallbackQuery) {
 	}
 
 	exec.action = action
+	if action.domain != callbackDomainReport {
+		c.clearPendingReport(ctx, q.From.ID)
+	}
 	ctx = events.WithForegroundOperationContext(ctx, "telegram_callback_"+string(action.domain)+"_"+string(action.verb))
 	ctx = withTelegramCallbackResponse(ctx, string(action.domain), string(action.verb), time.Now()) //nolint:forbidigo // Wall-clock latency measurement.
 	c.recordTelegramCallback(ctx, q.From.ID, action)
@@ -600,6 +604,8 @@ func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution
 		return c.handleGroupCallback(ctx, exec.userID, exec.editChatID, exec.editChatTitle, exec.editMsgID, exec.lang, exec.action)
 	case callbackDomainReset:
 		return c.handleResetAction(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
+	case callbackDomainReport:
+		return c.handleReportCallback(ctx, exec.userID, exec.editMsgID, exec.lang, exec.action)
 	}
 	c.log().Warn("unsupported callback action", "telegram_user_id", exec.userID, "data", exec.action.String())
 	return noCallbackFeedback()
@@ -607,6 +613,7 @@ func (c *Bot) dispatchCallbackAction(ctx context.Context, exec callbackExecution
 
 func (c *Bot) onInfoCommand(ctx *tghandler.Context, msg telego.Message) error {
 	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
+	c.clearPendingReport(ctx, msg.From.ID)
 	view := buildInfoView(lang, c.cfg.PrivacyPolicyURL)
 	c.sendMsg(ctx, msg.Chat.ID, view.text, &view.opts)
 	return nil
@@ -614,6 +621,9 @@ func (c *Bot) onInfoCommand(ctx *tghandler.Context, msg telego.Message) error {
 
 func (c *Bot) onUnknownMessage(ctx *tghandler.Context, message telego.Message) error {
 	lang := i18n.NormalizeLanguage(message.From.LanguageCode)
+	if c.handlePendingReportMessage(ctx, message, lang) {
+		return nil
+	}
 	key := msgCmdHelp
 	if message.From != nil {
 		var err error

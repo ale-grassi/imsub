@@ -76,6 +76,7 @@ type productMetricsSnapshotStore interface {
 	CountLinkedViewerAccounts(ctx context.Context) (int, error)
 	CountLinkedCreatorAccounts(ctx context.Context) (int, error)
 	CountManagedGroups(ctx context.Context) (int, error)
+	CountOpenFeedbackReports(ctx context.Context) (int, error)
 }
 
 type privacyRetentionStore interface {
@@ -91,6 +92,7 @@ type productMetricsSink interface {
 	LinkedViewerAccounts(count int)
 	LinkedCreatorAccounts(count int)
 	ManagedGroups(count int)
+	OpenFeedbackReports(count int)
 }
 
 type subscriberTask struct {
@@ -400,6 +402,7 @@ func (t privacyRetentionTask) Run(ctx context.Context) error {
 	t.counts.add("untracked_purged", counts.UntrackedMembers)
 	t.counts.add("orphan_consents_purged", counts.OrphanedConsents)
 	t.counts.add("stale_receipt_refs_purged", counts.StaleReceiptRefs)
+	t.counts.add("resolved_feedback_purged", counts.ResolvedFeedbackReports)
 	if err != nil {
 		return fmt.Errorf("purge expired privacy data: %w", err)
 	}
@@ -684,11 +687,16 @@ func (t productMetricsSnapshotTask) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("count managed groups: %w", err)
 	}
+	openReports, err := t.store.CountOpenFeedbackReports(ctx)
+	if err != nil {
+		return fmt.Errorf("count open feedback reports: %w", err)
+	}
 
 	t.sink.TelegramDailyActiveUsers(dau)
 	t.sink.LinkedViewerAccounts(viewers)
 	t.sink.LinkedCreatorAccounts(creators)
 	t.sink.ManagedGroups(groups)
+	t.sink.OpenFeedbackReports(openReports)
 	return nil
 }
 

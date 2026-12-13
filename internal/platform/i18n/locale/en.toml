@@ -4,6 +4,12 @@
 [btn_back]
 other = "Back"
 
+[btn_cancel]
+other = "Cancel"
+
+[btn_send_feedback]
+other = "Send feedback"
+
 [btn_join]
 other = "Join %s"
 
@@ -179,18 +185,21 @@ other = "ℹ️ Group already linked"
 [cb_group_taken_by_other]
 other = "ℹ️ This group is linked to another creator"
 
+[cb_report_nothing_to_cancel]
+other = "ℹ️ Nothing to cancel"
+
 # Shared help and info command copy
 [cmd_help]
-other = "Use /start to connect your viewer account, /creator to set up a creator account, <code>/linkgroup</code> in your Telegram group, and /reset to delete linked data."
+other = "Use /start to connect your viewer account, /creator to set up a creator account, <code>/linkgroup</code> in your Telegram group, /report to send feedback, and /reset to delete linked data."
 
 [cmd_help_both]
-other = "Your viewer account and creator setup are both active. Use /start for viewer access, /creator to manage creator setup, <code>/linkgroup</code> in your group, or /reset to delete linked data."
+other = "Your viewer account and creator setup are both active. Use /start for viewer access, /creator to manage creator setup, <code>/linkgroup</code> in your group, /report to send feedback, or /reset to delete linked data."
 
 [cmd_help_creator]
-other = "Your creator setup is active. Use /creator to review status, <code>/linkgroup</code> in your Telegram group, or /reset to delete linked data."
+other = "Your creator setup is active. Use /creator to review status, <code>/linkgroup</code> in your Telegram group, /report to send feedback, or /reset to delete linked data."
 
 [cmd_help_viewer]
-other = "Your viewer account is connected. Use /start to refresh your access or /reset to delete linked data."
+other = "Your viewer account is connected. Use /start to refresh your access, /report to send feedback, or /reset to delete linked data."
 
 # Creator auth / onboarding prompts
 [creator_register_info]
@@ -268,6 +277,10 @@ other = "Synced banned users"
 [label_receipt_id]
 description = "Label for GDPR deletion receipt identifier"
 other = "Receipt ID"
+
+[label_report_id]
+description = "Label for user/creator feedback report identifier"
+other = "Report ID"
 
 [label_affected_unverified]
 description = "Details label showing count of unverified members affected by a policy change"
@@ -1003,6 +1016,10 @@ other = "⚠️ <b>Delete creator data?</b>\n\n<b>Account:</b> %s%s\n\n<b>If you
 description = "Destructive confirmation screen shown before deleting only viewer data and removing group access"
 other = "⚠️ <b>Delete viewer data?</b>\n\n<b>Account:</b> %s%s\n\n<b>If you continue:</b>\n• Your viewer data will be deleted%s"
 
+[reset_confirm_feedback_html]
+description = "Destructive confirmation screen shown before deleting stored feedback reports when no viewer or creator account is linked"
+other = "⚠️ <b>Delete feedback data?</b>\n\nYou have <b>%d</b> saved feedback report(s).\n\n<b>If you continue:</b>\n• All feedback messages you sent will be permanently deleted"
+
 [reset_done_both_html]
 description = "Completion message shown after deleting both viewer and creator data, including affected groups and cleanup summary"
 other = "✅ <b>All linked data deleted</b>\n\n<b>Viewer account:</b> %s\n<b>Removed from subscribers-only groups:</b>\n%s\n\n<b>Creator account:</b> %s\n<b>Managed groups:</b>\n%s\n\n<b>What changed:</b>\n• ImSub no longer checks subscriptions for these groups\n• ImSub no longer controls access to these groups\n%s"
@@ -1014,6 +1031,14 @@ other = "✅ <b>Creator data deleted</b>\n\n<b>Account:</b> %s\n<b>Managed group
 [reset_done_viewer_html]
 description = "Completion message shown after deleting viewer data and removing the user from subscriber-only groups"
 other = "✅ <b>Viewer data deleted</b>\n\n<b>Account:</b> %s\n<b>Removed from subscribers-only groups:</b>\n%s"
+
+[reset_done_feedback_html]
+description = "Completion message shown after permanently deleting stored feedback reports for a feedback-only user"
+other = "✅ <b>Feedback data deleted</b>\n\n<b>Deleted reports:</b> %d"
+
+[reset_partial_cleanup_warning_html]
+description = "Warning appended to reset completion when auxiliary privacy records (such as feedback reports or receipts) could not be fully cleared"
+other = "⚠️ Some auxiliary privacy data (such as feedback reports or receipts) could not be fully cleared. Please try /reset again in a moment."
 
 [reset_exit_html]
 description = "Short message shown when the user exits the reset flow without deleting anything"
@@ -1130,4 +1155,41 @@ other = "Privacy Policy"
 
 [cmd_info_html]
 description = "Informational /info screen describing what ImSub does, privacy export, the main bot commands, and the project link"
-other = "ℹ️ <b>About ImSub &amp; Privacy</b>\n\nImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\n<b>How it works</b>\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\n<b>Commands</b>\n/start — connect Twitch and see available groups\n/creator — set up and manage creator groups\n/reset — delete your linked data\n/info — privacy, data export, and bot info\n\n<b>Project</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicense: MIT"
+other = "ℹ️ <b>About ImSub &amp; Privacy</b>\n\nImSub manages access to private Telegram groups based on active Twitch subscriptions.\n\n<b>How it works</b>\n• Creators link a Twitch channel and a Telegram group\n• Viewers connect their Twitch account and get invite links\n• Access is granted and revoked automatically\n\n<b>Commands</b>\n/start — connect Twitch and see available groups\n/creator — set up and manage creator groups\n/reset — delete your linked data\n/report — send feedback or report an issue\n/info — privacy, data export, and bot info\n\n<b>Project</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicense: MIT"
+
+# Feedback /report flow
+[report_prompt_title]
+description = "Heading shown when starting interactive /report feedback submission"
+other = "Send feedback"
+
+[report_prompt_body_html]
+description = "Body shown when waiting for the user's next DM message as a /report submission"
+other = "Write your feedback, bug report, or suggestion in your next message — we review reports periodically.\n\n<i>You can also run /report followed by your message directly. Tap <b>Cancel</b> if you change your mind.</i>"
+
+[report_saved_title]
+description = "Heading shown after a /report feedback message is saved to Redis"
+other = "Feedback received"
+
+[report_saved_body_html]
+description = "Body shown after a /report feedback message is saved to Redis"
+other = "Thanks for sharing! Your message has been saved and will be reviewed periodically."
+
+[report_cancelled_html]
+description = "Notice shown when a user cancels interactive /report submission"
+other = "ℹ️ <b>Feedback cancelled</b>\n\nNo message was sent. You can use /report anytime."
+
+[report_empty_html]
+description = "Validation message shown when a user sends a non-text or empty reply during interactive /report"
+other = "⚠️ <b>Please send a text message</b>\n\nWrite your feedback as text, or tap <b>Cancel</b> to exit."
+
+[report_too_long_html]
+description = "Validation message shown when a /report message exceeds the maximum allowed character length"
+other = "⚠️ <b>Message too long</b>\n\nPlease keep your feedback under <b>%d characters</b> and try again, or tap <b>Cancel</b>."
+
+[report_rate_limited_html]
+description = "Notice shown when a user exceeds the temporary /report submission limit"
+other = "⏳ <b>Too many reports right now</b>\n\nYou've reached the temporary limit for feedback messages. Please try again in about an hour."
+
+[report_error_html]
+description = "Error message shown when saving a /report message fails"
+other = "⚠️ <b>Couldn't save feedback</b>\n\nSomething went wrong while saving your message. Please try /report again in a moment."

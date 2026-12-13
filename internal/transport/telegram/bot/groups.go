@@ -209,7 +209,7 @@ func (c *Bot) handleGroupCallback(ctx context.Context, userID, chatID int64, cha
 			c.dispatchGroupRegistrationFollowUp(ctx, lang, regRes)
 		}
 		return callbackAck(i18n.Translate(lang, msgCbGroupRegistered))
-	case callbackVerbRefresh, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbExecute, callbackVerbExport, callbackVerbVerify:
+	case callbackVerbRefresh, callbackVerbReconnect, callbackVerbOpen, callbackVerbBack, callbackVerbMenu, callbackVerbExecute, callbackVerbExport, callbackVerbVerify, callbackVerbCancel:
 		setTelegramCallbackResponseResult(ctx, "unsupported")
 		c.log().Warn("known but unsupported group callback verb", "telegram_user_id", userID, "verb", action.verb, "chat_id", action.chatID)
 		return noCallbackFeedback()

@@ -41,6 +41,7 @@ const (
 // /start link, /start unlink_<chatID>, and /start group_<chatID>).
 func (c *Bot) onStartCommand(ctx *tghandler.Context, msg telego.Message) error {
 	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
+	c.clearPendingReport(ctx, msg.From.ID)
 	payload := parseStartDeepLinkPayload(msg.Text)
 	switch {
 	case payload == "creator":

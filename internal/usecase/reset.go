@@ -38,19 +38,20 @@ type resetService interface {
 
 // ResetResult is a transport-friendly summary of a reset execution.
 type ResetResult struct {
-	Scope              ResetScope
-	Empty              bool
-	ViewerLogin        string
-	ViewerDisplayName  string
-	GroupCount         int
-	GroupNames         []string
-	GroupResolution    core.GroupResolutionStats
-	DeletedCount       int
-	DeletedNames       []string
-	CreatorLogin       string
-	CreatorDisplayName string
-	CreatorCleanup     core.CreatorGroupCleanupSummary
-	Receipt            core.PrivacyReceipt
+	Scope                ResetScope
+	Empty                bool
+	ViewerLogin          string
+	ViewerDisplayName    string
+	GroupCount           int
+	GroupNames           []string
+	GroupResolution      core.GroupResolutionStats
+	DeletedCount         int
+	DeletedNames         []string
+	CreatorLogin         string
+	CreatorDisplayName   string
+	CreatorCleanup       core.CreatorGroupCleanupSummary
+	Receipt              core.PrivacyReceipt
+	PartialCleanupFailed bool
 }
 
 // ResetUseCase coordinates reset execution and observability.

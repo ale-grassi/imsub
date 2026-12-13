@@ -533,6 +533,12 @@ func TestEmitProjectsEfficiencyEvents(t *testing.T) {
 		Fields:  map[string]string{"set": "subscribers"},
 		Count:   2,
 	})
+	m.Emit(t.Context(), events.Event{
+		Name:    events.NameFeedbackReport,
+		Outcome: "submitted",
+		Fields:  map[string]string{"role": "creator"},
+		Count:   3,
+	})
 
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -543,6 +549,8 @@ func TestEmitProjectsEfficiencyEvents(t *testing.T) {
 		`imsub_redis_read_cache_total{cache="groups",outcome="hit"} 1`,
 		`imsub_twitch_helix_retries_total{reason="rate_limited"} 1`,
 		`imsub_dump_journal_replays_total{outcome="applied",set="subscribers"} 2`,
+		`imsub_feedback_reports_total{outcome="submitted",role="creator"} 1`,
+		`imsub_feedback_reports_open 3`,
 	}
 	for _, needle := range needles {
 		if !strings.Contains(body, needle) {

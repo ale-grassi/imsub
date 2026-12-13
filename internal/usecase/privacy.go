@@ -27,6 +27,9 @@ type privacyStore interface {
 	ListPrivacyReceipts(ctx context.Context, telegramUserID int64) ([]core.PrivacyReceipt, error)
 	SavePrivacyReceipt(ctx context.Context, receipt core.PrivacyReceipt, retention time.Duration) error
 	DeletePrivacyArtifacts(ctx context.Context, telegramUserID int64, keepReceiptID string) error
+	ListUserFeedbackReports(ctx context.Context, telegramUserID int64) ([]core.FeedbackReport, error)
+	CountUserFeedbackReports(ctx context.Context, telegramUserID int64) (int, error)
+	DeleteUserFeedbackReports(ctx context.Context, telegramUserID int64) (int, error)
 }
 
 // PrivacyUseCase coordinates consent, export generation, and receipt persistence.
@@ -76,6 +79,53 @@ func (u *PrivacyUseCase) GrantConsent(ctx context.Context, telegramUserID int64,
 	return record, nil
 }
 
+// CountUserFeedbackReports returns the number of stored /report messages belonging to telegramUserID.
+func (u *PrivacyUseCase) CountUserFeedbackReports(ctx context.Context, telegramUserID int64) (int, error) {
+	count, err := u.store.CountUserFeedbackReports(ctx, telegramUserID)
+	if err != nil {
+		return 0, fmt.Errorf("count user feedback reports: %w", err)
+	}
+	return count, nil
+}
+
+// DeleteFeedbackOnly erases all stored feedback reports and auxiliary privacy artifacts
+// for a user who has no linked viewer or creator accounts, recording a deletion receipt.
+func (u *PrivacyUseCase) DeleteFeedbackOnly(ctx context.Context, telegramUserID int64) (int, core.PrivacyReceipt, error) {
+	deletedReports, err := u.store.DeleteUserFeedbackReports(ctx, telegramUserID)
+	if err != nil {
+		return 0, core.PrivacyReceipt{}, fmt.Errorf("delete user feedback reports: %w", err)
+	}
+	if deletedReports == 0 {
+		return 0, core.PrivacyReceipt{}, nil
+	}
+	id, err := newPrivacyReceiptID(u.now())
+	if err != nil {
+		return deletedReports, core.PrivacyReceipt{}, fmt.Errorf("generate privacy receipt id: %w", err)
+	}
+	oauthStateCount, err := u.store.DeleteOAuthStatesForUser(ctx, telegramUserID)
+	if err != nil {
+		return deletedReports, core.PrivacyReceipt{}, fmt.Errorf("delete oauth states: %w", err)
+	}
+	if err := u.store.DeletePrivacyArtifacts(ctx, telegramUserID, ""); err != nil {
+		return deletedReports, core.PrivacyReceipt{}, fmt.Errorf("delete privacy artifacts: %w", err)
+	}
+	now := u.now()
+	receipt := core.PrivacyReceipt{
+		ID:               id,
+		TelegramUserID:   telegramUserID,
+		Kind:             "erasure",
+		Scope:            "feedback",
+		Result:           "ok",
+		RequestedAt:      now,
+		CompletedAt:      now,
+		DeletedAncillary: deletedReports + oauthStateCount,
+	}
+	if err := u.store.SavePrivacyReceipt(ctx, receipt, u.receiptRetention); err != nil {
+		return deletedReports, core.PrivacyReceipt{}, fmt.Errorf("save privacy receipt: %w", err)
+	}
+	return deletedReports, receipt, nil
+}
+
 // Export builds a machine-readable snapshot of the personal data currently held for the user.
 func (u *PrivacyUseCase) Export(ctx context.Context, telegramUserID int64) (core.PrivacyExport, error) {
 	out := core.PrivacyExport{
@@ -120,6 +170,11 @@ func (u *PrivacyUseCase) Export(ctx context.Context, telegramUserID int64) (core
 		return core.PrivacyExport{}, fmt.Errorf("list privacy receipts: %w", err)
 	}
 	out.Receipts = receipts
+	reports, err := u.store.ListUserFeedbackReports(ctx, telegramUserID)
+	if err != nil {
+		return core.PrivacyExport{}, fmt.Errorf("list user feedback reports: %w", err)
+	}
+	out.FeedbackReports = reports
 	return out, nil
 }
 
@@ -129,7 +184,7 @@ func (u *PrivacyUseCase) RecordDeletionReceipt(ctx context.Context, telegramUser
 	if err != nil {
 		return core.PrivacyReceipt{}, fmt.Errorf("generate privacy receipt id: %w", err)
 	}
-	deletedAncillary, err := u.cleanupAfterErasure(ctx, telegramUserID)
+	deletedAncillary, err := u.cleanupAfterErasure(ctx, telegramUserID, res.Scope)
 	if err != nil {
 		return core.PrivacyReceipt{}, err
 	}
@@ -153,7 +208,7 @@ func (u *PrivacyUseCase) RecordDeletionReceipt(ctx context.Context, telegramUser
 	return receipt, nil
 }
 
-func (u *PrivacyUseCase) cleanupAfterErasure(ctx context.Context, telegramUserID int64) (int, error) {
+func (u *PrivacyUseCase) cleanupAfterErasure(ctx context.Context, telegramUserID int64, scope ResetScope) (int, error) {
 	deletedAncillary := 0
 	oauthStateCount, err := u.store.DeleteOAuthStatesForUser(ctx, telegramUserID)
 	if err != nil {
@@ -162,6 +217,27 @@ func (u *PrivacyUseCase) cleanupAfterErasure(ctx context.Context, telegramUserID
 	deletedAncillary += oauthStateCount
 	if err := u.store.DeletePrivacyArtifacts(ctx, telegramUserID, ""); err != nil {
 		return 0, fmt.Errorf("delete privacy artifacts: %w", err)
+	}
+	// Delete feedback reports when this reset removes all remaining linked roles
+	// for the user (full reset, or last remaining viewer/creator account).
+	eraseFeedback := scope == ResetScopeBoth
+	if !eraseFeedback {
+		_, hasViewer, viewerErr := u.store.UserIdentity(ctx, telegramUserID)
+		if viewerErr != nil {
+			return 0, fmt.Errorf("check remaining viewer identity after erasure: %w", viewerErr)
+		}
+		_, hasCreator, creatorErr := u.store.OwnedCreatorForUser(ctx, telegramUserID)
+		if creatorErr != nil {
+			return 0, fmt.Errorf("check remaining creator after erasure: %w", creatorErr)
+		}
+		eraseFeedback = !hasViewer && !hasCreator
+	}
+	if eraseFeedback {
+		deletedReports, err := u.store.DeleteUserFeedbackReports(ctx, telegramUserID)
+		if err != nil {
+			return 0, fmt.Errorf("delete user feedback reports: %w", err)
+		}
+		deletedAncillary += deletedReports
 	}
 	return deletedAncillary, nil
 }

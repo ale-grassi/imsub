@@ -122,6 +122,7 @@ var htmlTagPattern = regexp.MustCompile(`<[^>]+>`)
 // onCreatorCommand handles /creator by showing the creator home/status flow.
 func (c *Bot) onCreatorCommand(ctx *tghandler.Context, msg telego.Message) error {
 	lang := i18n.NormalizeLanguage(msg.From.LanguageCode)
+	c.clearPendingReport(ctx, msg.From.ID)
 	c.handleCreatorStart(ctx, msg.From.ID, 0, lang)
 	return nil
 }
@@ -189,7 +190,7 @@ func (c *Bot) handleCreatorCallback(ctx context.Context, userID int64, editMsgID
 		case creatorCallbackTargetGrace:
 			return callbackNoAckAfterRender(c.updateCreatorGrace(ctx, userID, editMsgID, lang, action.grace))
 		}
-	case callbackVerbExport, callbackVerbVerify:
+	case callbackVerbExport, callbackVerbVerify, callbackVerbCancel:
 		c.log().Warn("unsupported creator callback verb", "telegram_user_id", userID, "verb", action.verb)
 		return noCallbackFeedback()
 	default:

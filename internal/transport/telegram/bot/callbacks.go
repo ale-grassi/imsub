@@ -14,6 +14,7 @@ const (
 	callbackDomainCreator callbackDomain = "creator"
 	callbackDomainGroup   callbackDomain = "group"
 	callbackDomainReset   callbackDomain = "reset"
+	callbackDomainReport  callbackDomain = "report"
 )
 
 type callbackVerb string
@@ -28,14 +29,16 @@ const (
 	callbackVerbExecute   callbackVerb = "exec"
 	callbackVerbExport    callbackVerb = "export"
 	callbackVerbVerify    callbackVerb = "verify"
+	callbackVerbCancel    callbackVerb = "cancel"
 )
 
 type resetScope string
 
 const (
-	resetScopeViewer  resetScope = "viewer"
-	resetScopeCreator resetScope = "creator"
-	resetScopeBoth    resetScope = "both"
+	resetScopeViewer   resetScope = "viewer"
+	resetScopeCreator  resetScope = "creator"
+	resetScopeBoth     resetScope = "both"
+	resetScopeFeedback resetScope = "feedback"
 )
 
 const (
@@ -335,7 +338,7 @@ var callbackRoutes = []callbackRoute{
 		arity:  4,
 		match:  func(a callbackAction) bool { return a.resetAction != "" },
 		decode: func(parts []string, a *callbackAction) bool {
-			if !decodeResetScopeAt(2)(parts, a) {
+			if !decodeResetScopeAt(2)(parts, a) || a.scope == resetScopeFeedback {
 				return false
 			}
 			act := core.CreatorResetGroupAction(parts[3])
@@ -347,6 +350,10 @@ var callbackRoutes = []callbackRoute{
 		},
 		encode: func(a callbackAction) []string { return []string{string(a.scope), string(a.resetAction)} },
 	},
+
+	// Report feedback flow
+	{domain: callbackDomainReport, verb: callbackVerbOpen, arity: 2},
+	{domain: callbackDomainReport, verb: callbackVerbCancel, arity: 2},
 }
 
 func (a callbackAction) String() string {
@@ -494,7 +501,7 @@ func decodeResetScopeAt(idx int) func([]string, *callbackAction) bool {
 
 func (s resetScope) valid() bool {
 	switch s {
-	case resetScopeViewer, resetScopeCreator, resetScopeBoth:
+	case resetScopeViewer, resetScopeCreator, resetScopeBoth, resetScopeFeedback:
 		return true
 	default:
 		return false
@@ -682,4 +689,12 @@ func resetExecuteWithActionCallback(scope resetScope, action core.CreatorResetGr
 
 func resetExportCallback() string {
 	return callbackAction{domain: callbackDomainReset, verb: callbackVerbExport}.String()
+}
+
+func reportOpenCallback() string {
+	return callbackAction{domain: callbackDomainReport, verb: callbackVerbOpen}.String()
+}
+
+func reportCancelCallback() string {
+	return callbackAction{domain: callbackDomainReport, verb: callbackVerbCancel}.String()
 }

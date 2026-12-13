@@ -2905,3 +2905,426 @@ func TestSendSubscriptionEndDMTrackedFilteringAndMixedBuckets(t *testing.T) {
 		t.Fatalf("DM listed untracked group viewer was never in: %s", got)
 	}
 }
+
+func TestRegisterTelegramHandlersReportFlow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("inline_report_saves_multiline_feedback_and_confirms", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setOwnedCreator(core.Creator{ID: "c1", TwitchLogin: "alpha_tv", OwnerTelegramID: 77})
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 201,
+			Message: &telego.Message{
+				MessageID: 1,
+				Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 77, LanguageCode: "en"},
+				Text:      "/report First line\nSecond line",
+			},
+		})
+
+		h.store.mu.Lock()
+		reports := append([]core.FeedbackReport(nil), h.store.feedbackReports...)
+		h.store.mu.Unlock()
+		if len(reports) != 1 || reports[0].ID != "rpt-1" || reports[0].Role != core.FeedbackRoleCreator || reports[0].Message != "First line\nSecond line" {
+			t.Fatalf("saved reports = %+v", reports)
+		}
+		h.caller.mu.Lock()
+		richBodies := append([]json.RawMessage(nil), h.caller.requestBodies["sendRichMessage"]...)
+		h.caller.mu.Unlock()
+		if len(richBodies) != 1 || !strings.Contains(string(richBodies[0]), "rpt-1") {
+			t.Fatalf("confirmation = %s, want rpt-1", richBodies)
+		}
+	})
+
+	t.Run("interactive_report_captures_next_message_and_handles_cancel", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.store.setViewerIdentity(core.UserIdentity{TelegramUserID: 55, TwitchUserID: "tw-55", TwitchLogin: "viewer55"})
+
+		// 1. /report with no body opens interactive prompt.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 202,
+			Message: &telego.Message{
+				MessageID: 10,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, LanguageCode: "it"},
+				Text:      "/report",
+			},
+		})
+		// 2. Next plain message is captured as feedback.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 203,
+			Message: &telego.Message{
+				MessageID: 11,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, LanguageCode: "it"},
+				Text:      "Ottimo lavoro con la mini app!",
+			},
+		})
+
+		h.store.mu.Lock()
+		reports := append([]core.FeedbackReport(nil), h.store.feedbackReports...)
+		h.store.mu.Unlock()
+		if len(reports) != 1 || reports[0].Role != core.FeedbackRoleViewer || reports[0].Message != "Ottimo lavoro con la mini app!" {
+			t.Fatalf("interactive saved reports = %+v", reports)
+		}
+
+		// 3. Subsequent message is NOT captured (normal help fallback).
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 204,
+			Message: &telego.Message{
+				MessageID: 12,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, LanguageCode: "it"},
+				Text:      "hello?",
+			},
+		})
+		h.store.mu.Lock()
+		countAfter := len(h.store.feedbackReports)
+		h.store.mu.Unlock()
+		if countAfter != 1 {
+			t.Fatalf("subsequent plain message was wrongly captured as report: count=%d", countAfter)
+		}
+
+		// 4. Open via callback (e.g. from /info), then cancel.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 205,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-report-open",
+				Data: reportOpenCallback(),
+				From: telego.User{ID: 55, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 13,
+					Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 206,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-report-cancel",
+				Data: reportCancelCallback(),
+				From: telego.User{ID: 55, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 14,
+					Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		if editBody := string(h.caller.lastEditMessageBody()); !strings.Contains(editBody, "Feedback cancelled") {
+			t.Fatalf("cancel edit body = %s, want Feedback cancelled", editBody)
+		}
+	})
+
+	t.Run("running_other_command_clears_pending_report", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 207,
+			Message: &telego.Message{
+				MessageID: 20,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, LanguageCode: "en"},
+				Text:      "/report",
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 208,
+			Message: &telego.Message{
+				MessageID: 21,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, LanguageCode: "en"},
+				Text:      "/info",
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 209,
+			Message: &telego.Message{
+				MessageID: 22,
+				Chat:      telego.Chat{ID: 55, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 55, LanguageCode: "en"},
+				Text:      "Not a feedback message",
+			},
+		})
+		h.store.mu.Lock()
+		got := len(h.store.feedbackReports)
+		h.store.mu.Unlock()
+		if got != 0 {
+			t.Fatalf("feedbackReports = %d, want 0 after /info cleared pending state", got)
+		}
+	})
+
+	t.Run("bot_mention_caption_sticker_too_long_rate_limit_and_navigation_edge_cases", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+
+		// 1. /report@imsub_bot text saves inline cleanly.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 210,
+			Message: &telego.Message{
+				MessageID: 30,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "/report@imsub_bot Mentioned feedback",
+			},
+		})
+		h.store.mu.Lock()
+		if len(h.store.feedbackReports) != 1 || h.store.feedbackReports[0].Message != "Mentioned feedback" {
+			t.Fatalf("after /report@bot = %+v", h.store.feedbackReports)
+		}
+		h.store.mu.Unlock()
+
+		// 2. Stale Cancel button after successful submission acks "Nothing to cancel" without editing.
+		editsBefore := h.caller.methodCount("editMessageText")
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 211,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-stale-cancel",
+				Data: reportCancelCallback(),
+				From: telego.User{ID: 66, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 31,
+					Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		if h.caller.methodCount("editMessageText") != editsBefore {
+			t.Fatal("stale cancel should not edit old prompt message")
+		}
+		var ack answerCallbackRequest
+		if err := json.Unmarshal(h.caller.lastAnswerCallbackBody(), &ack); err != nil {
+			t.Fatalf("unmarshal stale cancel ack: %v", err)
+		}
+		if !strings.Contains(ack.Text, "Nothing to cancel") {
+			t.Fatalf("stale cancel ack = %q, want Nothing to cancel", ack.Text)
+		}
+
+		// 3. Arm interactive, send sticker (empty -> re-arm), send too-long (re-arm), then photo with `/report ...` caption.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 212,
+			Message: &telego.Message{
+				MessageID: 32,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "/report",
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 213,
+			Message: &telego.Message{
+				MessageID: 33,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+			},
+		})
+		if body := string(h.caller.lastSendMessageBody()); !strings.Contains(body, "Please send a text message") {
+			t.Fatalf("sticker reply = %s, want empty validation", body)
+		}
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 214,
+			Message: &telego.Message{
+				MessageID: 34,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      strings.Repeat("x", core.MaxFeedbackMessageRunes+10),
+			},
+		})
+		if body := string(h.caller.lastSendMessageBody()); !strings.Contains(body, "Message too long") {
+			t.Fatalf("too long reply = %s, want too long validation", body)
+		}
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 215,
+			Message: &telego.Message{
+				MessageID: 35,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Caption:   "/report Bug visible in screenshot",
+			},
+		})
+		h.store.mu.Lock()
+		if len(h.store.feedbackReports) != 2 || h.store.feedbackReports[1].Message != "Bug visible in screenshot" {
+			t.Fatalf("photo caption report = %+v", h.store.feedbackReports)
+		}
+		h.store.mu.Unlock()
+
+		// 4. Arm interactive, then tap a non-report callback (viewer:refresh) -> clears pending state.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 216,
+			Message: &telego.Message{
+				MessageID: 36,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "/report",
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 217,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-viewer-nav",
+				Data: viewerRefreshCallback(),
+				From: telego.User{ID: 66, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 37,
+					Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 218,
+			Message: &telego.Message{
+				MessageID: 38,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "Should not be captured after viewer button",
+			},
+		})
+		h.store.mu.Lock()
+		if len(h.store.feedbackReports) != 2 {
+			t.Fatalf("non-report callback failed to clear pending state: reports=%d", len(h.store.feedbackReports))
+		}
+		h.store.mu.Unlock()
+
+		// 5. Arm interactive, then send unknown /foo command -> clears pending state.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 219,
+			Message: &telego.Message{
+				MessageID: 39,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "/report",
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 220,
+			Message: &telego.Message{
+				MessageID: 40,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "/unknowncmd",
+			},
+		})
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 221,
+			Message: &telego.Message{
+				MessageID: 41,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "Also not feedback",
+			},
+		})
+		h.store.mu.Lock()
+		if len(h.store.feedbackReports) != 2 {
+			t.Fatalf("unknown slash command failed to clear pending state: reports=%d", len(h.store.feedbackReports))
+		}
+		// 6. Rate-limited user gets rate-limited immediately on interactive /report before typing.
+		h.store.feedbackSubmissions[66] = core.FeedbackRateLimitMax
+		h.store.mu.Unlock()
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 222,
+			Message: &telego.Message{
+				MessageID: 42,
+				Chat:      telego.Chat{ID: 66, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 66, LanguageCode: "en"},
+				Text:      "/report",
+			},
+		})
+		if body := string(h.caller.lastSendMessageBody()); !strings.Contains(body, "Too many reports") {
+			t.Fatalf("rate-limited /report reply = %s, want Too many reports", body)
+		}
+	})
+
+	t.Run("reset_erases_feedback_only_user_and_surfaces_partial_cleanup_failure", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+
+		// Feedback-only user (no viewer, no creator) submits a report.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 230,
+			Message: &telego.Message{
+				MessageID: 50,
+				Chat:      telego.Chat{ID: 88, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 88, LanguageCode: "en"},
+				Text:      "/report Please delete this later",
+			},
+		})
+
+		// /reset offers feedback-only deletion confirmation.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 231,
+			Message: &telego.Message{
+				MessageID: 51,
+				Chat:      telego.Chat{ID: 88, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 88, LanguageCode: "en"},
+				Text:      "/reset",
+			},
+		})
+		if body := string(h.caller.lastSendMessageBody()); !strings.Contains(body, "Delete feedback data?") || !strings.Contains(body, resetExecuteCallback(resetScopeFeedback)) {
+			t.Fatalf("feedback-only /reset prompt = %s", body)
+		}
+
+		// Confirm reset:exec:feedback permanently deletes reports and records receipt.
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 232,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-reset-feedback",
+				Data: resetExecuteCallback(resetScopeFeedback),
+				From: telego.User{ID: 88, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 52,
+					Chat:      telego.Chat{ID: 88, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		if body := string(h.caller.lastEditMessageBody()); !strings.Contains(body, "Feedback data deleted") || !strings.Contains(body, "Receipt ID") {
+			t.Fatalf("feedback-only reset completion = %s", body)
+		}
+		h.store.mu.Lock()
+		remaining := len(h.store.feedbackReports)
+		h.store.mu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("feedback reports remaining after feedback reset = %d, want 0", remaining)
+		}
+
+		// Partial failure during linked viewer reset surfaces warning instead of silent success.
+		h.store.setViewerIdentity(core.UserIdentity{TelegramUserID: 99, TwitchUserID: "tw-99", TwitchLogin: "v99"})
+		h.store.mu.Lock()
+		h.store.deleteFeedbackErr = errors.New("redis write failed")
+		h.store.mu.Unlock()
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 233,
+			CallbackQuery: &telego.CallbackQuery{
+				ID:   "cb-reset-viewer-partial",
+				Data: resetExecuteCallback(resetScopeViewer),
+				From: telego.User{ID: 99, LanguageCode: "en"},
+				Message: &telego.Message{
+					MessageID: 53,
+					Chat:      telego.Chat{ID: 99, Type: telego.ChatTypePrivate},
+				},
+			},
+		})
+		if body := string(h.caller.lastEditMessageBody()); !strings.Contains(body, "could not be fully cleared") {
+			t.Fatalf("partial cleanup failure body = %s, want warning", body)
+		}
+	})
+
+	t.Run("nil_feedback_usecase_returns_error_view", func(t *testing.T) {
+		t.Parallel()
+		h := newRouteTestHarness(t)
+		h.controller.feedback = nil
+
+		h.handleUpdate(t, telego.Update{
+			UpdateID: 240,
+			Message: &telego.Message{
+				MessageID: 60,
+				Chat:      telego.Chat{ID: 77, Type: telego.ChatTypePrivate},
+				From:      &telego.User{ID: 77, LanguageCode: "en"},
+				Text:      "/report hi",
+			},
+		})
+		if body := string(h.caller.lastSendMessageBody()); !strings.Contains(body, "save feedback") {
+			t.Fatalf("nil feedback reply = %s, want error view", body)
+		}
+	})
+}

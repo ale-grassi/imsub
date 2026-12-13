@@ -62,6 +62,7 @@ const (
 	NameTwitchHelixRetry            = "twitch_helix_retry"
 	NameRedisReadCache              = "redis_read_cache"
 	NameDumpJournalReplay           = "dump_journal_replay"
+	NameFeedbackReport              = "feedback_report"
 )
 
 // Event is a small cross-layer event emitted by application and domain workflows.

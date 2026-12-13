@@ -28,9 +28,10 @@ type PrivacyReceipt struct {
 // PrivacyPurgeCounts summarizes how many expired privacy artifacts were purged
 // during a retention sweep.
 type PrivacyPurgeCounts struct {
-	UntrackedMembers int
-	OrphanedConsents int
-	StaleReceiptRefs int
+	UntrackedMembers        int
+	OrphanedConsents        int
+	StaleReceiptRefs        int
+	ResolvedFeedbackReports int
 }
 
 // PrivacyExport is the machine-readable user-data export returned by the bot.
@@ -45,6 +46,7 @@ type PrivacyExport struct {
 	TrackedGroupIDs      []int64                `json:"tracked_group_ids,omitempty"`
 	UntrackedMemberships []UntrackedGroupMember `json:"untracked_memberships,omitempty"`
 	Receipts             []PrivacyReceipt       `json:"receipts,omitempty"`
+	FeedbackReports      []FeedbackReport       `json:"feedback_reports,omitempty"`
 }
 
 // PrivacyExportUser holds user-identifying export metadata.

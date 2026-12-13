@@ -4,6 +4,12 @@
 [btn_back]
 other = "Indietro"
 
+[btn_cancel]
+other = "Annulla"
+
+[btn_send_feedback]
+other = "Invia feedback"
+
 [btn_join]
 other = "Entra in %s"
 
@@ -179,18 +185,21 @@ other = "ℹ️ Gruppo già collegato"
 [cb_group_taken_by_other]
 other = "ℹ️ Questo gruppo è collegato a un altro creator"
 
+[cb_report_nothing_to_cancel]
+other = "ℹ️ Niente da annullare"
+
 # Testi condivisi per help e info
 [cmd_help]
-other = "Usa /start per collegare l'account viewer, /creator per configurare l'account creator, usa <code>/linkgroup</code> nel gruppo Telegram e /reset per eliminare i dati collegati."
+other = "Usa /start per collegare l'account viewer, /creator per configurare l'account creator, usa <code>/linkgroup</code> nel gruppo Telegram, /report per inviare feedback e /reset per eliminare i dati collegati."
 
 [cmd_help_both]
-other = "Hai sia l'account viewer collegato sia la configurazione creator attiva. Usa /start per l'accesso viewer, /creator per gestire la configurazione creator, usa <code>/linkgroup</code> nel gruppo, oppure /reset per eliminare i dati collegati."
+other = "Hai sia l'account viewer collegato sia la configurazione creator attiva. Usa /start per l'accesso viewer, /creator per gestire la configurazione creator, usa <code>/linkgroup</code> nel gruppo, /report per inviare feedback oppure /reset per eliminare i dati collegati."
 
 [cmd_help_creator]
-other = "La tua configurazione creator è attiva. Usa /creator per vedere lo stato, usa <code>/linkgroup</code> nel gruppo Telegram oppure /reset per eliminare i dati collegati."
+other = "La tua configurazione creator è attiva. Usa /creator per vedere lo stato, usa <code>/linkgroup</code> nel gruppo Telegram, /report per inviare feedback oppure /reset per eliminare i dati collegati."
 
 [cmd_help_viewer]
-other = "Il tuo account viewer è collegato. Usa /start per aggiornare l'accesso oppure /reset per eliminare i dati collegati."
+other = "Il tuo account viewer è collegato. Usa /start per aggiornare l'accesso, /report per inviare feedback oppure /reset per eliminare i dati collegati."
 
 # Prompt di collegamento / ricollegamento creator
 [creator_register_info]
@@ -268,6 +277,10 @@ other = "Utenti bannati sincronizzati"
 [label_receipt_id]
 description = "Label for GDPR deletion receipt identifier"
 other = "ID ricevuta"
+
+[label_report_id]
+description = "Label for user/creator feedback report identifier"
+other = "ID segnalazione"
 
 [label_affected_unverified]
 description = "Details label showing count of unverified members affected by a policy change"
@@ -1002,6 +1015,9 @@ other = "⚠️ <b>Eliminare i dati creator?</b>\n\n<b>Account:</b> %s%s\n\n<b>S
 description = "Destructive confirmation screen shown before deleting only viewer data and removing group access"
 other = "⚠️ <b>Eliminare i dati viewer?</b>\n\n<b>Account:</b> %s%s\n\n<b>Se continui:</b>\n• I dati viewer verranno eliminati%s"
 
+[reset_confirm_feedback_html]
+description = "Destructive confirmation screen shown before deleting stored feedback reports when no viewer or creator account is linked"
+other = "⚠️ <b>Eliminare i dati di feedback?</b>\n\nHai <b>%d</b> segnalazioni di feedback salvate.\n\n<b>Se continui:</b>\n• Tutti i messaggi di feedback inviati verranno eliminati definitivamente"
 
 [reset_done_both_html]
 description = "Completion message shown after deleting both viewer and creator data, including affected groups and cleanup summary"
@@ -1014,6 +1030,14 @@ other = "✅ <b>Dati creator eliminati</b>\n\n<b>Account:</b> %s\n<b>Gruppi gest
 [reset_done_viewer_html]
 description = "Completion message shown after deleting viewer data and removing the user from subscriber-only groups"
 other = "✅ <b>Dati viewer eliminati</b>\n\n<b>Account:</b> %s\n<b>Rimosso da questi gruppi riservati agli abbonati:</b>\n%s"
+
+[reset_done_feedback_html]
+description = "Completion message shown after permanently deleting stored feedback reports for a feedback-only user"
+other = "✅ <b>Dati di feedback eliminati</b>\n\n<b>Segnalazioni eliminate:</b> %d"
+
+[reset_partial_cleanup_warning_html]
+description = "Warning appended to reset completion when auxiliary privacy records (such as feedback reports or receipts) could not be fully cleared"
+other = "⚠️ Alcuni dati accessori sulla privacy (come segnalazioni di feedback o ricevute) non sono stati eliminati completamente. Riprova con /reset tra poco."
 
 [reset_exit_html]
 description = "Short message shown when the user exits the reset flow without deleting anything"
@@ -1130,4 +1154,41 @@ other = "Informativa privacy"
 
 [cmd_info_html]
 description = "Informational /info screen describing what ImSub does, privacy export, the main bot commands, and the project link"
-other = "ℹ️ <b>Informazioni su ImSub e Privacy</b>\n\nImSub gestisce l'accesso a gruppi Telegram privati in base agli abbonamenti Twitch attivi.\n\n<b>Come funziona</b>\n• I creator collegano un canale Twitch e un gruppo Telegram\n• I viewer collegano il proprio account Twitch e ricevono link di invito\n• L'accesso viene concesso e revocato automaticamente\n\n<b>Comandi</b>\n/start — collega Twitch e vedi i gruppi disponibili\n/creator — configura e gestisci i gruppi creator\n/reset — elimina i dati collegati\n/info — privacy, esportazione dati e info sul bot\n\n<b>Progetto</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicenza: MIT"
+other = "ℹ️ <b>Informazioni su ImSub e Privacy</b>\n\nImSub gestisce l'accesso a gruppi Telegram privati in base agli abbonamenti Twitch attivi.\n\n<b>Come funziona</b>\n• I creator collegano un canale Twitch e un gruppo Telegram\n• I viewer collegano il proprio account Twitch e ricevono link di invito\n• L'accesso viene concesso e revocato automaticamente\n\n<b>Comandi</b>\n/start — collega Twitch e vedi i gruppi disponibili\n/creator — configura e gestisci i gruppi creator\n/reset — elimina i dati collegati\n/report — invia feedback o segnala un problema\n/info — privacy, esportazione dati e info sul bot\n\n<b>Progetto</b>\n<a href=\"https://github.com/ale-grassi/imsub\">github.com/ale-grassi/imsub</a>\nLicenza: MIT"
+
+# Flusso feedback /report
+[report_prompt_title]
+description = "Heading shown when starting interactive /report feedback submission"
+other = "Invia feedback"
+
+[report_prompt_body_html]
+description = "Body shown when waiting for the user's next DM message as a /report submission"
+other = "Scrivi il tuo feedback, segnalazione o suggerimento nel prossimo messaggio — controlliamo periodicamente le segnalazioni.\n\n<i>Puoi anche scrivere direttamente /report seguito dal tuo messaggio. Tocca <b>Annulla</b> se cambi idea.</i>"
+
+[report_saved_title]
+description = "Heading shown after a /report feedback message is saved to Redis"
+other = "Feedback ricevuto"
+
+[report_saved_body_html]
+description = "Body shown after a /report feedback message is saved to Redis"
+other = "Grazie per il feedback! Il tuo messaggio è stato salvato e verrà controllato periodicamente."
+
+[report_cancelled_html]
+description = "Notice shown when a user cancels interactive /report submission"
+other = "ℹ️ <b>Invio feedback annullato</b>\n\nNessun messaggio è stato inviato. Puoi usare /report in qualsiasi momento."
+
+[report_empty_html]
+description = "Validation message shown when a user sends a non-text or empty reply during interactive /report"
+other = "⚠️ <b>Invia un messaggio di testo</b>\n\nScrivi il tuo feedback come testo, oppure tocca <b>Annulla</b> per uscire."
+
+[report_too_long_html]
+description = "Validation message shown when a /report message exceeds the maximum allowed character length"
+other = "⚠️ <b>Messaggio troppo lungo</b>\n\nMantieni il feedback sotto i <b>%d caratteri</b> e riprova, oppure tocca <b>Annulla</b>."
+
+[report_rate_limited_html]
+description = "Notice shown when a user exceeds the temporary /report submission limit"
+other = "⏳ <b>Troppe segnalazioni in questo momento</b>\n\nHai raggiunto il limite temporaneo per i messaggi di feedback. Riprova tra circa un'ora."
+
+[report_error_html]
+description = "Error message shown when saving a /report message fails"
+other = "⚠️ <b>Impossibile salvare il feedback</b>\n\nSi è verificato un errore durante il salvataggio del messaggio. Riprova con /report tra poco."

@@ -31,6 +31,7 @@ type fakeStore struct {
 	countViewers       func(ctx context.Context) (int, error)
 	countCreators      func(ctx context.Context) (int, error)
 	countManaged       func(ctx context.Context) (int, error)
+	countOpenFeedback  func(ctx context.Context) (int, error)
 }
 
 // newGracePolicyFakeStore returns a fakeStore preconfigured with the minimal
@@ -174,6 +175,13 @@ func (f *fakeStore) CountLinkedCreatorAccounts(ctx context.Context) (int, error)
 func (f *fakeStore) CountManagedGroups(ctx context.Context) (int, error) {
 	if f.countManaged != nil {
 		return f.countManaged(ctx)
+	}
+	return 0, nil
+}
+
+func (f *fakeStore) CountOpenFeedbackReports(ctx context.Context) (int, error) {
+	if f.countOpenFeedback != nil {
+		return f.countOpenFeedback(ctx)
 	}
 	return 0, nil
 }
@@ -327,10 +335,11 @@ type fakeObserver struct {
 }
 
 type fakeProductMetricsSink struct {
-	dailyActive    int
-	linkedViewers  int
-	linkedCreators int
-	managedGroups  int
+	dailyActive         int
+	linkedViewers       int
+	linkedCreators      int
+	managedGroups       int
+	openFeedbackReports int
 }
 
 type fakeGroupKicker struct {
@@ -392,6 +401,7 @@ func (f *fakeProductMetricsSink) TelegramDailyActiveUsers(count int) { f.dailyAc
 func (f *fakeProductMetricsSink) LinkedViewerAccounts(count int)     { f.linkedViewers = count }
 func (f *fakeProductMetricsSink) LinkedCreatorAccounts(count int)    { f.linkedCreators = count }
 func (f *fakeProductMetricsSink) ManagedGroups(count int)            { f.managedGroups = count }
+func (f *fakeProductMetricsSink) OpenFeedbackReports(count int)      { f.openFeedbackReports = count }
 
 func TestRunScheduledRecordsObserverResult(t *testing.T) {
 	t.Parallel()
@@ -444,17 +454,18 @@ func TestProductMetricsSnapshotTaskSyncsCounts(t *testing.T) {
 
 	sink := &fakeProductMetricsSink{}
 	task := NewProductMetricsSnapshotTask(&fakeStore{
-		countActiveUsers: func(context.Context, time.Time) (int, error) { return 7, nil },
-		countViewers:     func(context.Context) (int, error) { return 11, nil },
-		countCreators:    func(context.Context) (int, error) { return 3, nil },
-		countManaged:     func(context.Context) (int, error) { return 5, nil },
+		countActiveUsers:  func(context.Context, time.Time) (int, error) { return 7, nil },
+		countViewers:      func(context.Context) (int, error) { return 11, nil },
+		countCreators:     func(context.Context) (int, error) { return 3, nil },
+		countManaged:      func(context.Context) (int, error) { return 5, nil },
+		countOpenFeedback: func(context.Context) (int, error) { return 4, nil },
 	}, sink)
 
 	if err := task.Run(t.Context()); err != nil {
 		t.Fatalf("Run() error = %v, want nil", err)
 	}
-	if sink.dailyActive != 7 || sink.linkedViewers != 11 || sink.linkedCreators != 3 || sink.managedGroups != 5 {
-		t.Fatalf("snapshot sink = %+v, want dau=7 viewers=11 creators=3 groups=5", *sink)
+	if sink.dailyActive != 7 || sink.linkedViewers != 11 || sink.linkedCreators != 3 || sink.managedGroups != 5 || sink.openFeedbackReports != 4 {
+		t.Fatalf("snapshot sink = %+v, want dau=7 viewers=11 creators=3 groups=5 openFeedback=4", *sink)
 	}
 }
 

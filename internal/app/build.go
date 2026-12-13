@@ -188,6 +188,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 	viewerOAuthUC := usecase.NewViewerOAuthUseCase(oauthSvc, eventSink)
 	creatorOAuthUC := usecase.NewCreatorOAuthUseCase(oauthSvc, eventSink)
 	privacyUC := usecase.NewPrivacyUseCase(s, cfg.PrivacyPolicyVersion, cfg.PrivacyReceiptTTL)
+	feedbackUC := usecase.NewFeedbackUseCase(s, eventSink)
 	groupRegistrationUC := usecase.NewGroupRegistrationUseCase(s, eventSink)
 	groupPolicyUpdateUC := usecase.NewGroupPolicyUpdateUseCase(s, eventSink)
 	groupLanguageUpdateUC := usecase.NewGroupLanguageUpdateUseCase(s, eventSink)
@@ -251,6 +252,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 		CreatorActivation:      creatorActivationUC,
 		SubscriptionEnd:        subscriptionEndUC,
 		Privacy:                privacyUC,
+		Feedback:               feedbackUC,
 		MemberTagSync:          memberTagSyncSvc,
 		Events:                 eventSink,
 	})

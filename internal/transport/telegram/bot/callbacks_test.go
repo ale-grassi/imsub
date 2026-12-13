@@ -49,7 +49,11 @@ func TestParseCallbackAction(t *testing.T) {
 		{name: "reset export", in: "reset:export", want: callbackAction{domain: callbackDomainReset, verb: callbackVerbExport}, ok: true},
 		{name: "reset pick both", in: "reset:pick:both", want: callbackAction{domain: callbackDomainReset, verb: callbackVerbPick, scope: resetScopeBoth}, ok: true},
 		{name: "reset execute viewer", in: "reset:exec:viewer", want: callbackAction{domain: callbackDomainReset, verb: callbackVerbExecute, scope: resetScopeViewer}, ok: true},
+		{name: "reset execute feedback", in: "reset:exec:feedback", want: callbackAction{domain: callbackDomainReset, verb: callbackVerbExecute, scope: resetScopeFeedback}, ok: true},
 		{name: "reset execute creator action", in: "reset:exec:both:keep_members", want: callbackAction{domain: callbackDomainReset, verb: callbackVerbExecute, scope: resetScopeBoth, resetAction: core.CreatorResetKeepMembers}, ok: true},
+		{name: "reset execute feedback with creator action rejected", in: "reset:exec:feedback:keep_members", ok: false},
+		{name: "report open", in: "report:open", want: callbackAction{domain: callbackDomainReport, verb: callbackVerbOpen}, ok: true},
+		{name: "report cancel", in: "report:cancel", want: callbackAction{domain: callbackDomainReport, verb: callbackVerbCancel}, ok: true},
 		{name: "invalid domain", in: "other:refresh", ok: false},
 		{name: "invalid creator target", in: "creator:open:other", ok: false},
 		{name: "invalid creator policy", in: "creator:pick:policy:nope:123", ok: false},
@@ -124,8 +128,11 @@ func TestAllCallbackBuildersRoundTrip(t *testing.T) {
 		resetBackCallback(),
 		resetMenuCallback(),
 		resetExecuteCallback(resetScopeViewer),
+		resetExecuteCallback(resetScopeFeedback),
 		resetExecuteWithActionCallback(resetScopeCreator, core.CreatorResetKeepMembers),
 		resetExportCallback(),
+		reportOpenCallback(),
+		reportCancelCallback(),
 	}
 
 	for _, raw := range built {

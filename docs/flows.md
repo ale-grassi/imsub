@@ -289,7 +289,7 @@ flowchart TD
 |---|---|
 | **Triggers** | `/reset`, `/info`, `/unlinkgroup`, `/start unlink_<chat>`, callbacks `reset:{open,pick,back,menu,exec,export}`, `creator:exec:group:<keep\|kick>:<chat>`, job `process_member_cleanup_jobs` (3m) |
 | **Side Effects** | Deletes viewer/creator/group keys; revokes Twitch tokens & EventSubs (keeping EventSubs intact when other managed groups remain); creates `imsub:cleanup_job:{id}` & `imsub:privacy:receipt:{uid}:{rid}`; sends JSON export document on `reset:export` |
-| **Gallery Views** | `gallery:reset-empty`, `gallery:reset-scope-picker`, `gallery:reset-confirm-viewer`, `gallery:reset-confirm-viewer-no-groups`, `gallery:reset-confirm-creator`, `gallery:reset-confirm-creator-no-groups`, `gallery:reset-confirm-both`, `gallery:reset-done-viewer`, `gallery:reset-done-creator`, `gallery:reset-done-both`, `gallery:reset-error`, `gallery:cleanup-reset-warning`, `gallery:group-unregister-prompt`, `gallery:info` |
+| **Gallery Views** | `gallery:reset-empty`, `gallery:reset-scope-picker`, `gallery:reset-confirm-viewer`, `gallery:reset-confirm-viewer-no-groups`, `gallery:reset-confirm-creator`, `gallery:reset-confirm-creator-no-groups`, `gallery:reset-confirm-both`, `gallery:reset-confirm-feedback`, `gallery:reset-done-viewer`, `gallery:reset-done-creator`, `gallery:reset-done-both`, `gallery:reset-done-feedback`, `gallery:reset-error`, `gallery:cleanup-reset-warning`, `gallery:group-unregister-prompt`, `gallery:info` |
 | **Entry Points** | `internal/transport/telegram/bot/reset.go`, `internal/transport/telegram/bot/privacy.go`, `internal/transport/telegram/bot/member_cleanup.go`, `internal/core/reset.go`, `internal/usecase/reset.go`, `internal/usecase/group_unregistration.go` |
 
 ---
@@ -317,3 +317,31 @@ flowchart TD
 | **Side Effects** | Sends group/owner DM warnings; on bot removal, calls `GroupUnregistration.UnregisterGroup(..., CreatorResetKeepMembers)` and notifies owner |
 | **Gallery Views** | `gallery:group-setup-permissions`, `gallery:group-functionality-compromised`, `gallery:group-functionality-compromised-owner-dm`, `gallery:group-settings-warnings`, `gallery:group-removed-owner-dm` |
 | **Entry Points** | `internal/transport/telegram/bot/groups_membership.go` (`onMyChatMemberUpdated`), `internal/transport/telegram/bot/groups_capabilities.go` |
+
+---
+
+## 11. User & Creator Feedback (`/report`)
+
+Both viewers and creators can submit feedback inline (`/report <message>`) or interactively (`/report` or tapping **Send feedback** from `/info`). Submissions are validated, rate-limited per user, tagged with the submitter's role, persisted in Redis, exported via `/info`, permanently deleted on `/reset` (including for feedback-only users), purged automatically 90 days after resolution, and inspected periodically by operators via `imsub admin reports`.
+
+```mermaid
+flowchart TD
+    Cmd["/report [message] or report:open"] --> HasMsg{"Inline message?"}
+    HasMsg -->|Yes| Submit["FeedbackUseCase.Submit"]
+    HasMsg -->|No| RateCheck{"Already rate-limited?"}
+    RateCheck -->|Yes| Limit["gallery:report-rate-limited"]
+    RateCheck -->|No| Arm["Set 10m pending key -> gallery:report-prompt"]
+    Arm -->|Cancel| Cancel["report:cancel -> gallery:report-cancelled"]
+    Arm -->|Next DM text| Consume["ConsumePending -> FeedbackUseCase.Submit"]
+    Submit -->|submitted| Saved["Persist imsub:report:<id> -> gallery:report-saved"]
+    Submit -->|empty| Empty["Re-arm -> gallery:report-empty"]
+    Submit -->|too_long| TooLong["Re-arm -> gallery:report-too-long"]
+    Submit -->|rate_limited| Limit
+```
+
+| Field | Details |
+|---|---|
+| **Triggers** | `/report`, callbacks `report:open`, `report:cancel`, next private message while pending |
+| **Side Effects** | Writes `imsub:reports:seq`, `imsub:report:<id>`, `imsub:reports`, `imsub:reports:open`, `imsub:reports:resolved`, `imsub:user:reports:<uid>`; ephemeral TTL keys `imsub:report_pending:<uid>` and `imsub:report_rate:<uid>`; increments `imsub_feedback_reports_total` and updates `imsub_feedback_reports_open` |
+| **Gallery Views** | `gallery:report-prompt`, `gallery:report-saved`, `gallery:report-cancelled`, `gallery:report-empty`, `gallery:report-too-long`, `gallery:report-rate-limited`, `gallery:report-error` |
+| **Entry Points** | `internal/transport/telegram/bot/report.go`, `internal/usecase/feedback.go`, `internal/adapter/redis/feedback.go`, `internal/app/admin.go` (`imsub admin reports`) |
