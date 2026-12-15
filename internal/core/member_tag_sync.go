@@ -135,6 +135,19 @@ func (s *MemberTagSyncService) ClearManagedTag(ctx context.Context, chatID, tele
 	return nil
 }
 
+// ForgetManagedTag removes ImSub's stored tag marker for a member who has
+// already left or been removed from the chat, without calling Telegram's
+// setChatMemberTag (which always returns USER_NOT_PARTICIPANT for departed users).
+func (s *MemberTagSyncService) ForgetManagedTag(ctx context.Context, chatID, telegramUserID int64) error {
+	if s == nil || s.store == nil || chatID == 0 || telegramUserID == 0 {
+		return nil
+	}
+	if err := s.store.RemoveManagedMemberTag(ctx, chatID, telegramUserID); err != nil {
+		return fmt.Errorf("remove managed member tag: %w", err)
+	}
+	return nil
+}
+
 func (s *MemberTagSyncService) forgetDepartedMember(ctx context.Context, chatID, telegramUserID int64) error {
 	if err := s.store.RemoveTrackedGroupMember(ctx, chatID, telegramUserID); err != nil {
 		return fmt.Errorf("remove tracked group member: %w", err)

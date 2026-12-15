@@ -47,6 +47,7 @@ const (
 	observeOutcomeUntracked
 	observeOutcomeKicked
 	observeOutcomeKickFailed
+	observeOutcomeAdmin
 )
 
 func (c *Bot) onMyChatMemberUpdated(ctx *tghandler.Context, update telego.ChatMemberUpdated) error {
@@ -275,6 +276,8 @@ func (c *Bot) onGroupMessage(ctx *tghandler.Context, msg telego.Message) error {
 	switch outcome {
 	case observeOutcomeKickFailed:
 		c.recordGroupMessageDebounce(group.ChatID, msg.From.ID, groupMsgKickFailBackoff)
+	case observeOutcomeAdmin:
+		c.recordGroupMessageDebounce(group.ChatID, msg.From.ID, groupMsgDebounceTrackedTTL)
 	case observeOutcomeTracked:
 		if group.Policy != core.GroupPolicyKick {
 			c.recordGroupMessageDebounce(group.ChatID, msg.From.ID, groupMsgDebounceTrackedTTL)
@@ -418,6 +421,9 @@ func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, t
 	if outcome, handled := c.handleObservedUntrackedIdentity(ctx, group, telegramUserID, source, now); handled {
 		return outcome
 	}
+	if source == groupObserveSourceMessage && c.isHumanGroupAdmin(ctx, group.ChatID, telegramUserID) {
+		return observeOutcomeAdmin
+	}
 	if err := c.store.UpsertUntrackedGroupMember(ctx, group.ChatID, telegramUserID, source, status, now); err != nil {
 		c.log().Warn("UpsertUntrackedGroupMember failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "source", source, "error", err)
 		return observeOutcomeFailed
@@ -430,6 +436,13 @@ func (c *Bot) observeGroupMember(ctx context.Context, group core.ManagedGroup, t
 		return observeOutcomeUntracked
 	}
 	if err := c.KickFromGroup(ctx, group.ChatID, telegramUserID, core.KickReasonGroupPolicy); err != nil {
+		if skipReason, ok := core.KickSkipReasonOf(err); ok && skipReason == core.KickSkipReasonTargetAdmin {
+			c.invalidateGroupAdminsCache(group.ChatID)
+			if rmErr := c.store.RemoveUntrackedGroupMember(ctx, group.ChatID, telegramUserID); rmErr != nil {
+				c.log().Warn("RemoveUntrackedGroupMember after target_admin skip failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "error", rmErr)
+			}
+			return observeOutcomeAdmin
+		}
 		c.log().Warn("kick unverified group member failed", "chat_id", group.ChatID, "telegram_user_id", telegramUserID, "source", source, "error", err)
 		return observeOutcomeKickFailed
 	}
@@ -584,6 +597,13 @@ func filterExcludedUserID(ids []int64, excludeUserID int64) []int64 {
 	return out
 }
 
+func (c *Bot) isHumanGroupAdmin(ctx context.Context, chatID, telegramUserID int64) bool {
+	if telegramUserID == 0 {
+		return false
+	}
+	return slices.Contains(c.humanGroupAdminIDs(ctx, chatID, 0), telegramUserID)
+}
+
 func (c *Bot) humanGroupAdminIDs(ctx context.Context, chatID, excludeUserID int64) []int64 {
 	if c == nil || c.tg == nil {
 		return nil
@@ -599,7 +619,7 @@ func (c *Bot) humanGroupAdminIDs(ctx context.Context, chatID, excludeUserID int6
 
 	if c.tgLimiter != nil {
 		if waitErr := c.tgLimiter.Wait(ctx, chatID); waitErr != nil {
-			c.log().Warn("GetChatAdministrators rate limit wait failed for join notices", "chat_id", chatID, "error", waitErr)
+			c.log().Warn("GetChatAdministrators rate limit wait failed", "chat_id", chatID, "error", waitErr)
 			return nil
 		}
 	}
@@ -607,7 +627,7 @@ func (c *Bot) humanGroupAdminIDs(ctx context.Context, chatID, excludeUserID int6
 		ChatID: telegoutil.ID(chatID),
 	})
 	if err != nil {
-		c.log().Warn("GetChatAdministrators failed for join notices", "chat_id", chatID, "error", err)
+		c.log().Warn("GetChatAdministrators failed", "chat_id", chatID, "error", err)
 		return nil
 	}
 	ids := make([]int64, 0, len(admins))
@@ -644,8 +664,8 @@ func (c *Bot) removeObservedGroupMember(ctx context.Context, chatID, telegramUse
 		c.log().Warn("RemoveUntrackedGroupMember failed", "chat_id", chatID, "telegram_user_id", telegramUserID, "error", err)
 	}
 	if c.memberTagSync != nil {
-		if err := c.memberTagSync.ClearManagedTag(ctx, chatID, telegramUserID); err != nil {
-			c.log().Warn("ClearManagedTag failed", "chat_id", chatID, "telegram_user_id", telegramUserID, "error", err)
+		if err := c.memberTagSync.ForgetManagedTag(ctx, chatID, telegramUserID); err != nil {
+			c.log().Warn("ForgetManagedTag failed", "chat_id", chatID, "telegram_user_id", telegramUserID, "error", err)
 		}
 	}
 }

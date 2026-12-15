@@ -222,6 +222,24 @@ func TestMemberTagSyncServiceClearManagedTagDropsStaleRecordWhenUserGone(t *test
 	}
 }
 
+func TestMemberTagSyncServiceForgetManagedTagRemovesMarkerWithoutTelegramCall(t *testing.T) {
+	t.Parallel()
+
+	store := &memberTagSyncStoreStub{}
+	setter := &memberTagSetterStub{}
+	svc := NewMemberTagSyncService(store, setter, nil, nil, nil)
+
+	if err := svc.ForgetManagedTag(t.Context(), 100, 10); err != nil {
+		t.Fatalf("ForgetManagedTag() error = %v", err)
+	}
+	if len(setter.calls) != 0 {
+		t.Fatalf("SetMemberTag calls = %+v, want 0 for departed member", setter.calls)
+	}
+	if len(store.removed) != 1 || store.removed[0] != [2]int64{100, 10} {
+		t.Fatalf("removed = %+v, want tag marker removed from store", store.removed)
+	}
+}
+
 func TestMemberTagSyncServiceSyncGroupFallbackUserGoneRemovesMetadataWithoutError(t *testing.T) {
 	t.Parallel()
 

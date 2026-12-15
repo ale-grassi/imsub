@@ -136,7 +136,7 @@ func Build(cfg config.Config, ports Ports, logger *slog.Logger) (*Graph, error) 
 			token = "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 		}
 		var err error
-		tgBot, err = telego.NewBot(token, telego.WithAPICaller(ports.TelegramCaller))
+		tgBot, err = telego.NewBot(token, telego.WithAPICaller(ports.TelegramCaller), telego.WithDiscardLogger())
 		if err != nil {
 			if ownsLimiter {
 				tgLimiter.Close()

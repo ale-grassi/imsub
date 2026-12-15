@@ -1611,7 +1611,99 @@ func TestRegisterTelegramHandlersGroupMessageNeverDebouncesKickPolicy(t *testing
 		},
 	})
 
-	h.caller.assertExactMethods(t, "banChatMember", "unbanChatMember")
+	h.caller.assertExactMethods(t, "getChatAdministrators", "banChatMember", "unbanChatMember")
+}
+
+func TestRegisterTelegramHandlersGroupMessageSkipsGroupAdminInKickGroup(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	h.controller.now = func() time.Time { return now }
+	h.controller.memberTagSync = core.NewMemberTagSyncService(h.store, h.controller.telegramGroups, nil, nil, nil)
+	h.caller.setChatAdministrators(json.RawMessage(`[
+		{"status":"creator","user":{"id":77,"is_bot":false,"first_name":"Owner"}},
+		{"status":"administrator","user":{"id":88,"is_bot":false,"first_name":"Mod"}}
+	]`))
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:               -10050,
+		CreatorID:            "creator-1",
+		GroupName:            "VIP",
+		Policy:               core.GroupPolicyKick,
+		MemberTagSyncEnabled: true,
+	})
+
+	// First message by chat owner checks cached admin list, does NOT upsert untracked, tag, or kick.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 210,
+		Message: &telego.Message{
+			MessageID: 210,
+			Text:      "hello from owner",
+			Chat:      telego.Chat{ID: -10050, Type: telego.ChatTypeSupergroup},
+			From:      &telego.User{ID: 77, IsBot: false},
+		},
+	})
+	// Second message within debounce window should short-circuit without any Telegram calls.
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 211,
+		Message: &telego.Message{
+			MessageID: 211,
+			Text:      "second message",
+			Chat:      telego.Chat{ID: -10050, Type: telego.ChatTypeSupergroup},
+			From:      &telego.User{ID: 77, IsBot: false},
+		},
+	})
+
+	h.caller.assertExactMethods(t, "getChatAdministrators")
+	if got := h.store.untrackedUpsertCount(); got != 0 {
+		t.Fatalf("untracked upsert count for group owner = %d, want 0", got)
+	}
+}
+
+func TestRegisterTelegramHandlersChatMemberLeaveForgetsTagWithoutTelegramCall(t *testing.T) {
+	t.Parallel()
+
+	h := newRouteTestHarness(t)
+	h.controller.memberTagSync = core.NewMemberTagSyncService(h.store, h.controller.telegramGroups, nil, nil, nil)
+	h.store.setManagedGroup(core.ManagedGroup{
+		ChatID:               -10052,
+		CreatorID:            "creator-1",
+		GroupName:            "VIP",
+		MemberTagSyncEnabled: true,
+	})
+	if err := h.store.UpsertManagedMemberTag(t.Context(), core.ManagedMemberTag{
+		ChatID:         -10052,
+		TelegramUserID: 725,
+		Tag:            "Viewer",
+	}); err != nil {
+		t.Fatalf("seed managed tag: %v", err)
+	}
+
+	h.handleUpdate(t, telego.Update{
+		UpdateID: 215,
+		ChatMember: &telego.ChatMemberUpdated{
+			Chat: telego.Chat{ID: -10052, Type: telego.ChatTypeSupergroup},
+			From: telego.User{ID: 725, IsBot: false},
+			OldChatMember: &telego.ChatMemberMember{
+				Status: telego.MemberStatusMember,
+				User:   telego.User{ID: 725, IsBot: false},
+			},
+			NewChatMember: &telego.ChatMemberLeft{
+				Status: telego.MemberStatusLeft,
+				User:   telego.User{ID: 725, IsBot: false},
+			},
+		},
+	})
+
+	// Must NOT call setChatMemberTag on a departed user (avoids 400 USER_NOT_PARTICIPANT).
+	h.caller.assertExactMethods(t)
+	tags, err := h.store.ListManagedMemberTags(t.Context(), -10052)
+	if err != nil {
+		t.Fatalf("ListManagedMemberTags() error = %v", err)
+	}
+	if len(tags) != 0 {
+		t.Fatalf("remaining managed tags after leave = %+v, want empty", tags)
+	}
 }
 
 func TestRegisterTelegramHandlersObserveMessageBlocklistKickRespectsSyncFlag(t *testing.T) {
@@ -1684,7 +1776,7 @@ func TestRegisterTelegramHandlersObserveMessageBlocklistKickRespectsSyncFlag(t *
 				From:      &telego.User{ID: 731, IsBot: false},
 			},
 		})
-		h.caller.assertExactMethods(t)
+		h.caller.assertExactMethods(t, "getChatAdministrators")
 		if got := h.store.lastUntrackedMemberUpsert(); got.telegramUserID != 731 {
 			t.Fatalf("last untracked upsert = %+v, want user 731 observed as untracked", got)
 		}
@@ -1722,11 +1814,11 @@ func TestRegisterTelegramHandlersKickGroupBacksOffAfterFailedKick(t *testing.T) 
 	sendMsg(401)
 	now = now.Add(30 * time.Second)
 	sendMsg(402) // backed off within 2m window
-	h.caller.assertExactMethods(t, "banChatMember")
+	h.caller.assertExactMethods(t, "getChatAdministrators", "banChatMember")
 
 	now = now.Add(2 * time.Minute)
-	sendMsg(403) // backoff expired -> retries kick
-	h.caller.assertExactMethods(t, "banChatMember", "banChatMember")
+	sendMsg(403) // backoff expired -> retries kick (admin list still cached within 5m TTL)
+	h.caller.assertExactMethods(t, "getChatAdministrators", "banChatMember", "banChatMember")
 }
 
 func TestRegisterTelegramHandlersMyChatMemberRemovalAutoUnregistersManagedGroup(t *testing.T) {
