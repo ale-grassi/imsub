@@ -169,7 +169,7 @@ func runMemberTagsRefresh(opts memberTagsRefreshOptions, stdout io.Writer) error
 	}
 	defer func() { _ = store.Close() }()
 
-	bot, err := telego.NewBot(cfg.TelegramBotToken, telego.WithAPICaller(newTelegramAPICaller()))
+	bot, err := telego.NewBot(cfg.TelegramBotToken, telego.WithAPICaller(newTelegramAPICaller()), telego.WithDiscardLogger())
 	if err != nil {
 		return fmt.Errorf("create telegram bot: %w", err)
 	}

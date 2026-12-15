@@ -340,7 +340,7 @@ func initTelegramRuntime(ctx context.Context, deps telegramRuntimeDeps) (*telego
 	var bot *telego.Bot
 	if err := deps.recorder.Phase("telegram_bot_init", func() error {
 		var perr error
-		bot, perr = telego.NewBot(deps.config.TelegramBotToken, telego.WithAPICaller(newTelegramAPICaller()))
+		bot, perr = telego.NewBot(deps.config.TelegramBotToken, telego.WithAPICaller(newTelegramAPICaller()), telego.WithDiscardLogger())
 		if perr != nil {
 			return fmt.Errorf("create telegram bot: %w", perr)
 		}
