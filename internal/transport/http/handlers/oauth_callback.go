@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"imsub/internal/core"
 	"imsub/internal/events"
@@ -11,11 +12,18 @@ import (
 	"imsub/internal/transport/http/pages"
 )
 
-const oauthOutcomeMissingParams = "missing_params"
+const (
+	oauthOutcomeMissingParams = "missing_params"
 
-// oauthStateLen is the fixed length of a state token minted by
-// bot.NewSecureToken(24) (24 random bytes, base64 RawURLEncoding).
-const oauthStateLen = 32
+	// Fixed length of a state token minted by bot.NewSecureToken(24)
+	// (24 random bytes, base64 RawURLEncoding).
+	oauthStateLen = 32
+
+	// Bounds OAuth completion work after the single-use state token is
+	// consumed, detached from client disconnect so mobile/in-app browser
+	// aborts cannot kill token persistence or Telegram DMs.
+	oauthCallbackCompletionTimeout = 12 * time.Second
+)
 
 // isValidOAuthState reports whether state has the shape of a token minted by
 // this service, rejecting anything else before it's used as a Redis key —
@@ -43,7 +51,7 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 	resultLabel := eventStatusError
 	defer func() {
 		if c.events != nil {
-			c.events.Emit(ctx, events.Event{
+			c.events.Emit(context.WithoutCancel(ctx), events.Event{
 				Name:    events.NameOAuthCallback,
 				Outcome: resultLabel,
 				Fields:  map[string]string{"mode": modeLabel},
@@ -90,11 +98,17 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 	lang = i18n.NormalizeLanguage(payload.Language)
 	role = oauthPageRoleFromPayload(payload)
 
+	// Once the single-use OAuth state has been consumed, detach completion from
+	// client HTTP cancellation so mobile browser tab-closes or duplicate redirects
+	// cannot abort token exchange, invite link creation, or Telegram confirmation DMs.
+	callbackCtx, cancelCallback := context.WithTimeout(context.WithoutCancel(ctx), oauthCallbackCompletionTimeout)
+	defer cancelCallback()
+
 	switch payload.Mode {
 	case core.OAuthModeViewer:
 		modeLabel = string(core.OAuthModeViewer)
 		logger.Debug("twitch callback", "mode", "viewer", "telegram_user_id", payload.TelegramUserID)
-		label, displayName, flowErr := c.viewer(ctx, code, payload, lang)
+		label, displayName, flowErr := c.viewer(callbackCtx, code, payload, lang)
 		if flowErr != nil {
 			var fe *core.FlowError
 			if errors.As(flowErr, &fe) {
@@ -115,7 +129,7 @@ func (c *Controller) TwitchCallback(w http.ResponseWriter, r *http.Request) {
 	case core.OAuthModeCreator:
 		modeLabel = string(core.OAuthModeCreator)
 		logger.Debug("twitch callback", "mode", "creator", "telegram_user_id", payload.TelegramUserID)
-		label, creatorName, flowErr := c.creator(ctx, code, payload, lang)
+		label, creatorName, flowErr := c.creator(callbackCtx, code, payload, lang)
 		if flowErr != nil {
 			var fe *core.FlowError
 			if errors.As(flowErr, &fe) {

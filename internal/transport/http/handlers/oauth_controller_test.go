@@ -466,3 +466,59 @@ func TestOAuthReturnURLAndErrorReturn(t *testing.T) {
 		t.Fatalf("withOAuthErrorReturn(it creator) = (%q, %q)", errPageWithBot.ReturnURL, errPageWithBot.ReturnLabel)
 	}
 }
+
+func TestTwitchCallbackDetachesCompletionFromClientCancel(t *testing.T) {
+	t.Parallel()
+	if err := i18n.Ensure(); err != nil {
+		t.Fatalf("i18n.Ensure() error = %v", err)
+	}
+
+	for _, mode := range []core.OAuthMode{core.OAuthModeViewer, core.OAuthModeCreator} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+
+			reqCtx, cancelReq := context.WithCancel(events.WithForegroundOperationContext(t.Context(), "http_oauth_callback"))
+			obs := &oauthFakeObserver{}
+			c := testController(&oauthFakeStore{
+				deleteOAuthStateFn: func(_ context.Context, _ string) (core.OAuthStatePayload, error) {
+					return core.OAuthStatePayload{Mode: mode, Language: "en", TelegramUserID: 42}, nil
+				},
+			}, obs, nil)
+
+			var gotErr error
+			var gotOp string
+			var hasDeadline bool
+			checkCtx := func(cbCtx context.Context) {
+				cancelReq()
+				gotErr = cbCtx.Err()
+				gotOp, _ = events.ForegroundOperationFromContext(cbCtx)
+				_, hasDeadline = cbCtx.Deadline()
+			}
+			c.viewer = func(cbCtx context.Context, _ string, _ core.OAuthStatePayload, _ string) (string, string, error) {
+				checkCtx(cbCtx)
+				return "ok", "Viewer", nil
+			}
+			c.creator = func(cbCtx context.Context, _ string, _ core.OAuthStatePayload, _ string) (string, string, error) {
+				checkCtx(cbCtx)
+				return "ok", "Creator", nil
+			}
+
+			req := httptest.NewRequestWithContext(reqCtx, http.MethodGet, "/auth/callback?state=detachedstate0000000000000000000&code=code-1", nil)
+			rec := httptest.NewRecorder()
+			c.TwitchCallback(rec, req)
+
+			if gotErr != nil {
+				t.Fatalf("callback ctx.Err() after client cancel = %v, want nil", gotErr)
+			}
+			if gotOp != "http_oauth_callback" {
+				t.Fatalf("foreground operation = %q, want http_oauth_callback", gotOp)
+			}
+			if !hasDeadline {
+				t.Fatal("callback ctx missing bounded timeout deadline")
+			}
+			if len(obs.events) != 1 || obs.events[0].Outcome != "ok" {
+				t.Fatalf("emitted events = %+v, want single ok oauth_callback", obs.events)
+			}
+		})
+	}
+}
